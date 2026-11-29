@@ -65,6 +65,9 @@ export default async function ({ browser, url }) {
   eq(await g.ev(playDay), 'report', 'a condensed day plays');
   const c = await g.ev(`(() => { const r = state.lastReport; return [r.standIn, r.rev.tickets === Math.round((r.guests - (r.refunded || 0)) * svcPrice('scenic') * 2.5), /count 2.5 times/.test($('rpBody').innerText)]; })()`);
   eq(c, [2.5, true, true], 'its takings count 2.5 times, and the report says so');
+  // the buildings' own takings count 2.5 times too, so they add up to the report; the upkeep line says it's a share of the summer bill (Zac)
+  const cb = await g.ev(`(() => { const r = state.lastReport, v = r.rev; return [world.buildings.reduce((a, B) => a + (B.yday ? B.yday.revenue : 0), 0), v.food + v.dining + (v.retail || 0) + (v.restrooms || 0) + (v.lodging || 0), /split evenly over the days you play/.test($('rpBody').innerText), /share of the summer bill/.test($('rpBody').innerText)]; })()`);
+  assert(cb[1] > 0 && Math.abs(cb[0] - cb[1]) <= 5 && cb[2] && cb[3], `buildings add up to the condensed report (${JSON.stringify(cb)})`);
   await g.ev(`nextDay()`);
   // fall colours at the last stop
   eq(await g.ev(`(() => { const a = TREE_U.uFall.value; while (!summerStop().fall) waitDay(); return [a, TREE_U.uFall.value, fallColours()]; })()`), [0, 1, true], 'the trees turn for the last stop');
