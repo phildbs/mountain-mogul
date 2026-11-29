@@ -156,6 +156,6 @@ Consistency players can rely on:
 
 ## 9. Before you ship
 
-Follow the release checklist in `AI_HANDOFF.md`: tests, What's new, guide and roadmap, a preview link for
+Follow the release checklist in `AI_HANDOFF.md`: tests, What's new, guide, a preview link for
 Phil, and publish only when Phil says "Publish". If your change bends this guide, update the guide in the
 same branch.

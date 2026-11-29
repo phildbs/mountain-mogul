@@ -7,7 +7,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
 ## The project
 - `index.html`: the whole game in one file (about 18,000 lines, three.js, no build step). `CHANGES` near the
   end is the player-facing changelog.
-- `guide.html` (how-to), `roadmap.html` (ideas and votes), `stats.html` (owner-only dashboard), `privacy.html`.
+- `guide.html` (how-to), `stats.html` (owner-only dashboard), `privacy.html`, `blog.html` (dev blog). `roadmap.html` is
+  retired (Nov 29, 2026): it only sends old links to the game.
 - `supabase/*.sql`: database functions and tables (project `iwhhoneaxmeiktqzwxjs`). `tests/`: Playwright scenarios.
 - `STYLE_GUIDE.md`: colours, fonts, icons, 3D art and writing style. `RELEASING.md`: rollback and release details.
 
@@ -34,14 +35,11 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
 2. Add an entry at the top of `CHANGES`: `{ v, date, title, items: [plain sentences for players] }`. Minor version for
    features, patch for fixes, `small: true` for fix-only releases.
 3. Update `guide.html` if gameplay changes.
-4. Roadmap: a shipped piece keeps its card **Ongoing**, with a crossed-off line
-   `<ul class="steps"><li class="did"><s>Added: X</s> <span>in 2.xx</span></li></ul>`. Only mark Done if Phil says so.
-   **Never change `data-idea` values**: votes are stored against them.
-5. Test by size of change, and say which tier you used:
+4. Test by size of change, and say which tier you used:
 
    | Change | Before Publish |
    |---|---|
-   | Docs, wording, roadmap, guide | nothing |
+   | Docs, wording, guide | nothing |
    | Quick bug fix | the related scenarios only (1–3 min) |
    | Feature, gameplay, saves | green tick from the full GitHub run (~4 min) |
 

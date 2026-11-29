@@ -17,7 +17,7 @@ through a simulated winter, day by day. Free to play, no install, works on phone
 **Architecture**
 - `index.html` (about 18,000 lines) is the whole game: HTML, CSS and one script. three.js r128 and
   supabase-js live in `vendor/`. There is no build step; GitHub Pages serves `main` as is.
-- Other pages: `guide.html` (player's guide), `roadmap.html` (public roadmap with votes), `stats.html`
+- Other pages: `guide.html` (player's guide), `roadmap.html` (retired Nov 29: a redirect to the game; votes stay in the database), `stats.html`
   (the owner's dashboard: players, retention, invited players, errors, feedback), `privacy.html`.
 - Supabase backend (accounts, cloud saves, leaderboards, visits, likes, staff picks, feedback, crash
   reports, roadmap votes, referrals, retention). Schema and functions are in `supabase/*.sql`. The publishable
@@ -53,6 +53,8 @@ through a simulated winter, day by day. Free to play, no install, works on phone
   from us.
 
 ## Current status (updated 2026-11-29)
+
+**Branch `claude/new-session-96l8s0`, not published: Stats card, roadmap retired.** Phil couldn't reach the Stats link on his tablet: the title footer sat below a landscape tablet's screen (1024×768: 3 px from the bottom; title scrolls 53 px). Now an owner-only **Stats** card in the right column (`statsCard`, where Roadmap was) and a menu item (`mStats`), set with `statsLink` in `refreshCommunity`. Roadmap retired on Phil's word ("letting the game run and fix bugs"): card, menu item, `checkRoadmap` and footer links gone; `roadmap.html` is a redirect to the game; scenarios 70 and 76 removed; `roadmap_votes` and `roadmap_tally` left in the database (additive only). Scenario 247. (Claude, Nov 29)
 
 **Live: 4.21 Higher ticket prices** (published Nov 29 on Phil's "Publish", GitHub run 739 green on 4c6ed43; Zac's feedback from Cannon): tickets to $500/$600 (`ticketMax`, matches keep $250/$300), demand × `steepF` above $300, $25 steps above $300; condensed-summer buildings count 2.5× (`B.yday`), claims too; upkeep share explained; full house note doesn't say raise a top price. Details in the Work in progress row. Watch for: the Best day leaderboard climbing at the top as giants raise prices, and players at $500+ asking why guests vanished. (Claude, Nov 29)
 
@@ -861,7 +863,7 @@ leaderboards (decide at piece 5).
 - Match the surrounding code: short names, terse comments that explain why, no new libraries or build
   steps without the owner's say-so.
 - Every release bumps the top entry of `CHANGES` in `index.html` (that is the version). Fixes use
-  `small: true`. Update `guide.html` when gameplay changes, and `roadmap.html` cards when a roadmap item ships.
+  `small: true`. Update `guide.html` when gameplay changes.
 - Database changes are additive only (new tables, columns or functions); put the SQL in `supabase/`. If the game
   needs new SQL, install it on the live database before publishing the game.
 
@@ -892,13 +894,11 @@ Work through this on your branch. Report each item to Phil as done, skipped (and
    - Players see this in What's new and in the update banner. The banner reads the top entry's `v` and `title` with a
      regex, so keep that exact shape and keep `CHANGES` inside `index.html`.
 3. **Guide.** If gameplay or building options change, update `guide.html` (Buildings list, Themes line, etc.).
-4. **Roadmap.** If the work delivers part of a `roadmap.html` card, mark it. A shipped piece stays **Ongoing**, with a
-   crossed-off line, e.g. `<ul class="steps"><li class="did"><s>Added: X</s> <span>in 2.49</span></li></ul>`. Only move
-   a card to Done if Phil says so. Never change `data-idea` values: votes are stored against them.
+4. **Roadmap.** Retired (Nov 29, Phil): nothing to update.
 5. **Testing, by size of change** (Phil's call; say which tier you're using):
    | Change | Before Publish | Wait |
    |---|---|---|
-   | Docs, wording, roadmap, changelog, guide | nothing | none |
+   | Docs, wording, changelog, guide | nothing | none |
    | Quick bug fix | only the related scenarios (run locally, or by hand on GitHub with their names) | 1–3 min |
    | Feature, gameplay, saves, anything big | full suite: wait for the green tick | ~6–10 min |
    The full suite still runs on GitHub after every game change; if it later fails on a quick fix, fix it or roll back.
@@ -927,7 +927,7 @@ Work through this on your branch. Report each item to Phil as done, skipped (and
    Tell Phil, with every preview:
    - play as a guest, without signing in (signing in can redirect to mtmogul.com, and could sync his real online saves);
    - the preview keeps its own saves, separate from mtmogul.com, so his resorts won't be there;
-   - feedback, crash reports and roadmap votes sent from the preview still go to the live database.
+   - feedback and crash reports sent from the preview still go to the live database.
    Then update this file: Current status and your note.
 8. **Publish only when Phil says "Publish".** Fast-forward `main` (`git merge --ff-only <branch>`) and push. GitHub
    Pages deploys in a minute or two. Then move the work to Recently shipped here and clear Work in progress.
