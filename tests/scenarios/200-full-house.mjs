@@ -16,7 +16,7 @@ export default async function ({ browser, url }) {
   assert(b.full === true && /Full house/.test(b.text) && /6,500/.test(b.text), `the report says the mountain was full (${b.full})`);
   assert(/Raising ticket prices/.test(b.text), 'below the top price, it suggests a higher one');
   // At the top price there's nothing higher to suggest (Zac: full every weekend at $300).
-  await g.ev(`(() => { state.ticket = TICKET_MAX; state.ticketPeak = TICKET_PEAK_MAX; const real = demandForDay; demandForDay = () => { real(); dayWant = MAX_G * AGENT * 2; return 60; }; nextDay(); openDay(); demandForDay = real; })()`);
+  await g.ev(`(() => { state.ticket = ticketMax(false); state.ticketPeak = ticketMax(true); const real = demandForDay; demandForDay = () => { real(); dayWant = MAX_G * AGENT * 2; return 60; }; nextDay(); openDay(); demandForDay = real; })()`);
   await g.ev(SETUPS.finishDay);
   const c = await g.ev(`({ full: state.lastReport.full, text: $('rpBody').textContent })`);
   assert(c.full === true && /already at the highest price/.test(c.text) && !/Raising ticket prices/.test(c.text), 'at the top price it says so instead');

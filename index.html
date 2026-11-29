@@ -9821,8 +9821,8 @@ function sheetAct(b) {
     state.prices[key] = clamp(state.prices[key] + +b.dataset.d, info.min, info.max);
     renderSheet(); scheduleSave();
   }
-  else if (a === 'price') { state.ticket = clamp(state.ticket + +b.dataset.d, 10, TICKET_MAX); renderSheet(); scheduleSave(); }
-  else if (a === 'pricePeak') { state.ticketPeak = clamp((state.ticketPeak ?? state.ticket) + +b.dataset.d, 10, TICKET_PEAK_MAX); renderSheet(); scheduleSave(); }
+  else if (a === 'price') { state.ticket = clamp(ticketStep(state.ticket, +b.dataset.d), 10, ticketMax(false)); renderSheet(); scheduleSave(); }
+  else if (a === 'pricePeak') { state.ticketPeak = clamp(ticketStep(state.ticketPeak ?? state.ticket, +b.dataset.d), 10, ticketMax(true)); renderSheet(); scheduleSave(); }
   else if (a === 'passPrice') {
     const d = +b.dataset.d, p = state.passPrice;
     state.passPrice = d > 0 ? (p ? Math.min(PASS_MAX, p + d) : 199) : (p <= 199 ? 0 : p + d);
@@ -13828,7 +13828,13 @@ function endOfTrail(g) {
 /* ---------- Arrivals ---------- */
 // Lift tickets can cost more on weekends and holidays, when crowds are biggest.
 const peakDay = (day) => { const d = dateOf(day), w = d.getUTCDay(); return w === 0 || w === 6 || !!holidayOf(d); };
-const TICKET_MAX = 250, TICKET_PEAK_MAX = 300; // the most a day ticket can cost, and on busy days
+// The most a day ticket can cost, and on busy days. Up to TICKET_STEEP prices work as they always have; above it
+// (4.21, for giants full every weekend at $300: Zac) every $300 more turns away about five in six of those left.
+// Matches keep the old limits ($250, $300), so a match's balance is as it was.
+const TICKET_STEEP = 300, ticketMax = (peak) => (matchPlay ? (peak ? 300 : 250) : peak ? 600 : 500);
+const steepF = (p) => (p > TICKET_STEEP ? Math.exp(-(p - TICKET_STEEP) / TICKET_STEEP * 1.8) : 1);
+// Price buttons go $5 at a time, $25 above TICKET_STEEP.
+const ticketStep = (p, d) => p + Math.sign(d) * ((d > 0 ? p >= TICKET_STEEP : p > TICKET_STEEP) ? 25 : 5);
 const ticketOn = (day) => (state.ticketPeak != null && peakDay(day) ? state.ticketPeak : state.ticket);
 // What guests expect a day ticket to cost here. Small hills sit at $65; more trails, more lift capacity and a
 // good name let a resort charge more before guests stay away, up to about $125 for the giants, as in real life.
@@ -13857,7 +13863,7 @@ function demandForDay() {
   let f = dow === 0 || dow === 6 ? 1 : dow === 5 ? 0.7 : 0.4;
   if (holidayOf(d)) f = 1.55;
   const m = d.getUTCMonth(), season = m === 11 ? 0.75 + d.getUTCDate() / 31 * 0.2 : m === 2 ? 0.85 : m === 4 ? 0.6 : 1; // fewer think of skiing in May
-  const fair = fairTicket(), priceF = clamp(Math.exp(-(ticketOn(state.day) - fair) / fair * 1.8), 0.12, 1.6);
+  const fair = fairTicket(), priceF = clamp(Math.exp(-(ticketOn(state.day) - fair) / fair * 1.8), 0.12, 1.6) * steepF(ticketOn(state.day));
   const has = (t) => world.buildings.some((B) => B.type === t && bldMode(B) !== 'closed');
   let amen = has('lodge') ? 1.08 : 0.9;
   if (has('restaurant') || has('fine')) amen += 0.05;
@@ -24901,7 +24907,7 @@ function showReport(r = state.lastReport, past = false) {
   if (r.patched) note(1, `${r.patched} injured guests were patched up at the clinic and went back out.`);
   if (r.bases && (r.bases.lots.some((n, k) => k && n) || r.bases.crossings)) note(1, `Guests by base: ${r.bases.lots.map((n, k) => `${esc((r.bases.names || [])[k] || mapLotName(k))} ${n.toLocaleString('en-US')}`).join(', ')}.${r.bases.crossings ? ` Guests crossed between the bases ${r.bases.crossings.toLocaleString('en-US')} times${r.bases.gondola && r.bases.shuttle ? ' by gondola and shuttle' : r.bases.gondola ? ' on the village gondola' : ' on the base shuttle'}.` : ''}`);
   if (r.bases && r.bases.stranded) note(4, `${r.bases.stranded} guests ended up at the wrong base with no way back to their car and waited a long time for a ride.`);
-  if (r.full) note(3, `Full house: more people wanted to ski here today than the mountain can hold. A day takes up to ${(MAX_G * AGENT).toLocaleString('en-US')} day skiers, hotel guests and condo owners, plus the night crowd. ${ticketOn(r.day) >= (state.ticketPeak != null && peakDay(r.day) ? TICKET_PEAK_MAX : TICKET_MAX) ? 'Your ticket is already at the highest price there is, so this is simply your resort at its busiest.' : 'Raising ticket prices now earns more from the same crowd.'}`);
+  if (r.full) note(3, `Full house: more people wanted to ski here today than the mountain can hold. A day takes up to ${(MAX_G * AGENT).toLocaleString('en-US')} day skiers, hotel guests and condo owners, plus the night crowd. ${ticketOn(r.day) >= ticketMax(state.ticketPeak != null && peakDay(r.day)) ? 'Your ticket is already at the highest price there is, so this is simply your resort at its busiest.' : 'Raising ticket prices now earns more from the same crowd.'}`);
   if (r.busGuests) note(1, `${r.busGuests} guests arrived by town bus without needing a parking space.`);
   if (r.hotel && r.hotel.all) note(2, `Your hotels were ${Math.round(r.hotel.rooms / r.hotel.all * 100)}% full: ${r.hotel.rooms} of ${r.hotel.all} rooms. ${r.hotel.guests} hotel guests skied today without needing a parking space${r.hotel.naps ? `, and ${r.hotel.naps} went back to their rooms for a rest, then out again` : ''}.`);
   if (r.condo) {
@@ -25181,7 +25187,7 @@ function resortSheet() {
     <div class="stepper"><button data-action="price" data-d="-5" aria-label="Lower weekday price">−</button><output>${money(state.ticket)}</output><button data-action="price" data-d="5" aria-label="Raise weekday price">+</button></div>
     <div class="field-label">Weekends and holidays</div>
     <div class="stepper"><button data-action="pricePeak" data-d="-5" aria-label="Lower weekend price">−</button><output>${money(state.ticketPeak ?? state.ticket)}</output><button data-action="pricePeak" data-d="5" aria-label="Raise weekend price">+</button></div>
-    <p class="help">Higher prices earn more per guest but bring fewer guests. Resorts like yours charge about ${money(fairTicket())}. The more trails and lift capacity you add, the more guests will pay. Weekends and holidays draw the biggest crowds, so many resorts charge more then.${state.phase === 'open' ? ` Today’s price: ${money(ticketOn(state.day))}.` : ''}</p>
+    <p class="help">Higher prices earn more per guest but bring fewer guests. Resorts like yours charge about ${money(fairTicket())}. The more trails and lift capacity you add, the more guests will pay. Weekends and holidays draw the biggest crowds, so many resorts charge more then.${matchPlay ? '' : ' Above $300, each step up turns more skiers away.'}${state.phase === 'open' ? ` Today’s price: ${money(ticketOn(state.day))}.` : ''}</p>
     <details class="prices" id="pricesDetails" ${pricesOpen ? 'open' : ''}><summary>Other prices</summary>${groupedPrices()}</details>
     ${passSection()}
     ${last}`;
@@ -25588,7 +25594,7 @@ function pricesPanel() {
     <div class="stepper"><button data-action="price" data-d="-5" aria-label="Lower weekday price">−</button><output>${money(state.ticket)}</output><button data-action="price" data-d="5" aria-label="Raise weekday price">+</button></div>
     <div class="field-label">Weekends and holidays</div>
     <div class="stepper"><button data-action="pricePeak" data-d="-5" aria-label="Lower weekend price">−</button><output>${money(state.ticketPeak ?? state.ticket)}</output><button data-action="pricePeak" data-d="5" aria-label="Raise weekend price">+</button></div>
-    <p class="help">Higher prices earn more per guest but bring fewer guests. Resorts like yours charge about ${money(fairTicket())}. The more trails and lift capacity you add, the more guests will pay. Weekends and holidays draw the biggest crowds, so many resorts charge more then.${state.phase === 'open' ? ` Today’s price: ${money(ticketOn(state.day))}.` : ''}</p>
+    <p class="help">Higher prices earn more per guest but bring fewer guests. Resorts like yours charge about ${money(fairTicket())}. The more trails and lift capacity you add, the more guests will pay. Weekends and holidays draw the biggest crowds, so many resorts charge more then.${matchPlay ? '' : ' Above $300, each step up turns more skiers away.'}${state.phase === 'open' ? ` Today’s price: ${money(ticketOn(state.day))}.` : ''}</p>
     ${passSection()}
     <details class="prices" id="pricesDetails" ${pricesOpen ? 'open' : ''}><summary>Food, shops, lessons and scenic rides</summary>${groupedPrices()}</details>
     <p class="help">Parking is priced under <button class="link" data-action="manage" data-v="parking">Parking</button>, events under <button class="link" data-action="manage" data-v="events">Events</button>.</p>`;
@@ -30914,7 +30920,8 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
-  { v: '4.20.2', date: 'Nov 29, 2026', title: 'Summer sums that add up', small: true, items: [
+  { v: '4.21', date: 'Nov 29, 2026', title: 'Higher ticket prices', items: [
+    'Lift tickets can now go up to $500, and $600 on weekends and holidays (up from $250 and $300), so a giant resort that’s full every weekend can charge what its crowd will pay. Above $300, each step up turns more skiers away, so find the price where your mountain is just full. Prices up to $300 work exactly as before, and matches keep the old limits. Thanks Zac!',
     'Fixed: in a condensed summer, each building’s takings and profit now count 2.5 times like the rest of the day, so they add up to the day report. Injury claims count 2.5 times too. Thanks Zac!',
     'The day report now explains the summer upkeep in a condensed summer: it’s the same bill as a full summer, split over the 18 days you play, so each day carries a bigger share of it than the 2.5 times the rest of the day counts.',
     'When the mountain is full and your ticket is already at the highest price, the day report no longer tells you to raise it.',
