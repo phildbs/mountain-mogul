@@ -27,12 +27,13 @@ export default async function ({ browser, url }) {
   assert(/Guest/i.test(await g.ev(`$('cmBoard').innerText`)), 'the row is tagged Guest');
   await g.ev(`document.querySelector('#cmBoard .metrics [data-v=visitors]').click()`); await g.wait(100);
   eq(await g.ev(`CLOUD.board`), 'visitors', 'the menu switches the ranking');
-  await g.click('[data-cmtab=profile]'); await g.wait(100);
-  eq(await g.ev(`$('cmProfileTab').hidden`), false, 'the Profile tab shows the form');
+  await g.ev(`$('mComm').onclick()`); await g.wait(100); // the menu's Your profile and sharing
+  eq(await g.ev(`[$('cmProfileTab').hidden, $('cmTabs').hidden, $('cmTitle').textContent]`), [false, true, 'Your profile'], 'your profile opens on its own, with the form');
   eq(await g.ev(`$('cmResort').value`), 'Bluebird Bowl', 'with the resort name');
   // private: off the board, and the card offers to make it public
   await g.ev(`(() => { $('cmPublic').checked = false; $('cmProfile').requestSubmit(); })()`); await g.wait(500);
-  await g.click('[data-cmtab=board]'); await g.ev(`refreshCommunity()`);
+  await g.ev(`openCommunity('board')`); await g.ev(`refreshCommunity()`);
+  eq(await g.ev(`[$('cmTabs').hidden, $('cmTitle').textContent]`), [false, 'Leaderboards'], 'Leaderboards, with the switch to Explore resorts');
   assert(/private/.test(await g.ev(`$('cmStanding').innerText`)), 'a private resort is told so');
   await g.click('#cmStanding [data-action=goPublic]'); await g.wait(400);
   eq(await g.ev(`isPublic()`), true, 'and can go public from there');
@@ -45,15 +46,13 @@ export default async function ({ browser, url }) {
   await h.ev(`openCommunity()`); await h.wait(300);
   const other = await h.ev(`$('cmBoard').innerText`);
   assert(/Bluebird Bowl/.test(other) && /Guest/i.test(other) && /Visit/.test(other), 'another player sees it, tagged Guest, with Visit');
-  // every mountain is listed together; chips filter mountains in or out, and the last one can't be turned off
-  eq(await h.ev(`(() => { const b = [...document.querySelectorAll('#cmBoard .mts button')]; return [b.length === Object.keys(MOUNTAINS).length + 1, b.every((x) => x.getAttribute('aria-pressed') === 'true')]; })()`), [true, true], 'a chip for every mountain and Custom, all on by default');
-  await h.click('#cmBoard .mts [data-v=juniper]'); await h.wait(100);
-  assert(!/Bluebird Bowl/.test(await h.ev(`$('cmBoard').innerText`)), 'filtering Juniper out hides its resorts');
-  eq(await h.ev(`JSON.parse(localStorage.getItem('mm.boardMts')).includes('juniper')`), false, 'the filter is remembered');
-  for (const k of [...(await h.ev(`Object.keys(MOUNTAINS)`)).filter((m) => m !== 'juniper'), 'custom']) { await h.click(`#cmBoard .mts [data-v=${k}]`); await h.wait(50); }
-  eq(await h.ev(`[...boardMts()].join()`), 'custom', 'the last mountain stays on');
-  await h.click('#cmBoard .mts [data-v=juniper]'); await h.wait(100);
-  assert(/Bluebird Bowl/.test(await h.ev(`$('cmBoard').innerText`)), 'and turning Juniper back on shows it again');
+  // every mountain is listed together; one menu shows all mountains or just one (4.25: it was a row of chips)
+  eq(await h.ev(`(() => { const o = [...document.querySelectorAll('#cmBoard select.boardmt option')]; return [o.length === Object.keys(MOUNTAINS).length + 2, o.find((x) => x.selected).textContent]; })()`), [true, 'All mountains'], 'a menu with every mountain and Custom, All mountains by default');
+  await h.page.selectOption('#cmBoard select.boardmt', 'maple'); await h.wait(100);
+  assert(!/Bluebird Bowl/.test(await h.ev(`$('cmBoard').innerText`)), 'Maple Notch only hides Juniper’s resorts');
+  eq(await h.ev(`[JSON.parse(localStorage.getItem('mm.boardMts')), document.querySelector('#cmBoard select.boardmt').value]`), [['maple'], 'maple'], 'the choice is remembered, and the menu shows it');
+  await h.page.selectOption('#cmBoard select.boardmt', ''); await h.wait(100);
+  assert(/Bluebird Bowl/.test(await h.ev(`$('cmBoard').innerText`)) && (await h.ev(`boardMts().size`)) === (await h.ev(`Object.keys(MOUNTAINS).length + 1`)), 'and All mountains shows it again');
   // on the Most liked board the like count shows once, in the value column
   await h.ev(`(() => { CLOUD.mountains.forEach((m) => { m.likes = 3; }); CLOUD.board = 'likes'; refreshCommunity(); })()`); await h.wait(100);
   eq(await h.ev(`document.querySelectorAll('#cmBoard .board .hearts').length`), 0, 'no extra heart tag on the likes board');

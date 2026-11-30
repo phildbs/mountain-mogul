@@ -6,7 +6,7 @@ export default async function ({ browser, url }) {
   const g = await openGame(browser, url);
   const check = async () => { await g.ev(`(async () => { blogAt = 0; await checkBlog(); })()`); return g.ev(`[$('blogNew').hidden, $('blogNew').textContent, $('mBlog').classList.contains('isnew')]`); };
   eq(await g.ev(`[!$('title').hidden, $('blogCard').getAttribute('href'), $('blogCard').offsetHeight > 20]`), [true, 'blog.html', true], 'a Dev blog card on the title screen');
-  eq(await check(), [false, 'New post', true], 'tagged New post before you read it');
+  eq(await check(), [false, 'New', true], 'tagged New before you read it');
 
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), p = await ctx.newPage(), errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
@@ -39,7 +39,7 @@ export default async function ({ browser, url }) {
   const seen = await ev(`localStorage.getItem('mm.blogSeen')`);
   eq(seen, 'hello-players', 'the blog remembers the newest post read');
   await g.ev(`localStorage.setItem('mm.blogSeen', ${JSON.stringify(seen)})`);
-  eq(await check(), [true, 'New post', false], 'read: no tag');
+  eq(await check(), [true, 'New', false], 'read: no tag');
 
   // a signed-in player without a name picks one, then comments
   await ev(`__fakeSwitch('u-snowy', 'snowy@example.invalid')`); await load();
