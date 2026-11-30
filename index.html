@@ -9363,6 +9363,11 @@ function sheetAct(b) {
   else if (a === 'qSm') { const t = trailById(+b.dataset.id); if (t && t.sm) { t.sm.mode = SM_NEXT[t.sm.mode] || 'auto'; renderSheet(); scheduleSave(); } }
   else if (a === 'bulkGroom') { for (const t of realTrails()) { t.groomed = b.dataset.v === '1'; updateTrailSnow(t, todayWx()); } renderSheet(); scheduleSave(); toast(b.dataset.v === '1' ? 'Every trail will be groomed tonight.' : 'Grooming stopped on every trail.'); }
   else if (a === 'bulkSmTarget') { const ts = smGroup(+b.dataset.r); if (ts.length) { const v = clamp(smTargetOf(ts) + +b.dataset.d, 12, 96); for (const t of ts) t.sm.target = v; renderSheet(); scheduleSave(); } }
+  else if (a === 'smAll' || a === 'smHubs') {
+    const v = b.dataset.v, sms = a === 'smAll' ? smAll() : smHubs().map((A) => A.sm);
+    for (const m of sms) m.mode = v;
+    renderSheet(); scheduleSave(); toast(`${a === 'smAll' ? 'All snow guns' : 'Guest area snow guns'}: ${SM_WORD[v]}`);
+  }
   else if (a === 'bulkSm') { let n = 0; for (const t of realTrails()) if (t.sm && t.sm.on) { t.sm.mode = b.dataset.v; n++; } renderSheet(); scheduleSave(); toast(`Snow guns on ${n} ${n === 1 ? 'trail' : 'trails'}: ${SM_WORD[b.dataset.v]}`); }
   else if (a === 'matchWho') openCreator(b.dataset.uid); // a rival's profile, from the standings
   else if (a === 'pastReport') { const h = (state.history || [])[+b.dataset.i]; if (h) showReport(h, true); } else if (a === 'sign' && obj) {
@@ -21682,6 +21687,23 @@ function baseGunZone() {
 const baseGunDepth = () => { const z = baseGunZone(); return z.length ? z.reduce((a, k) => a + NS[k], 0) / z.length : Infinity; };
 const baseGuns = () => { const n = baseGunZone().length; return n ? Math.max(Math.min(4, Math.ceil(n / 15)), Math.ceil(n / 60)) : 0; };
 const baseSmCost = () => baseGuns() * GUN_COST + BASE_PIPE;
+// Every snow gun at once, trails, guest areas and the base, plus all the guest areas on their own (Adum888's idea, Nov 30).
+const smHubs = () => world.areas.filter((A) => isHub(A) && A.sm && A.sm.on);
+const smTrailsOn = () => world.trails.filter((t) => t.sm && t.sm.on);
+const smAll = () => [...smTrailsOn().map((t) => t.sm), ...smHubs().map((A) => A.sm), ...(state.baseSm ? [state.baseSm] : [])];
+const smShared = (sms) => (sms.length && sms.every((m) => m.mode === sms[0].mode) ? sms[0].mode : null);
+const smSeg = (act, mode, label) => `<div class="seg" role="group" aria-label="${label}">${[['auto', 'Auto', 'each to its target'], ['always', 'Always', 'every cold night'], ['off', 'Off', 'guns idle']]
+  .map(([k, l, sub]) => `<button data-action="${act}" data-v="${k}" aria-pressed="${mode === k}">${l}<small>${sub}</small></button>`).join('')}</div>`;
+function allSnowSection() {
+  const all = smAll(), hubs = smHubs();
+  if (visiting || !all.length) return '';
+  const nT = smTrailsOn().length, parts = [nT ? `${nT} ${nT === 1 ? 'trail' : 'trails'}` : '', hubs.length ? `${hubs.length} guest ${hubs.length === 1 ? 'area' : 'areas'}` : '', state.baseSm ? 'the base area' : ''].filter(Boolean);
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+  return `<div class="field-label">All snow guns</div>${smSeg('smAll', smShared(all), 'All snow guns')}
+    <p class="help">Sets the guns on ${list} at once${smShared(all) ? '' : ' (right now they’re mixed)'}. Always makes snow every cold night, even with plenty already down: more snow, a bigger bill. You can still change any one on its own card.</p>
+    ${hubs.length ? `<div class="field-label">Guest areas</div>${smSeg('smHubs', smShared(hubs.map((A) => A.sm)), 'Guest area snow guns')}
+    <p class="help">Just the guns on your ${hubs.length === 1 ? 'guest area' : `${hubs.length} guest areas`}.</p>` : ''}`;
+}
 function baseSnowSection() {
   if (!baseZone().length) return '';
   const d = baseDepth(), sm = state.baseSm, closed = overnightOk() && !state.summer;
@@ -21946,6 +21968,7 @@ function weatherSheet(noHead) {
       Snowmaking needs about ${tempF(28)} or colder. Trails need ${inch(OPEN_NEED[0])} of base to open, and black diamonds need ${inch(OPEN_NEED[2])}.
       ${spring ? ` ${springOld() ? `Spring bonus days continue while the average trail base stays at ${inch(SPRING_MIN_BASE)} or more, until May 31.` : `Spring bonus days continue while a lift from the base and trails with enough snow still bring skiers back to the base, until May 31.${springLoop() ? '' : ' Right now none do, so the season ends tonight.'}`}${gunsPacked() ? ' Snowmaking is off for the season, so May runs on the snow that’s left.' : ' Snowmaking stops after April 30.'}` : ''}</p>
     ${waterSection()}
+    ${allSnowSection()}
     ${baseSnowSection()}
     ${state.phase === 'closed' && !visiting ? `<div class="field-label">Stay closed</div>
       <button class="btn secondary" data-action="waitWeek">Stay closed for a week</button>
@@ -24907,7 +24930,7 @@ function trailsList() {
     ${list.length ? `<ul class="llist">${rows}</ul>` : '<p class="help">Nothing here right now.</p>'}
     ${visiting ? '' : `<div class="lbulk">${list.length && shownOpen < list.length ? `<button class="btn secondary" data-action="bulkOpen" data-v="open">Open ${list.length === all.length ? 'all' : 'these'} ${list.length - shownOpen} ${word(list.length - shownOpen)}</button>` : ''}${shownOpen ? `<button class="btn secondary" data-action="bulkOpen" data-v="close">Close ${list.length === all.length ? 'all' : 'these'} ${shownOpen} ${word(shownOpen)}</button>` : ''}</div>
       <div class="lbulk"><button class="btn secondary" data-action="bulkGroom" data-v="1">Groom all</button><button class="btn secondary" data-action="bulkGroom" data-v="0">Groom none</button>
-      ${ts.some((t) => t.sm && t.sm.on) ? '<button class="btn secondary" data-action="bulkSm" data-v="auto">All snow guns on Auto</button><button class="btn secondary" data-action="bulkSm" data-v="off">All snow guns off</button>' : ''}</div>
+      ${ts.some((t) => t.sm && t.sm.on) ? '<button class="btn secondary" data-action="bulkSm" data-v="auto">All trail guns on Auto</button><button class="btn secondary" data-action="bulkSm" data-v="always">All trail guns Always</button><button class="btn secondary" data-action="bulkSm" data-v="off">All trail guns off</button>' : ''}</div>
       ${smTargetsHtml()}`}`;
 }
 // Auto snowmaking targets for every trail of one difficulty at once (Adum888's idea). Shows the target most of them share.
@@ -28872,6 +28895,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.30', date: 'Nov 30, 2026', title: 'All snow guns at once', items: [
+    'Manage › Snow has a new All snow guns switch: Auto, Always or Off for every snow gun you have, on trails, guest areas and the base, in one tap. You can still change any one on its own card.',
+    'Guest areas get a snow gun switch of their own there too, so you can run them all without touching your trails.',
+    'The Trails list adds All trail guns Always, beside Auto and Off. Thanks Adum888!'] },
   { v: '4.29.1', date: 'Nov 30, 2026', title: 'Night crowds spread across your lifts', small: true, items: [
     'Fixed: when night skiing started, the night crowd could all line up at one lift, with a two-hour line, while lifts beside it going to the same place had none. Guests walking over to a lift through a guest area now count toward its line, so the next guests choose another lift. Thanks to the player at Sunrise!'] },
   { v: '4.29', date: 'Nov 30, 2026', title: 'Resort of the day for everyone, and comments in the game', items: [
