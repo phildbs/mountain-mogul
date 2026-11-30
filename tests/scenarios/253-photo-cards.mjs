@@ -19,7 +19,7 @@ export default async function ({ browser, url }) {
       localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`);
     await g.ev('location.reload()').catch(() => {}); await g.reloaded();
     // Resort of the day on the title screen, with its photo
-    await g.page.waitForFunction(() => !document.getElementById('rotdCard').hidden && document.querySelector('#rotdCard img'), null, { timeout: 15000 });
+    await g.page.waitForFunction(() => !document.getElementById("rotdCard").hidden && document.querySelector('#rotdCard img'), null, { timeout: 15000 });
     const rd = await g.ev(`(() => { const b = $('rotdCard'), r = b.getBoundingClientRect(); return { text: b.innerText.replace(/\\s+/g, ' '), on: r.top >= 0 && r.bottom <= innerHeight + 400, w: r.width }; })()`);
     assert(/Resort of the day/i.test(rd.text) && /Elk Pines/i.test(rd.text) && /Snowy/.test(rd.text) && /14 lifts/.test(rd.text), `Resort of the day: the staff pick, by its maker (${rd.text})`);
     if (SHOTS) await g.page.screenshot({ path: `${SHOTS}/title-${tag}.png` });
