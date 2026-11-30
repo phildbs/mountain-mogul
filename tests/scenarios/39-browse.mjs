@@ -19,7 +19,8 @@ export default async function ({ browser, url }) {
   eq(shelves[3][1][0], 'Old Giant', 'biggest first');
   assert(/2 h ago/.test(await g.ev(`$('cmBrowseTab').innerText`)), 'recent cards say when they were played');
   assert(/Guest/i.test(await g.ev(`document.querySelector('#cmBrowseTab .shelf:nth-child(2)').innerText`)), 'guest resorts are tagged');
-  eq(await g.ev(`document.querySelectorAll('#cmBrowseTab [data-action=visit]').length`), 2 + 3 + 2 + 3, 'every card can be visited');
+  eq(await g.ev(`document.querySelectorAll('#cmBrowseTab .visitb[data-action=visit]').length`), 2 + 3 + 2 + 3, 'every card can be visited');
+  eq(await g.ev(`document.querySelectorAll('#cmBrowseTab .bc-pic[data-action=visit]').length`), 2 + 3 + 2 + 3, 'and its photo visits it too');
   // See all opens one shelf with every resort, chips switch shelves, and All shelves goes back
   eq(await g.ev(`[...document.querySelectorAll('#cmBrowseTab .seeall')].map((b) => b.textContent)`), ['See all 4 ›', 'See all 4 ›'], 'shelves with more than three offer See all');
   await g.click('#cmBrowseTab .seeall'); await g.wait(150);

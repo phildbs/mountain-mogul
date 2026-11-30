@@ -216,7 +216,7 @@
       const sub = (r, f) => (Array.isArray(r.data) ? { ...r, data: r.data.filter(f) } : r);
       const any = (s) => (x) => s.split(',').some((t) => { const [c, op, n] = t.split('.'); return op === 'gt' && x[c] > +n; });
       const cap = (r) => (Array.isArray(r.data) ? { ...r, data: r.data.slice(0, db().maxRows || 1000) } : r);
-      const filt = (p) => ({ eq: (k, v) => filt(p.then((r) => sub(r, (x) => x[k] === v))), or: (s) => filt(p.then((r) => sub(r, any(s)))),
+      const filt = (p) => ({ eq: (k, v) => filt(p.then((r) => sub(r, (x) => x[k] === v))), in: (k, vs) => filt(p.then((r) => sub(r, (x) => vs.includes(x[k])))), or: (s) => filt(p.then((r) => sub(r, any(s)))),
         then: (res, rej) => p.then(cap).then(res, rej) });
       return filt(rpcCall(fn, args));
     },
