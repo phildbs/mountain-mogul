@@ -1,6 +1,6 @@
-// Fame, the eighth leaderboard: guests on a typical recent winter day × reputation. Older saves start from the
-// days they remember (summer and closed days left out), the rolling average is saved, and resorts whose online
-// summary predates Fame (or sandboxes) stay off the board rather than being guessed at.
+// Fame, the leaderboard that took Reputation's place: guests on a typical recent winter day × reputation. Older
+// saves start from the days they remember (summer and closed days left out), the rolling average is saved, and
+// resorts whose online summary predates Fame (or sandboxes) stay off the board rather than being guessed at.
 import { openGame, eq, assert } from '../harness.mjs';
 const seed = `(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{"rows":[],"users":{}}');
   const row = (id, s) => d.rows.push({ id, owner: 'u' + id, public: true, updated_at: new Date().toISOString(), summary: { v: 1, mt: 'juniper', when: 'Season 2', trails: 9, lifts: 3, bestGuests: 4000, ...s } });
@@ -33,7 +33,7 @@ export default async function ({ browser, url }) {
   // the board
   await g.ev(`openCommunity('board')`); await g.wait(600);
   await g.ev(`document.querySelector('#cmBoard .metrics [data-v=fame]').click()`); await g.wait(200);
-  eq(await g.ev(`document.querySelectorAll('#cmBoard .metrics button').length`), 8, 'eight boards');
+  eq(await g.ev(`[...document.querySelectorAll('#cmBoard .metrics button')].map((b) => b.dataset.v)`), ['guests', 'day', 'season', 'visitors', 'size', 'fame', 'likes'], 'seven boards: Fame in, Reputation out');
   eq(await g.ev(`ranked('fame').map((m) => m.name)`), ['Big Loved', 'Middling', await g.ev(`state.resortName`)], 'ranked by Fame; old summaries and sandboxes left off');
   eq(await g.ev(`document.querySelector('#cmBoard .podium .p1 .pv').textContent`), '6,000 · Excellent', 'shows the Fame score and reputation word');
   assert(await g.ev(`/typical winter day/.test(document.querySelector('#cmBoard .board-note').textContent)`), 'explains what Fame is');
