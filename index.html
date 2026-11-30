@@ -390,6 +390,7 @@ body.visiting .badge { cursor: default; }
 .metrics::-webkit-scrollbar { display: none; }
 .metrics button { flex: none; border: 0; background: rgba(20, 36, 58, 0.06); border-radius: 999px; padding: 6px 11px; font: 600 12px var(--ui); color: var(--ink-2); cursor: pointer; }
 .metrics button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.board-note { margin: -4px 0 10px; }
 /* the podium: first in the middle and raised, second and third either side */
 .podium { list-style: none; margin: 0 0 8px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-items: stretch; padding-top: 15px; }
 .podium .pod { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 1px; padding: 22px 8px 10px; border-radius: 14px; background: #fff; border: 1px solid var(--line); min-width: 0; }
@@ -26152,7 +26153,18 @@ function recordDay(r) {
   rc.bestGuests = Math.max(rc.bestGuests, r.guests);
   if (r.guests) rc.bestDayProfit = rc.bestDayProfit == null ? dayOwnProfit(r) : Math.max(rc.bestDayProfit, dayOwnProfit(r));
   rc.totalVisitors += r.guests;
+  // Fame's guests: a rolling average of open winter days, about the last two weeks. Closed days don't drag it down.
+  if (r.guests) { const was = recentGuests(); rc.recentGuests = was == null ? r.guests : was + (r.guests - was) * FAME_K; }
   refreshCommBtn();
+}
+const FAME_K = 2 / 15; // weight of the newest day: an average over roughly the last 14 open days
+// Guests on a typical recent winter day. Saves from before Fame start from the days they already remember, so a
+// resort's score doesn't wait on new days; null until a winter day with guests.
+function recentGuests() {
+  const rc = state.records;
+  if (rc && rc.recentGuests != null) return rc.recentGuests;
+  const h = (state.history || []).filter((r) => r.guests && !r.summer);
+  return h.length ? h.reduce((a, r) => a + r.guests, 0) / h.length : null;
 }
 function recordSeason(st) {
   if (!st) return;
@@ -26181,6 +26193,10 @@ const BOARDS = {
   visitors: { label: 'All-time guests', val: (m) => m.totalVisitors || 0, fmt: (v) => v.toLocaleString('en-US') },
   size: { label: 'Biggest resort', val: (m) => (m.trails || 0) * 10 + (m.lifts || 0) * 25 + (m.buildings || 0) * 5, fmt: (v, m) => `${m.trails || 0} trails · ${m.lifts || 0} lifts` },
   rep: { label: 'Reputation', val: (m) => m.rep || 0, fmt: (v) => repWordOf(v) },
+  // Big and well loved. Resorts show up here once they've saved since 4.27, so old summaries aren't guessed at.
+  fame: { label: 'Fame', val: (m) => m.fame ?? -Infinity, fmt: (v, m) => `${v.toLocaleString('en-US')} · ${repWordOf(m.rep || 1)}`,
+    note: 'Fame is how many guests a resort gets on a typical winter day lately, times its reputation. Big and well loved wins.',
+    empty: 'Resorts join the Fame board the next time they’re played. Finish a day to put yours on it.' },
   likes: { label: 'Most liked', val: (m) => m.likes || 0, fmt: (v) => `❤ ${v.toLocaleString('en-US')}` },
 };
 
@@ -26214,6 +26230,7 @@ function summaryDoc() {
     cash: state.sandbox ? null : Math.round(state.cash), rep: Math.round(state.reputation * 100) / 100, ...(state.sandbox ? { sandbox: true } : {}),
     trails: realTrails().length, lifts: world.lifts.length, buildings: realBlds().length,
     bestGuests: rc.bestGuests, bestDayProfit: rc.bestDayProfit, bestSeasonProfit: rc.bestSeasonProfit, totalVisitors: rc.totalVisitors,
+    ...(recentGuests() != null ? { fame: Math.round(recentGuests() * state.reputation) } : {}),
   };
 }
 // The leaderboard lists every mountain together; chips filter mountains in or out (remembered on this device).
@@ -27493,7 +27510,7 @@ function boardHtml(limit) {
   const on = boardMts();
   return `<div class="boardctl">${mtSelect('boardmt', on.size === 1 ? [...on][0] : '')}
     <div class="metrics" role="group" aria-label="Ranked by">${Object.entries(BOARDS).map(([k, b]) => `<button data-action="board" data-v="${k}" aria-pressed="${k === CLOUD.board}">${b.label}</button>`).join('')}</div></div>
-    ${list.length ? `<ol class="podium">${podium}</ol>${rows ? `<ol class="board">${rows}</ol>` : ''}` : '<p class="help">No resorts on these mountains yet. Finish a day to put yours on the board.</p>'}`;
+    ${B.note ? `<p class="help board-note">${B.note}</p>` : ''}${list.length ? `<ol class="podium">${podium}</ol>${rows ? `<ol class="board">${rows}</ol>` : ''}` : `<p class="help">${B.empty || 'No resorts on these mountains yet. Finish a day to put yours on the board.'}</p>`}`;
 }
 // Browse: other players' resorts in a few shelves, across all mountains.
 const sizeOf = (m) => BOARDS.size.val(m);
@@ -27637,7 +27654,8 @@ function standingHtml() {
   const gap = above ? B.val(above) - B.val(me) : 0;
   const gapTxt = !above ? 'Top of the board!'
     : CLOUD.board === 'guests' || CLOUD.board === 'visitors' ? `${gap.toLocaleString('en-US')} guests behind ${above.name}`
-      : CLOUD.board === 'day' || CLOUD.board === 'season' ? `${money(gap)} behind ${above.name}` : `Next up: ${above.name}`;
+      : CLOUD.board === 'day' || CLOUD.board === 'season' ? `${money(gap)} behind ${above.name}`
+      : CLOUD.board === 'fame' ? `${gap.toLocaleString('en-US')} fame behind ${above.name}` : `Next up: ${above.name}`;
   const priv = me.hidden ? `<span>Your resort is private, so only you see this. <button class="linkb" data-action="goPublic">Make it public</button></span>` : '';
   const guest = !me.hidden && CLOUD.guest ? '<span>You’re on the board as a guest. Sign in on the title screen to keep your resort safe and put your name on it.</span>' : '';
   const so = (CLOUD.social && CLOUD.social.get(slots.active)) || null;
@@ -28565,6 +28583,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.27', date: 'Nov 30, 2026', title: 'Fame: a new leaderboard', items: [
+    'A new Fame leaderboard: how many guests you get on a typical winter day lately, times your reputation. Big and well loved wins.',
+    'It follows about your last two weeks of open winter days, so growing your resort and keeping guests happy both lift you up. Closed days and summer don’t count against you.',
+    'Your resort joins the Fame board the next time you play it. Nothing about how your resort runs has changed.',
+  ] },
   { v: '4.26.1', date: 'Nov 30, 2026', title: 'See-through title cards', small: true, items: [
     'The cards on the title screen are lighter, so your resort shows through behind them, most of all on phones.',
   ] },
