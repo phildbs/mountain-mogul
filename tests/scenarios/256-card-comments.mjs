@@ -98,6 +98,22 @@ export default async function ({ browser, url }) {
   assert(/Comments are off, so nobody can add one/.test(await box(g)) && !(await g.ev(`!!$('cmtBody').querySelector('textarea')`)), 'no box to write in while off');
   await g.click('#cmtClose');
   eq(await line(), '', 'once opened, those comments are seen');
+  // in the game: the menu has your resort's comments
+  await g.click('#startBtn'); await g.wait(600);
+  await g.click('#badge'); await g.wait(200);
+  const mi = await g.ev(`$('mCmts').hidden ? '' : $('mCmts').textContent.replace(/\\s+/g, ' ').trim()`);
+  eq(mi, 'Comments on your resort 1', 'the game menu has your resort’s comments, with how many');
+  await g.click('#mCmts'); await g.wait(400);
+  assert(/Nice trails/.test(await box(g)) && /Allow comments/.test(await box(g)) && (await g.ev(`$('menu').hidden`)), 'it opens them, with the owner’s tools');
+  await g.click('#cmtClose');
+  // visiting someone else's: the visit menu has its comments
+  await g.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')), me = d.rows.find((r) => r.id === '${id}'), b = d.rows.find((r) => r.id === 'b0'); b.save = me.save; b.summary.mt = me.summary.mt; localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`); // something to visit
+  await g.ev(`(async () => { CLOUD.boardAt = 0; await loadBoard(true); await visitResort('b0'); })()`); await g.wait(800);
+  await until(g, `!$('visitCmts').hidden && /\(1\)/.test($('visitCmts').textContent)`);
+  await g.click('#visitCmts'); await g.wait(400);
+  eq(await g.ev(`$('cmtTitle').textContent`), 'Elk Pines', 'the visit menu opens the resort’s comments');
+  assert(/Great lifts!/.test(await box(g)) && /As Sam/.test(await box(g)), `read and write while visiting (${await box(g)})`);
+  await g.click('#cmtClose');
   eq(g.errors, [], 'no page errors');
   // the game's owner: the stats page's Comments tab, reported first, and Take down
   await g.page.evaluate(() => localStorage.setItem('FAKE_SESSION', JSON.stringify({ user: { id: 'owner', is_anonymous: false, email: 'phildbs@gmail.com' } })));
