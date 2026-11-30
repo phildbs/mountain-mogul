@@ -4922,6 +4922,11 @@ function clearAt(p) {
     if (n < 30) spawnPuff(trees.x[k], trees.y[k] + trees.s[k], trees.z[k]);
     n++;
   });
+  if (!matchPlay) for (const B of world.buildings.filter((B) => clearable(B) && (B.x - p.x) ** 2 + (B.z - p.z) ** 2 <= r * r)) { // planted ones too (TMunney, Nov 30)
+    if (state.cash < TREE_COST) { stroke.broke = true; break; }
+    if (n < 30) spawnPuff(B.x, heightAt(B.x, B.z) + 0.6, B.z);
+    removeBuilding(B); state.cash -= TREE_COST; state.cleared++; stroke.trees++; stroke.cost += TREE_COST; n++;
+  }
   if (n) {
     treeMesh.instanceMatrix.needsUpdate = true;
     const i0 = Math.floor(gx - r) - 1, i1 = Math.ceil(gx + r) + 1, j0 = Math.floor(gz - r) - 1, j1 = Math.ceil(gz + r) + 1;
@@ -6796,6 +6801,7 @@ function clearTreeSet(set) {
   if (!set.size) return;
   let i0 = WN, i1 = 0, j0 = WN, j1 = 0, n = 0;
   for (const k of set) {
+    if (k < 0) { const B = bldById(-k); if (B && clearable(B)) { spawnPuff(B.x, heightAt(B.x, B.z) + 0.6, B.z); removeBuilding(B); state.cleared++; } continue; } // a planted tree
     if (!trees.alive[k]) continue;
     trees.alive[k] = 0;
     cellTrees[trees.cell[k]]--;
@@ -6921,7 +6927,8 @@ function areaBlocks(skip, plant) {
     for (const sm of t.samples) { const hw = sampleHW(t, sm) + 0.3, c = Math.ceil(hw); for (let dz = -c; dz <= c; dz++) for (let dx = -c; dx <= c; dx++) if (dx * dx + dz * dz <= hw * hw) mark(sm.x + dx, sm.z + dz, 'on a trail'); }
   }
   const box = (b, why) => { for (let z = Math.floor(b.z0); z <= Math.ceil(b.z1); z++) for (let x = Math.floor(b.x0); x <= Math.ceil(b.x1); x++) if (!b.r || boxDist({ x, z }, b) <= 0.5) mark(x, z, why); };
-  for (const B of world.buildings) box(boxOf(B, 0.5), 'too close to a building');
+  const glade = skip ? isGlade(skip) : state.landMode === 'glade';
+  for (const B of world.buildings) if (plant || glade || !clearable(B)) box(boxOf(B, 0.5), 'too close to a building');
   for (const r of lotRects()) rectCells(r, 0.5, (x, z) => mark(x, z, 'on the parking lot'));
   for (const a of world.areas) if (a !== skip && !(plant && isGlade(a))) for (const k of a.cells) if (!m.has(k)) m.set(k, 'already part of another area');
   for (const P of world.ponds) for (const k of P.cells) if (!m.has(k)) m.set(k, 'in a snowmaking pond');
@@ -7126,6 +7133,12 @@ function editArea(A) {
   select(null);
   renderSheet();
 }
+// Planted trees on the squares an area or pond takes, to clear with the mountain's own.
+function plantedOn(cells, set) {
+  if (matchPlay || !cells.length) return;
+  const on = new Set(cells);
+  for (const B of world.buildings) if (clearable(B)) { const bb = boxOf(B, 0.5); for (let z = Math.floor(bb.z0); z <= Math.ceil(bb.z1); z++) for (let x = Math.floor(bb.x0); x <= Math.ceil(bb.x1); x++) if (on.has(cellKey(x, z))) set.add(-B.id); }
+}
 function areaDraftInfo() {
   if (!areaDraft || !areaDraft.cells.size) return null;
   if (state.landMode === 'glade') return gladeDraftInfo();
@@ -7134,6 +7147,7 @@ function areaDraftInfo() {
   const n = areaDraft.cells.size, treeSet = new Set(), problems = [], old = areaDraft.editId == null ? null : areaById(areaDraft.editId);
   const added = old ? [...areaDraft.cells].filter((k) => !old.set.has(k)) : [...areaDraft.cells];
   for (const k of added) treesInBrush({ x: keyX(k), z: keyZ(k) }, 0.75, (t) => treeSet.add(t));
+  plantedOn(added, treeSet);
   if (n < AREA_MIN_CELLS) problems.push(`Paint a bigger area: at least about ${units.metric ? '0.2 ha' : 'half an acre'}.`);
   if (old) for (const L of areaLifts(old)) if (!nearCell({ set: areaDraft.cells }, L.a, 3) || !nearCell({ set: areaDraft.cells }, L.b, 3)) problems.push(`Keep both stations of ${L.name} inside the learning area.`);
   const lotWarn = lotReserve().some((r) => added.some((k) => boxDist({ x: keyX(k), z: keyZ(k) }, r) < 0.5));
@@ -8065,6 +8079,7 @@ function evalTrail(pts, width, allowPlans, grade, ws) {
   if (ws) for (const s of samples) treesInBrush(s, s.hw + 0.4, (k) => treeSet.add(k));
   for (const s of samples) if (s.bridge) treesInBrush(s, (s.hw || hw) + 1.8, (k) => treeSet.add(k));
   for (const e of [samples[0], samples[samples.length - 1]]) treesInBrush(e, (e.hw || hw) * 1.45 + 0.6, (k) => treeSet.add(k));
+  const blocker = buildingInTheWay(samples, hw * 0.85, treeSet);
   const grading = Math.round(an.len * TRAIL_WIDTHS[width].perUnit / 100) * 100;
   const bridges = an.bridges.length, roadBridges = an.roadBridges.length;
   const bridgeCost = (bridges + 2 * roadBridges) * TRAIL_WIDTHS[width].bridge + (approach ? approach.cost : 0);
@@ -8073,7 +8088,6 @@ function evalTrail(pts, width, allowPlans, grade, ws) {
   const last = samples[samples.length - 1];
   const from = connAt(samples[0], ghost, 'start'), to = connAt(last, ghost, 'end');
   const problems = an.problems.slice();
-  const blocker = buildingInTheWay(samples, hw * 0.85);
   if (blocker) problems.push(`The trail runs into ${blocker.name}.`);
   let startOk = from && (from.kind === 'lift' || from.kind === 'trail' || from.kind === 'hub');
   let endOk = to && (to.kind === 'base' || ((to.kind === 'trail' || to.kind === 'lift' || to.kind === 'top' || to.kind === 'hub') && to.obj.returns));
@@ -8153,7 +8167,7 @@ function evalShape(t, ws) {
   }
   if (outside) problems.push('Part of the trail would be outside your property. Narrow it there.');
   const hits = (bb, S, w) => S.some((sm) => boxDist(sm, bb) < w(sm) * 0.85);
-  const blocker = world.buildings.find((B) => { const bb = boxOf(B); return hits(bb, samples, (x) => x.hw) && !hits(bb, t.samples, (x) => sampleHW(t, x)); });
+  const blocker = inTheWay((B) => { const bb = boxOf(B); return hits(bb, samples, (x) => x.hw) && !hits(bb, t.samples, (x) => sampleHW(t, x)); }, treeSet);
   if (blocker) problems.push(`The trail would run into ${blocker.name}. Narrow it there.`);
   const changed = !sameWs(ws, currentWs(t));
   const cost = grading + treeSet.size * TREE_COST + bridgeCost + gunCost;
@@ -8304,7 +8318,8 @@ function evalLift(a0, b0, type, allowPlans, self) {
   for (const [name, sa, sb] of stations) {
     if (distXZ(a, sa) < 4 || distXZ(a, sb) < 4 || distXZ(b, sa) < 4 || distXZ(b, sb) < 4) { problems.push(`Too close to the ${name} stations.`); break; }
   }
-  const lineBlock = world.buildings.find((B) => segNearBox(a, b, boxOf(B), 0.8) || boxDist(a, boxOf(B)) < 2.5 || boxDist(b, boxOf(B)) < 2.5);
+  const treeSet = liftTreeSet(a, b);
+  const lineBlock = inTheWay((B) => segNearBox(a, b, boxOf(B), 0.8) || boxDist(a, boxOf(B)) < 2.5 || boxDist(b, boxOf(B)) < 2.5, treeSet);
   if (lineBlock) problems.push(`Too close to ${lineBlock.name}.`);
   if (lotDist(a) < 1.5 || lotDist(b) < 1.5) problems.push('A station can’t go on the parking lot.');
   if (world.ponds.some((P) => P.cells.some((k) => Math.hypot(keyX(k) - a.x, keyZ(k) - a.z) < 4.5 || Math.hypot(keyX(k) - b.x, keyZ(k) - b.z) < 4.5))) problems.push('A station can’t go in or right beside a snowmaking pond.');
@@ -8312,7 +8327,6 @@ function evalLift(a0, b0, type, allowPlans, self) {
   if (roadDist(a.x, a.z) < ROAD_HW + 1.8 || roadDist(b.x, b.z) < ROAD_HW + 1.8) problems.push('A station can’t go on the access road.');
   else if (lay.sup.some((p) => !p.term && !p.belt && roadDist(a.x + lay.dx * p.s, a.z + lay.dz * p.s) < ROAD_HW + 0.4)) problems.push('A lift tower would stand on the access road. Move the line a little.');
   if (self && self.mid) for (const m of midProblems(self, self.mid.s, a, b, type)) problems.push(`Mid-station: ${m}`); // it stays the same share of the way up
-  const treeSet = liftTreeSet(a, b);
   const build = Math.round((t.base + t.perUnit * lay.slopeM / 10) / 1000) * 1000;
   const cost = build + treeSet.size * TREE_COST;
   const stats = liftStats({ type }, lay);
@@ -8432,12 +8446,12 @@ function midProblems(L, s, a = L.a, b = L.b, type = L.type) {
   if (!inProperty(p.x, p.z)) out.push('The mid-station must be on your property.');
   if (sampleGrid(GR, p.x + HALF, p.z + HALF) > 0.5) out.push('The ground here is too steep for a station. Try a flatter spot on the line.');
   for (const M of world.lifts) if (M !== L && [M.a, M.b, ...(M.midUp ? [M.midUp.a] : [])].some((q) => distXZ(p, q) < 4)) { out.push(`Too close to the ${M.name} stations.`); break; }
-  const B = world.buildings.find((B) => boxDist(p, boxOf(B)) < 2.5);
+  const B = inTheWay((B) => boxDist(p, boxOf(B)) < 2.5, new Set());
   if (B) out.push(`Too close to ${B.name}.`);
   if (lotDist(p) < 1.5) out.push('A station can’t go on the parking lot.');
   return out;
 }
-function midTrees(p) { const set = new Set(); treesInBrush(p, 4.2, (k) => set.add(k)); return set; }
+function midTrees(p) { const set = new Set(); treesInBrush(p, 4.2, (k) => set.add(k)); inTheWay((B) => boxDist(p, boxOf(B)) < 2.5, set); return set; }
 function midInfo(L, s) {
   const p = midAt(L.a, L.b, s), treeSet = midTrees(p), build = midCost(L.type);
   return { s, p, treeSet, build, cost: build + treeSet.size * TREE_COST, problems: midProblems(L, s) };
@@ -12088,14 +12102,15 @@ function parkCheck(P, self = -1) {
   });
   if (hmax - hmin > 3.2 + 0.12 * Math.max(parkW(P), parkD(P))) add('The ground here is too steep for a lot. Try a flatter spot, or a smaller lot.');
   parks().forEach((Q, i) => { if (i !== self && rectsOverlap(r, parkRect(Q), -0.06)) add(`${Q.name} is in the way.`); });
-  for (const B of world.buildings) if (rectsOverlap(r, boxRect(boxOf(B, 0.2)))) add(`${B.name} is in the way.`);
+  const plantedSet = new Set();
+  for (const B of world.buildings) if (rectsOverlap(r, boxRect(boxOf(B, 0.2)))) { if (clearable(B)) plantedSet.add(-B.id); else add(`${B.name} is in the way.`); }
   for (const t of realTrails()) if (t.samples.some((s) => rectDist(s, r) < sampleHW(t, s) * 0.85)) add(`${t.name} runs across it.`);
   for (const L of world.lifts) {
     const n = Math.ceil(distXZ(L.a, L.b) / 0.5);
     if ([L.a, L.b, ...(L.midUp ? [L.midUp.a] : [])].some((q) => rectDist(q, r) < 2.5) || Array.from({ length: n + 1 }, (_, k) => ({ x: lerp(L.a.x, L.b.x, k / n), z: lerp(L.a.z, L.b.z, k / n) })).some((q) => rectDist(q, r) < 0.8)) add(`Too close to ${L.name}.`);
   }
   for (const A of world.areas) if (A.cells.some((k) => rectDist({ x: keyX(k), z: keyZ(k) }, r) < 0.5)) add(`It overlaps ${A.name}.`);
-  const treeSet = new Set(), b = rectBox(r, 0.4);
+  const treeSet = new Set(plantedSet), b = rectBox(r, 0.4);
   treesInBrush({ x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 }, Math.hypot(b.x1 - b.x0, b.z1 - b.z0) / 2, (k) => { if (rectDist({ x: trees.x[k], z: trees.z[k] }, r) < 0.4) treeSet.add(k); });
   const grading = problems.length ? 0 : levelRot(r, rectHeight(P), 1.5, true).cost;
   return { problems, treeSet, grading, spaces: parkSpaces(P) };
@@ -12143,7 +12158,7 @@ function roadCheck(d) {
       if (!start && QP.some((q) => distXZ(p, q) < hw + rkind(Q).hw + 0.2)) add(`It runs into ${Q.name}.`);
     }
     lots.forEach((lr, i) => { if (rectDist(p, lr) < hw - 0.05 && !(last && door && door.i === i)) add(`${parks()[i] ? parks()[i].name : 'A parking lot'} is in the way.${door ? '' : ' End the road at a lot’s entrance (its P tag).'}`); });
-    const B = world.buildings.find((B) => boxDist(p, boxOf(B, 0.1)) < hw);
+    const B = inTheWay((B) => boxDist(p, boxOf(B, 0.1)) < hw, treeSet);
     if (B) add(`${B.name} is in the way.`);
     for (const L of world.lifts) {
       if ([L.a, L.b, ...(L.midUp ? [L.midUp.a] : [])].some((q) => distXZ(p, q) < 3)) add(`Too close to the ${L.name} stations.`);
@@ -12210,7 +12225,7 @@ function routeGround(kind, end) {
   const m = hw + 0.4; // a little room, so the smoothed road still clears it
   for (const R of proads()) { const k = rkind(R).hw + hw + 0.5; for (const q of proadPath(R)) mark(around(q, k), (p) => distXZ(p, q) < k, near); }
   lotRects().forEach((r, i) => mark(rectBox(r, m), (p) => rectDist(p, r) < m && !(end && end.i === i && distXZ(p, end.d) < 3), hard));
-  for (const B of world.buildings) { const b = boxOf(B, 0.1), bb = b.r ? rectBox(b.r, m) : { x0: b.x0 - m, x1: b.x1 + m, z0: b.z0 - m, z1: b.z1 + m }; mark(bb, (p) => boxDist(p, b) < m, hard); }
+  for (const B of world.buildings) { if (clearable(B)) continue; const b = boxOf(B, 0.1), bb = b.r ? rectBox(b.r, m) : { x0: b.x0 - m, x1: b.x1 + m, z0: b.z0 - m, z1: b.z1 + m }; mark(bb, (p) => boxDist(p, b) < m, hard); } // planted trees are cleared
   for (const L of world.lifts) {
     for (const q of [L.a, L.b, ...(L.midUp ? [L.midUp.a] : [])]) mark(around(q, 3.4), (p) => distXZ(p, q) < 3.4, hard);
     if (L.lay && L.lay.sup) for (const u of L.lay.sup) if (!u.term && !u.belt) { const q = { x: L.a.x + L.lay.dx * u.s, z: L.a.z + L.lay.dz * u.s }; mark(around(q, m + 0.4), (p) => distXZ(p, q) < m + 0.4, hard); }
@@ -18993,13 +19008,13 @@ function validateBuilding(type, tier, x, z, rot, selfId) {
     if (r.d > r.hw + 3.5 || Math.sin(a) * r.nx + Math.cos(a) * r.nz > -0.5) problems.push(`The ${t.name.toLowerCase()} has to go right beside the access road${newLots() ? ' or one of your roads' : ''}, facing it, so buses can pull in.`);
   }
   if (lotOverlapsBox(bb)) problems.push('That overlaps the parking lot.');
-  const other = world.buildings.find((o) => o.id !== selfId && boxOverlap(boxOf(o, 0.4), bb));
+  const treeSet = new Set(), sp = t.tiers ? t.tiers[tier] : t;
+  const other = inTheWay((o) => o.id !== selfId && boxOverlap(boxOf(o, 0.4), bb), type === 'tree' ? null : treeSet);
   if (other) problems.push(`Too close to ${other.name}.`);
   const tr = realTrails().find((tt) => tt.samples.some((s) => boxDist(s, bb) < sampleHW(tt, s) * 0.85));
   if (tr) problems.push(`That overlaps ${tr.name}.`);
   const lf = world.lifts.find((L) => segNearBox(L.a, L.b, bb, 0.8) || boxDist(L.a, bb) < 2.5 || boxDist(L.b, bb) < 2.5);
   if (lf) problems.push(`Too close to ${lf.name}.`);
-  const treeSet = new Set(), sp = t.tiers ? t.tiers[tier] : t;
   footprintTrees({ x, z, rot }, sp.w, sp.d, t.decor ? 0.15 : 0.35, treeSet);
   const Q = BY_ROAD.includes(type) && drivewayQuad({ type, x, z, rot });
   if (Q) for (const p of drivewayPoints(Q, 6, 3)) treesInBrush(p, 0.9, (k) => treeSet.add(k)); // clear the apron too
@@ -19014,8 +19029,19 @@ function footprintTrees(b, w, d, pad, set) {
   });
 }
 // Trails and lifts can't be built through buildings either.
-function buildingInTheWay(samples, pad) {
-  return world.buildings.find((b) => { const bb = boxOf(b); return samples.some((s) => boxDist(s, bb) < (s.hw ? s.hw * 0.85 : pad)); });
+function buildingInTheWay(samples, pad, set) {
+  return inTheWay((b) => { const bb = boxOf(b); return samples.some((s) => boxDist(s, bb) < (s.hw ? s.hw * 0.85 : pad)); }, set);
+}
+/* Planted trees (Buildings › Tree, or Replant on open ground) are buildings, so a new trail, lift, lot or road refused
+   to go through them ("runs into Tree") and the Clear trees brush left them standing (TMunney, Nov 30). Now they're
+   cleared like the mountain's own trees, at the same price: in a tree set they're minus their building's id. Not in
+   King of the Mountain, whose server clears only the mountain's own trees. */
+function clearable(B) { return B.type === 'tree' && !matchPlay; }
+// The first building that `hit` finds in the way, putting the planted trees it finds into `set` to clear instead.
+function inTheWay(hit, set) {
+  let block = null;
+  for (const B of world.buildings) if (hit(B)) { if (set && clearable(B)) set.add(-B.id); else if (!block) block = B; }
+  return block;
 }
 
 /* ---------- Building instances ---------- */
@@ -21785,6 +21811,7 @@ function pondCellProblem(x, z, blocks) {
 function pondDraftInfo() {
   const cells = [...areaDraft.cells], n = cells.length, treeSet = new Set(), problems = [];
   for (const k of cells) treesInBrush({ x: keyX(k), z: keyZ(k) }, 0.75, (t) => treeSet.add(t));
+  plantedOn(cells, treeSet);
   if (n < POND_MIN_CELLS) problems.push('Paint a bigger pond: at least about 0.4 acres.');
   // one connected pond
   const seen = new Set([cells[0]]), q = [cells[0]];
@@ -30973,6 +31000,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.22.1', date: 'Nov 30, 2026', title: 'Planted trees clear like the rest', small: true, items: [
+    'New trails, lifts, buildings, parking lots, roads, learning areas and ponds clear the trees you planted, just like the mountain’s own trees, at the same price. Before, they said a tree was in the way. Thanks TMunney!',
+    'The Clear trees brush now clears planted trees too, so you no longer have to bulldoze them one by one.',
+  ] },
   { v: '4.22', date: 'Nov 30, 2026', title: 'Summer fixes and shorter lines', items: [
     'Bike trails can start at a lift’s mid-station. Riders get off there for them. Thanks Adum888!',
     'In summer the Trails list shows your bike trails, with a tab for the ski trails.',
