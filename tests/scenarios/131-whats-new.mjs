@@ -1,5 +1,5 @@
 // What's new: folded by day for the last week and by week before, newest group and update open, fixes folded together,
-// and King of the Mountain-only changes on their own tab, never headlining (that tab opens first in a match).
+// and the old King of the Mountain-only changes left out (the mode ended in 4.23), never headlining.
 import { openGame, eq, assert } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url, { width: 390, height: 844 });
@@ -25,14 +25,8 @@ export default async function ({ browser, url }) {
   else eq([r.firstOpen, r.shownOpen], [0, 1], 'only the newest update is open');
   eq([r.ups, r.fixes], [r.bigs, r.smalls], 'every update and fix is listed once');
   eq([r.tab, r.leaks], ['all', false], 'outside a match it opens on the game’s updates, with no match-only changes in them');
-  const k = await g.ev(`(() => { $('wnTabs').querySelector('[data-wn=kotm]').click(); const L = $('wnList');
-    return { n: KOTM_CHANGES.length, ups: L.querySelectorAll('.wn-up:not(.wn-fixes)').length, fixes: L.querySelectorAll('.wn-small').length, bigs: KOTM_CHANGES.filter((c) => !c.small).length,
-      name: /King of the Mountain: |in King of the Mountain, /.test(L.textContent), tab: $('wnTabs').querySelector('[aria-pressed=true]').dataset.wn, open: L.querySelector('.wn-week').open }; })()`);
-  assert(k.n > 0, 'King of the Mountain changes are tagged');
-  eq([k.tab, k.ups + k.fixes, k.ups, k.name, k.open], ['kotm', k.n, k.bigs, false, true], 'the King of the Mountain tab lists each once, grouped by day, without repeating the mode’s name');
-  // A new version since you last looked: the tab says how many.
-  const b = await g.ev(`(() => { localStorage.setItem('mm.seenVersion', KOTM_CHANGES[2].v); $('whatsNew').hidden = true; openWhatsNew(); return $('wnTabs').querySelector('[data-wn=kotm] .wn-new')?.textContent; })()`);
-  assert(/^\d+ new$/.test(b || ''), `the tab counts new match changes (${b})`);
+  // King of the Mountain has ended (4.23): no tab of its own, and its old match-only changes aren't listed.
+  eq(await g.ev(`[$('wnTabs').hidden, KOTM_CHANGES.length, CHANGES.some((c) => c.kotm) && !GENERAL.some((c) => c.kotm)]`), [true, 0, true], 'no King of the Mountain tab, and its match-only changes stay out');
   await g.ev(`openWhatsNew('all')`);
   assert(!(await g.ev('latestBig().kotm')), 'a match-only change never headlines');
   assert(r.onlyFixes ? /small fix/.test(r.top) : r.top.startsWith(r.firstTitle), `newest update first: ${r.top}`);
