@@ -19,7 +19,7 @@ export default async function ({ browser, url }) {
   // the rules: from a lift top, to a base, not too steep
   const rules = await g.ev(`(() => { const L = world.lifts[0], dx = L.b.x - L.a.x, dz = L.b.z - L.a.z, d = Math.hypot(dx, dz), at = (s, o) => ({ x: L.a.x + dx / d * s - dz / d * o, z: L.a.z + dz / d * s + dx / d * o });
     const has = (v, re) => v.problems.some((p) => re.test(p)), straight = [at(d + 0.5, 4)]; for (let s = d - 8; s > 2; s -= 8) straight.push(at(s, 4)); straight.push(at(1, 6));
-    return { top: has(evalChain([at(d * 0.5, 8), at(1, 8)], 'bike'), /beside the top of a chairlift/), base: has(evalChain([at(d + 0.5, 4), at(d * 0.6, 6)], 'bike'), /Finish the trail in a base/),
+    return { top: has(evalChain([at(d * 0.5, 8), at(1, 8)], 'bike'), /beside the top or mid-station of a chairlift/), base: has(evalChain([at(d + 0.5, 4), at(d * 0.6, 6)], 'bike'), /Finish the trail in a base/),
       steep: has(evalChain(straight, 'bike'), /Too steep for bikes/) }; })()`);
   eq(rules, { top: true, base: true, steep: true }, 'it starts at a lift top, ends at a base, and a straight line down is too steep');
 

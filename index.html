@@ -9587,7 +9587,7 @@ function liftSheet(L) {
       <input class="name" id="nameInput" value="${esc(L.name)}" maxlength="28" aria-label="Lift name">${NAME_DICE}
       <button class="x" data-action="close" aria-label="Close">✕</button>
     </div>
-    <div class="status"><span class="pill ${L.planOff ? 'off' : !L.open ? 'off' : liftMode(L) === 'slow' ? 'slow' : 'on'}">${L.planOff ? 'Off today' : !L.open ? 'Stopped' : liftMode(L) === 'slow' ? 'Running slow' : 'Running'}</span>
+    <div class="status"><span class="pill ${L.planOff || !L.open || liftPlanMode(L) === 'off' ? 'off' : liftPlanMode(L) === 'slow' ? 'slow' : 'on'}">${L.planOff ? 'Off today' : !L.open ? 'Stopped' : liftPlanMode(L) === 'off' ? 'Off in plan' : liftPlanMode(L) === 'slow' ? 'Running slow' : 'Running'}</span>
       <span class="muted">${type.long}${L.learn ? ' · learners only' : ''}</span>
       <button class="link" data-action="toggleOpen">${L.open ? 'Stop lift' : 'Start lift'}</button></div>
     ${state.phase === 'open' && today ? `<div class="field-label">Today</div><p class="conn"><b>${liftInLine(L) * AGENT}</b> in line · about ${Math.round(liftWaitShown(L))} min wait · ${liftRiding(L) * AGENT} riding<br>${((today.liftRiders[L.id] || 0) * AGENT).toLocaleString('en-US')} rides so far · power ${money(Math.round((today.liftCost || {})[L.id] || 0))}</p>` : ''}
@@ -9875,6 +9875,7 @@ function sheetAct(b) {
   else if (a === 'profitType') { const k = b.dataset.v; if (profitHide.has(k)) profitHide.delete(k); else profitHide.add(k); storeList('mm.profitHide', profitHide); labelsDirty = true; refreshProfitMap(); renderSheet(); }
   else if (a === 'profitMap') { const o = Object.keys(PROFIT_MAP); setProfitMap(o[(o.indexOf(overlay.profit || 'off') + 1) % o.length]); renderSheet(); }
   else if (a === 'liftSort') { const o = ['name', 'rides', 'wait', 'status']; listView.lifts.sort = o[(o.indexOf(listView.lifts.sort) + 1) % o.length]; renderSheet(); }
+  else if (a === 'trailKind') { listView.trails.ski = b.dataset.v === 'ski'; renderSheet(); }
   else if (a === 'listSort') { const o = ['status', 'popular', 'name', 'rating', 'depth']; listView.trails.sort = o[(o.indexOf(listView.trails.sort) + 1) % o.length]; renderSheet(); }
   else if (a === 'qOpen') { const t = trailById(+b.dataset.id); if (t) setOpen('trail', t, !t.open); }
   else if (a === 'qGlade') { const A = areaById(+b.dataset.id); if (isGlade(A)) { pushUndo(A.closed ? 'opening a glade' : 'closing a glade'); A.closed = !A.closed; A.snowClosed = undefined; computeNetwork(); labelsDirty = true; scheduleSave(); renderSheet(); } }
@@ -14034,7 +14035,7 @@ function makeGuest(car, x, z) {
     xUntil: undefined, xZone: undefined, xFinal: undefined, hotel: undefined, owner: undefined, homeTries: undefined, nap: undefined, napped: undefined, px: undefined, py: undefined, pz: undefined, gone: undefined, rack: undefined, snowSkis: undefined, hubLoop: undefined,
     // summer (hidden until 4.0): views, weddings and events, the zip line
     told: undefined, viewL: undefined, evt: undefined, evSeat: undefined, evB: undefined, evDone: undefined, noLift: undefined, heard: undefined,
-    triedZ: undefined, hops: undefined, rqB: undefined, rs: undefined, bike: undefined, bikeLaps: undefined, bikeRuns: undefined, bikeHard: undefined, bkB: undefined, bs: undefined
+    triedZ: undefined, hops: undefined, rqB: undefined, rs: undefined, bike: undefined, bikeLaps: undefined, bikeRuns: undefined, bikeHard: undefined, bkB: undefined, bkPick: undefined, bs: undefined
   };
   // Shoppers browse for souvenirs, each at their own time between 10:30 and 3 so they don't all queue at once; some forgot goggles or gloves (more on a cold day); strong skiers with their own skis may want a tune.
   g.shopper = Math.random() < 0.35; g.shopAt = 630 + Math.random() * 270; g.wantsGear = Math.random() < (todayWx().hi < 15 ? 0.22 : 0.07);
@@ -14169,6 +14170,7 @@ function midStop(L, i, staff) {
       const Z = world.buildings.find((B) => B.type === 'zip' && rideOpen(B) && distXZ(B.door, U.a) <= SEV_NEAR + 2);
       if (Z) { g.triedZ = true; g.x = U.a.x; g.z = U.a.z; g.chair = -1; if (rideStop(g, 'zip', 0.25, Z)) continue; g.chair = i; }
     }
+    if (g.bike && summerNow() && !g.leaving && bikeMid(g, L)) { today.midOff = today.midOff || {}; today.midOff[L.id] = (today.midOff[L.id] || 0) + 1; continue; } // a bike trail from the mid-station
     if (g.sight) { keep.push(id); continue; } // sightseers ride to the top for the view
     const off = exitsV(D, g, 0, memo);
     if (off <= -30 || noisy(off) <= noisy(exitsV(L, g, 0, memo) - 0.25 * midSaved(L) * g.qh)) { keep.push(id); continue; }
@@ -14489,8 +14491,9 @@ function planFor(day) {
 }
 const hasBld = (type) => world.buildings.some((B) => B.type === type);
 const lunchOnlyOk = (B) => EATS.includes(B.type); // a hotel's rooms stay open all day
-// The summer plan starts with one lift running, the base chair or gondola that climbs highest, and shuts what only skiers use.
-const liftModeIn = (P, L) => P.lifts[L.id] || (P.kind === 'summer' ? (L.id === summerMainLift() ? 'full' : 'off') : 'full');
+// The summer plan starts with one lift running, the base chair or gondola that climbs highest, plus the village
+// gondolas that link the bases, and shuts what only skiers use.
+const liftModeIn = (P, L) => P.lifts[L.id] || (P.kind === 'summer' ? (L.id === summerMainLift() || isVillage(L) ? 'full' : 'off') : 'full');
 const bldModeIn = (P, B) => { if (P.kind === 'summer' ? SUMMER_SHUT.includes(B.type) : WINTER_SHUT.includes(B.type)) return 'closed'; const m = P.bld[B.id] || 'open'; return m === 'lunch' && !lunchOnlyOk(B) ? 'open' : m; };
 const lotsIn = (P) => clamp(P.lots == null ? state.lotSections : P.lots, 1, state.lotSections);
 // The plan the resort is running right now (during an open day), or null.
@@ -14524,7 +14527,7 @@ function resolvePlan(kind, dk) {
 }
 function startOps(day) {
   const ops = resolvePlan(planFor(day), state.summer && SUMMER_ON ? 'summer' : dayKind(day));
-  for (const L of world.lifts) if (ops.lifts[L.id] === 'off' && L.open && !isVillage(L)) { L.open = false; L.planOff = true; ops.off.push(L.id); }
+  for (const L of world.lifts) if (ops.lifts[L.id] === 'off' && L.open) { L.open = false; L.planOff = true; ops.off.push(L.id); } // village gondolas too: one set Off kept running all summer (Adum888)
   runOps = ops;
   styleLot();
   return ops;
@@ -16192,7 +16195,7 @@ const BTYPES = {
     desc: 'A cable from a tower by the top (or mid-station) of a chairlift or gondola down to a base. Summer guests at the top zip down instead of riding the lift. Shut in winter.' },
   // A bike trail (summer, hidden until 4.0) is a chain of points too: cost per point plus the trail by length; its upkeep is its trail crew (bikeCrewCost).
   bike: { name: 'Bike trail', where: 'any', cost: 500, sign: 'BIKE PARK', accent: 0x8a6440, w: 0.9, d: 0.9, upkeep: 0, noPad: true,
-    desc: 'A narrow dirt trail for mountain bikes, from beside the top of a chairlift or gondola down to a base. It can branch off another bike trail or run into one. Summer riders take their bikes up a lift with bike carriers and ride down. Under the snow in winter.' },
+    desc: 'A narrow dirt trail for mountain bikes, from beside the top (or mid-station) of a chairlift or gondola down to a base. It can branch off another bike trail or run into one. Summer riders take their bikes up a lift with bike carriers and ride down. Under the snow in winter.' },
   // Homes to sell: `value` is what one home sells for before ski-in/ski-out and the owners' mood; `dues` a day each once sold.
   condo: {
     name: 'Condo', where: 'low', cost: 220000, sign: 'CONDOS', accent: 0x9a5b32,
@@ -19464,7 +19467,10 @@ function estWait(B, svc) {
   const pool = POOL[svc], slots = poolSlots(B, pool), avg = (SVC_TIME[svc][0] + SVC_TIME[svc][1]) / 2;
   let thr = slots / avg;
   if (pool === 'seat' && bspec(B).counter) thr = Math.min(thr, bspec(B).counter * staffLevel().svc / AGENT);
-  return (B.q[pool].length + (B.used[pool] >= slots ? 3 : 0)) / Math.max(0.05, thr);
+  // Guests already walking over take the free places first, then join the line (two restaurants side by side: a crowd
+  // deciding at once all chose the one with the shorter line, which then had 90 minutes of it; Hawk Point, Nov 30).
+  const go = headedTo(B, pool), free = Math.max(0, slots - B.used[pool]);
+  return (B.q[pool].length + Math.max(0, go - free) + (B.used[pool] + go >= slots ? 3 : 0)) / Math.max(0.05, thr);
 }
 // The line as it stands, for the warning over a building: how long its last guest will wait, going by what the
 // guests in it came for (a lunch line isn't slowed by the long evening drinks the same building serves), and by
@@ -19718,8 +19724,8 @@ function maybeApres(g) {
   if (!g.apres) return false;
   g.apresDone = true;
   const list = world.buildings.filter((B) => (B.type === 'restaurant' || B.type === 'fine' || hotelDines(B)) && apresType(B) && bldOpenNow(B));
-  let best = null, bd = Infinity;
-  for (const B of list) { const d = distXZ(B.door, g); if (d < bd && (d < 14 || B.isBase)) { bd = d; best = B; } }
+  let best = null, bc = Infinity;
+  for (const B of list) { const d = distXZ(B.door, g), c = d * 0.1 + estWait(B, 'apres') * g.qh * 0.6; if (c < bc && (d < 14 || B.isBase)) { bc = c; best = B; } } // the nearest, unless its line is long
   if (!best) return false;
   startVisit(g, best, 'apres', { k: 'car' });
   return true;
@@ -19727,18 +19733,24 @@ function maybeApres(g) {
 // Guests on their way to each building, counted once a step and as each sets out. A fire pit or bench only counted
 // those already sitting or in line, so when the lifts closed hundreds chose the same free fire pit at once, walked
 // across the whole base, found it full and went off somewhere else (Adum888, Nov 27).
-let headedAt = null, headedOf = null, headed = new Map();
-function headedTo(B) {
+// The same goes for lines: estWait counts those on the way to each pool (seats, restrooms...) as well.
+let headedAt = null, headedOf = null, headed = new Map(), headedP = new Map();
+function headedTo(B, pool) {
   if (headedAt !== state.time || headedOf !== guests) {
-    headedAt = state.time; headedOf = guests; headed = new Map();
-    for (const g of guests) if (g.bid != null && !g.gone && (g.st === 'walk' || g.st === 'glide')) headed.set(g.bid, (headed.get(g.bid) || 0) + 1);
+    headedAt = state.time; headedOf = guests; headed = new Map(); headedP = new Map();
+    for (const g of guests) if (g.bid != null && !g.gone && (g.st === 'walk' || g.st === 'glide')) headedAdd(g.bid, g.svc);
   }
-  return headed.get(B.id) || 0;
+  return pool ? (headedP.get(B.id) || {})[pool] || 0 : headed.get(B.id) || 0;
+}
+function headedAdd(bid, svc) {
+  headed.set(bid, (headed.get(bid) || 0) + 1);
+  const pool = POOL[svc]; if (!pool) return;
+  const o = headedP.get(bid) || {}; o[pool] = (o[pool] || 0) + 1; headedP.set(bid, o);
 }
 // A free outdoor seat still to be had, counting everyone already walking over to it.
 const seatFree = (B) => B.used.seat + B.q.seat.length + headedTo(B) < poolSlots(B, 'seat');
 function startVisit(g, B, svc, resume) {
-  headedTo(B); headed.set(B.id, (headed.get(B.id) || 0) + 1);
+  headedTo(B); headedAdd(B.id, svc);
   if (g.night && g.leaving && !g.apresGuest && state.time >= closeTime() && nightOnly(B) && svc === apresSvc(B)) { g.apresGuest = true; g.apresDone = true; today.apres.guests += AGENT; thought(g, `Après at ${B.name} on the way down.`); }
   g.svc = svc; g.bid = B.id; g.resume = resume;
   if (LUNCH_SVCS.has(svc) && !g.ate && g.mealSet == null) g.mealSet = state.time;
@@ -21068,7 +21080,7 @@ function bldDraftSheet() {
   if (draft.moving) return moveDraftSheet();
   const t = BTYPES[draft.btype], s = t.tiers ? t.tiers[draft.btier || 0] : draft.btype === 'patrol' ? bspec({type: 'patrol', patrollers: 2}) : t, info = draft.info, tname = t.tiers ? tierName(t, s) : t.name;
   const chain = isChain(draft.btype) ? (draft.chain || []) : null, post = chain && CHAIN[draft.btype].post;
-  const help = chain && draft.btype === 'bike' ? (chain.length ? `${chain.length} ${chain.length === 1 ? 'point' : 'points'}. Keep ${isCoarse ? 'tapping' : 'clicking'} down the mountain, up to ${fmtFt(CHAIN.bike.span * FT_PER_UNIT)} at a time, and finish in a base area or on another bike trail. Go across the slope to keep it gentle.` : `${isCoarse ? 'Tap' : 'Click'} beside the top of a chairlift or gondola from the base, or on another bike trail to branch off it, to start the trail.`)
+  const help = chain && draft.btype === 'bike' ? (chain.length ? `${chain.length} ${chain.length === 1 ? 'point' : 'points'}. Keep ${isCoarse ? 'tapping' : 'clicking'} down the mountain, up to ${fmtFt(CHAIN.bike.span * FT_PER_UNIT)} at a time, and finish in a base area or on another bike trail. Go across the slope to keep it gentle.` : `${isCoarse ? 'Tap' : 'Click'} beside the top of a chairlift or gondola from the base (or its mid-station), or on another bike trail to branch off it, to start the trail.`)
     : chain && draft.btype === 'zip' ? (chain.length ? `${isCoarse ? 'Tap' : 'Click'} where the bottom tower goes, in a base area, downhill from the top.` : `${isCoarse ? 'Tap' : 'Click'} where the top tower goes, beside the top or mid-station of a chairlift or gondola from the base.`)
     : chain ? (chain.length ? `${chain.length} ${post}${chain.length === 1 ? '' : 's'}. Keep ${isCoarse ? 'tapping' : 'clicking'} to add the next one, up to ${fmtFt(CHAIN_SPAN * FT_PER_UNIT)} from the last, then confirm below.` : `${isCoarse ? 'Tap' : 'Click'} where the first ${post} goes, then each ${post} after it. ${draft.btype === 'mfence' ? 'The mesh is strung between them.' : 'The lights hang between them.'}`)
     : draft.btype === 'tree' && !planning() ? `${isCoarse ? 'Tap' : 'Click'} to ${draft.btype === 'tree' ? 'plant one' : 'place one'}; keep ${isCoarse ? 'tapping' : 'clicking'} to add more. Bulldoze (B) takes one away.`
@@ -23873,7 +23885,7 @@ const pavCaterer = (B) => world.buildings.find((C) => (C.type === 'restaurant' |
 function summerOffers() {
   const sum = state.sum;
   if (!sum || !SUMMER_ON || visiting) return;
-  sum.offers = sevList('offers').filter((o) => o.k >= sum.k && o.day > state.day);
+  sum.offers = sevList('offers').filter((o) => o.k >= sum.k && o.day > state.day && bldById(o.bid)); // a removed pavilion's offers go
   sum.booked = sevList('booked');
   const P = pavilions().filter(pavReach);
   if (!P.length || sum.offers.length >= 3) return;
@@ -24077,14 +24089,14 @@ function sevReportNotes(r) {
   });
 }
 function sevPanel() {
-  const sum = state.sum, offers = sevList('offers'), booked = sevList('booked').filter((e) => e.day >= state.day), P = pavilions(), closed = state.phase === 'closed' && !visiting;
+  const sum = state.sum, offers = sevList('offers').filter((o) => bldById(o.bid)), booked = sevList('booked').filter((e) => e.day >= state.day), P = pavilions(), closed = state.phase === 'closed' && !visiting;
   const pav = (e) => (bldById(e.bid) || {}).name || 'the pavilion';
   const unreachable = P.filter((B) => !pavReach(B));
   let h = '<div class="field-label">Weddings and events</div>';
   if (!P.length) h += '<p class="help">Build an event pavilion (Build › Summer) to take bookings for weddings and company retreats.</p>';
   else if (unreachable.length === P.length) h += `<p class="help">Guests can’t reach ${esc(unreachable[0].name)}. Put a pavilion at the base, or beside the top of a chairlift or gondola from the base.</p>`;
   for (const o of offers) {
-    const top = (pavReach(bldById(o.bid) || {}) || {}).lift, E = SEV[o.kind];
+    const PB = bldById(o.bid), top = PB && (pavReach(PB) || {}).lift, E = SEV[o.kind];
     h += `<div class="event"><div><b>${E.name} · ${dateLabel(o.day)}</b><span>${o.guests} guests at ${esc(pav(o))}. Pays ${money(o.pay)}${state.sumLen === 'short' ? `, counting ${SUMMER_COND} times like the rest of a condensed day` : ''}.${top ? ` ${esc(top.name)} must run that day.` : ''} Answer by ${dateLabel(sum.days[Math.min(o.k, sum.days.length - 1)])}.</span></div>
       <div class="row"><button class="btn" data-action="sevYes" data-v="${o.id}" ${closed ? '' : 'disabled'}>Accept</button><button class="btn secondary" data-action="sevNo" data-v="${o.id}" ${closed ? '' : 'disabled'}>Decline</button></div></div>`;
   }
@@ -24245,7 +24257,7 @@ const BIKE_SPEED = [0.3, 0.36, 0.42].map((v) => v / PACE); // units per game sec
 const isBike = (B) => B.type === 'bike';
 const carriesBikes = (L) => !!L && (L.type === 'gondola' || !!L.bikes);
 const bikeFitCost = (L) => Math.round((15000 + 350 * (L.chairCount || 40)) / 500) * 500; // a carrier on every chair
-const bikeLiftAt = (p) => world.lifts.find((L) => L.fromBase && !LIFT_TYPES[L.type].surface && !isVillage(L) && distXZ(L.b, p) <= SEV_NEAR) || null;
+const bikeLiftAt = (p) => world.lifts.find((L) => L.fromBase && !LIFT_TYPES[L.type].surface && !isVillage(L) && (distXZ(L.b, p) <= SEV_NEAR || (L.midUp && distXZ(L.midUp.a, p) <= SEV_NEAR))) || null; // its top, or its mid-station (Adum888, Nov 30)
 const bikeRating = (g) => (g <= BIKE_RATE[0] ? 0 : g <= BIKE_RATE[1] ? 1 : 2);
 const BIKE_WORDS = ['Green', 'Blue', 'Black'];
 /* Bike trails join up (Adum888, Nov 11): one can start on another (a branch: riders on that one may turn off where it
@@ -24305,7 +24317,7 @@ function bikeTrack(B) {
 function bikeProblems(chain, line) {
   const out = [], { S, an } = line;
   const from = bikeLiftAt(chain[0]) ? null : bikeNear(chain[0]), end = chain[chain.length - 1], into = chain.length > 1 && !isBase(end) ? bikeNear(end) : null;
-  if (!bikeLiftAt(chain[0]) && !from) out.push('Start the trail beside the top of a chairlift or gondola from the base, or on another bike trail, so riders can get to it.');
+  if (!bikeLiftAt(chain[0]) && !from) out.push('Start the trail beside the top or mid-station of a chairlift or gondola from the base, or on another bike trail, so riders can get to it.');
   if (chain.length < 2) { out.push('Now tap down the mountain, one point at a time, to a base area or another bike trail.'); return out; }
   if (!isBase(end) && !into) out.push('Finish the trail in a base area, or on another bike trail, so riders can get back to the lift.');
   if (from && into && from.B === into.B && into.s <= from.s) out.push(`The trail would loop back up ${from.B.name}. Join it further down.`);
@@ -24390,7 +24402,9 @@ const bikeCrewCost = (B) => (B.crewOff ? 0 : Math.round(bikeTrack(B).L * BIKE_CR
 
 /* Riders. today.bikeShare (set by summerDemand) is the part of the day's summer guests who come to ride. */
 // The trails a rider can start from the top of this lift, open today.
-const bikeFrom = (L) => world.buildings.filter((B) => isBike(B) && bldMode(B) !== 'closed' && B.pts && B.pts.length > 1 && distXZ(toWorld(B, 0, 0), L.b) <= SEV_NEAR + 1);
+// The open trails a lift reaches: from its top, or from its mid-station (riders get off there for those).
+const bikeAtMid = (L, B) => !!L.midUp && distXZ(toWorld(B, 0, 0), L.midUp.a) <= SEV_NEAR + 1 && !(distXZ(toWorld(B, 0, 0), L.b) <= SEV_NEAR + 1);
+const bikeFrom = (L) => world.buildings.filter((B) => isBike(B) && bldMode(B) !== 'closed' && B.pts && B.pts.length > 1 && (distXZ(toWorld(B, 0, 0), L.b) <= SEV_NEAR + 1 || bikeAtMid(L, B)));
 const bikeLiftOk = (L) => L.fromBase && carriesBikes(L) && L.open && !L.windHold && canLoad(L) && bikeFrom(L).length > 0;
 let bikeCache = { at: -1, v: [] };
 const bikeLifts = () => { if (bikeCache.at !== state.time) bikeCache = { at: state.time, v: world.lifts.filter(bikeLiftOk) }; return bikeCache.v; };
@@ -24427,13 +24441,29 @@ function bikeBase(g) {
 }
 // Off the lift at the top: pick a trail that suits them and head for its start.
 function bikeTop(g, L) {
-  const all = bikeFrom(L);
+  const picked = bldById(g.bkPick); g.bkPick = undefined; // chosen passing the mid-station
+  const all = bikeFrom(L).filter((B) => !bikeAtMid(L, B));
   if (!all.length) { thought(g, 'The bike trails are closed. Taking the lift back down.'); g.bikeRuns = g.bikeLaps; return rideDown(g); }
-  let ts = all.filter((B) => bikeRateDown(B) <= g.ab);
-  if (!ts.length) { ts = [all.sort((p, q) => bikeRateDown(p) - bikeRateDown(q))[0]]; g.bikeLaps = g.bikeRuns + 1; g.bikeHard = true; } // too hard for them: one nervous lap
-  const want = (B) => -Math.abs(bikeRateDown(B) - g.ab) * 1.2 - (B.wear || 0) - (g.seen[-B.id] || 0) * 0.5 + Math.random() * 0.8;
-  const B = ts.sort((p, q) => want(q) - want(p))[0], p = bikeTrack(B).S[0];
+  const B = picked && all.includes(picked) ? picked : bikePick(g, all), p = bikeTrack(B).S[0];
   setMove(g, { x: p.x, z: p.z }, 'walk', { k: 'bstart', bid: B.id });
+}
+// The trail a rider picks from those a lift reaches: one that suits them, worn and ridden ones less.
+function bikePick(g, all) {
+  let ts = all.filter((B) => bikeRateDown(B) <= g.ab);
+  if (!ts.length) { ts = [all.slice().sort((p, q) => bikeRateDown(p) - bikeRateDown(q))[0]]; g.bikeLaps = g.bikeRuns + 1; g.bikeHard = true; } // too hard for them: one nervous lap
+  const want = (B) => -Math.abs(bikeRateDown(B) - g.ab) * 1.2 - (B.wear || 0) - (g.seen[-B.id] || 0) * 0.5 + Math.random() * 0.8;
+  return ts.sort((p, q) => want(q) - want(p))[0];
+}
+// A rider passing the mid-station: picks the lap now, and gets off if it starts here (true).
+function bikeMid(g, L) {
+  const all = bikeFrom(L);
+  if (!all.some((B) => bikeAtMid(L, B))) return false;
+  const B = bikePick(g, all);
+  if (!bikeAtMid(L, B)) { g.bkPick = B.id; return false; }
+  const p = bikeTrack(B).S[0];
+  g.x = L.midUp.a.x; g.z = L.midUp.a.z; g.chair = -1; g.viewL = L.id; g.sawView = true;
+  setMove(g, { x: p.x, z: p.z }, 'walk', { k: 'bstart', bid: B.id });
+  return true;
 }
 function bikeStart(g, bid) {
   const B = bldById(bid);
@@ -24530,7 +24560,7 @@ function bikeNotes(r, note) {
 function bikeJoinsHtml(B, L) {
   const J = bikeNet(), j = J.get(B.id) || { br: [], into: null }, nm = (id) => { const X = bldById(id); return X ? esc(X.name) : 'another trail'; };
   const parent = !L && [...J.entries()].find(([, v]) => v.br.some((b) => b.id === B.id));
-  const out = [L ? `Riders get up on ${esc(L.name)}${carriesBikes(L) ? '' : ', once it has bike carriers'}.` : parent ? `It branches off ${nm(parent[0])}.` : 'No lift from the base reaches its start.'];
+  const out = [L ? `Riders get up on ${esc(L.name)}${bikeAtMid(L, B) ? ', getting off at its mid-station' : ''}${carriesBikes(L) ? '' : ', once it has bike carriers'}.` : parent ? `It branches off ${nm(parent[0])}.` : 'No lift from the base reaches its start.'];
   if (j.into) out.push(`It runs into ${nm(j.into.id)}.`);
   if (j.br.length) out.push(`${j.br.map((b) => nm(b.id)).join(' and ')} ${j.br.length === 1 ? 'branches' : 'branch'} off it.`);
   return out.join(' ');
@@ -25230,8 +25260,8 @@ function managePanel(key) {
   const back = MORE_LISTS.includes(key) && key !== 'more' ? '<button class="link back" data-action="manage" data-v="more">‹ More</button>' : '';
   if (BIZ.some(([k]) => k === key)) lastBiz = key;
   const head = `<div class="mtabs">${back}</div>
-    <div class="sheet-title"><h3>${key === 'snow' && state.summer && summerLeft() ? 'Summer' : MANAGE_TITLE[key]}</h3><button class="x" data-action="close" aria-label="Close">✕</button></div>`;
-  const body = key === 'trails' ? trailsList() : key === 'lifts' ? liftsList() : key === 'blds' ? bldsList() : key === 'parking' ? parkingPanel()
+    <div class="sheet-title"><h3>${key === 'snow' && state.summer && summerLeft() ? 'Summer' : key === 'trails' && bikeListOn() ? 'Bike trails' : MANAGE_TITLE[key]}</h3><button class="x" data-action="close" aria-label="Close">✕</button></div>`;
+  const body = key === 'trails' ? (bikeListOn() ? bikeTrailsList() : trailsList()) : key === 'lifts' ? liftsList() : key === 'blds' ? bldsList() : key === 'parking' ? parkingPanel()
     : key === 'ops' ? opsSection() : key === 'prices' ? pricesPanel() : key === 'events' ? eventsPanel() : key === 'evenings' ? eveningsPanel() : key === 'snow' ? weatherSheet(true)
       : key === 'reputation' ? reputationPanel() : key === 'plans' ? plansList() : key === 'more' ? moreHub() : key === 'land' ? landPanel() : key === 'lotgrow' ? lotGrowPanel() : moneyPanel();
   return head + body;
@@ -25357,9 +25387,30 @@ function listedItems() {
 }
 const toCloseBad = () => runItems().filter((it) => itemOpen(it) && badSnow(it));
 const toReopen = () => runItems().filter((it) => !itemOpen(it) && (it.kind === 'glade' ? it.A : it.t).snowClosed && it.lines[0] && !badSnow(it));
+// In summer the Trails list shows the bike trails first (Adum888, Nov 30), with the ski trails a tap away.
+const summerList = () => !!state.summer && SUMMER_ON && world.buildings.some(isBike);
+const bikeListOn = () => summerList() && !listView.trails.ski;
+const trailKindTabs = () => (summerList() ? `<div class="lbar"><div class="tabs" role="group"><button data-action="trailKind" data-v="bike" aria-pressed="${bikeListOn()}">Bike trails</button><button data-action="trailKind" data-v="ski" aria-pressed="${!bikeListOn()}">Ski trails</button></div></div>` : '');
+function bikeTrailsList() {
+  const Bs = world.buildings.filter((B) => isBike(B) && B.pts && B.pts.length > 1), live = state.phase === 'open';
+  const laps = (B) => (live ? (today.bikeBy || {})[B.id] : B.yday && B.yday.visits) || 0;
+  const rows = Bs.sort((a, b) => bikeTrack(a).an.rating - bikeTrack(b).an.rating || a.name.localeCompare(b.name)).map((B) => {
+    const T = bikeTrack(B), w = B.wear || 0, mode = bldPlanMode(B), L = bikeLiftAt(toWorld(B, 0, 0));
+    const pill = mode === 'closed' ? ['Closed', 'off'] : w >= 0.7 ? ['Rutted', 'warn'] : ['Open', 'on'];
+    const from = L ? `From ${esc(L.name)}${bikeAtMid(L, B) ? '’s mid-station' : ''}${carriesBikes(L) ? '' : ' · needs bike carriers'}` : bikeNear(T.S[0], B) ? 'Branches off another trail' : 'No lift reaches its start';
+    return `<li class="lrow" data-action="goTo" data-k="bld" data-id="${B.id}">
+      <div class="l1"><span class="rsym">${ratingSymbol(T.an.rating, 13)}</span><b>${esc(B.name)}</b><span class="pill ${pill[1]}">${pill[0]}</span></div>
+      <div class="l2"><span>${BIKE_WORDS[T.an.rating]} · ${fmtFt(T.L * FT_PER_UNIT)}</span><span>Condition ${Math.round(100 - w * 100)}%</span><span>${laps(B).toLocaleString('en-US')} laps ${live ? 'today' : 'last day'}</span></div>
+      <div class="l3"><span class="muted">${from}</span></div>
+    </li>`;
+  }).join('');
+  const open = Bs.filter((B) => bldPlanMode(B) !== 'closed').length;
+  return `<p class="lsum"><b>${open}</b> of ${Bs.length} bike ${Bs.length === 1 ? 'trail' : 'trails'} open${live ? ` · <b>${(today.bikeRuns || 0).toLocaleString('en-US')}</b> laps today` : ''}</p>
+    ${trailKindTabs()}<ul class="llist">${rows}</ul>`;
+}
 function trailsList() {
   const ts = realTrails(), all = runItems(), glades = all.filter((it) => it.kind === 'glade');
-  if (!ts.length && !glades.length) return `<p class="help">No trails yet. Build one with the Trail tool: start at the top of a lift and finish at the base.</p>`;
+  if (!ts.length && !glades.length) return `${trailKindTabs()}<p class="help">No trails yet. Build one with the Trail tool: start at the top of a lift and finish at the base.</p>`;
   if (!glades.length && listView.trails.filter === 'glades') listView.trails.filter = 'all';
   const v = listView.trails, open = ts.filter((t) => runnable(t) && t.reachable && t.returns);
   const groomTonight = ts.filter((t) => runnable(t) && t.groomed).reduce((a, t) => a + groomCost(t), 0);
@@ -25391,7 +25442,7 @@ function trailsList() {
   const sorts = { status: 'Status', name: 'Name', rating: 'Difficulty', depth: 'Snow depth', popular: 'Popular' };
   const bad = toCloseBad(), back = toReopen(), shownOpen = list.filter(itemOpen).length;
   const word = (n) => (list.every((it) => it.kind === 'glade') ? (n === 1 ? 'glade' : 'glades') : n === 1 ? 'trail' : 'trails');
-  return `<p class="lsum"><b>${open.length}</b> of ${ts.length} trails open${glades.length ? ` · ${glades.filter((it) => itemOpen(it)).length} of ${glades.length} glades` : ''} · average base <b>${inch(avgBase())}</b> · grooming tonight <b>${money(groomTonight)}</b></p>
+  return `${trailKindTabs()}<p class="lsum"><b>${open.length}</b> of ${ts.length} trails open${glades.length ? ` · ${glades.filter((it) => itemOpen(it)).length} of ${glades.length} glades` : ''} · average base <b>${inch(avgBase())}</b> · grooming tonight <b>${money(groomTonight)}</b></p>
     <div class="lbar">${listTabs('trails', [['all', `All ${all.length}`], ['open', `Open ${openN}`], ['care', `Needs attention ${care.length}`], ...(glades.length ? [['glades', `Glades ${glades.length}`]] : [])])}
       <button class="chip sort" data-action="listSort">Sort: ${sorts[v.sort]}</button></div>
     ${visiting || !(bad.length || back.length) ? '' : `<div class="lbulk">${bad.length ? `<button class="btn secondary" data-action="bulkOpen" data-v="bad">Close icy and thin (${bad.length})</button>` : ''}${back.length ? `<button class="btn secondary" data-action="bulkOpen" data-v="good">Reopen good ones (${back.length})</button>` : ''}</div>`}
@@ -25419,7 +25470,9 @@ function liftStatus(L) {
   if (L.planOff) return ['Off today', 'off'];
   if (!L.open) return ['Stopped', 'off'];
   if (L.windHold && !state.summer) return ['Wind hold', 'warn'];
-  if (liftMode(L) === 'slow') return ['Slow', 'warn'];
+  const m = liftPlanMode(L); // between days: what the next day's plan does (the summer plan shuts most lifts)
+  if (m === 'off') return ['Off in plan', 'off'];
+  if (m === 'slow') return ['Slow', 'warn'];
   return ['Running', 'on'];
 }
 function liftsList() {
@@ -25449,7 +25502,7 @@ function liftsList() {
     return `<li class="lrow" data-action="goTo" data-k="lift" data-id="${L.id}">
       <div class="l1"><span class="swatch" style="background:${hexOf(L.color)}"></span><b>${esc(L.name)}</b><span class="pill ${cls}">${word}</span></div>
       <div class="l2"><span>${type.name} · ${cap.toLocaleString('en-US')}/hr</span>${now}${rides != null ? `<span>${rides.toLocaleString('en-US')} rides${live ? ' today' : ' last day'}</span>` : ''}${avg != null ? `<span>~${Math.round(avg)} min wait</span>` : ''}</div>
-      <div class="l3">${chip('qLift', L.id, L.open, L.open ? 'Running' : L.planOff ? 'Off today' : 'Stopped')}${cost != null ? `<span class="muted">Power ${money(cost)}${live ? ' so far' : ' last day'}</span>` : ''}</div>
+      <div class="l3">${chip('qLift', L.id, L.open, L.open ? (cls === 'off' ? 'Off in plan' : 'Running') : L.planOff ? 'Off today' : 'Stopped')}${cost != null ? `<span class="muted">Power ${money(cost)}${live ? ' so far' : ' last day'}</span>` : ''}</div>
     </li>`;
   }).join('');
   return `<p class="lsum"><b>${running.length}</b> of ${Ls.length} running${live ? ` · <b>${riding}</b> riding · <b>${line}</b> in line` : ''}</p>
@@ -25849,7 +25902,7 @@ function opsAction(a, b) {
   if (a === 'opsEdit') opsEdit = v;
   else if (a === 'opsDay') { if (state.phase === 'open' && !matchLive()) return; o.override = v === defaultPlanFor(day) ? null : { day, plan: v }; opsEdit = v; }
   else if (a === 'opsFriday') o.fridayWeekend = !o.fridayWeekend;
-  else if (a === 'opsLift') { if (!liftById(id) || !LIFT_MODES.some(([k]) => k === v)) return false; if (v === 'full') delete P.lifts[id]; else P.lifts[id] = v; }
+  else if (a === 'opsLift') { const L = liftById(id); if (!L || !LIFT_MODES.some(([k]) => k === v)) return false; delete P.lifts[id]; if (liftModeIn(P, L) !== v) P.lifts[id] = v; } // only what differs from the plan's own default (the summer plan's is off)
   else if (a === 'opsBld') { const B = bldById(id); if (!B || isDecor(B) || !['open', 'closed', ...(lunchOnlyOk(B) ? ['lunch'] : [])].includes(v)) return false; if (v === 'open') delete P.bld[id]; else P.bld[id] = v; }
   else if (a === 'opsLot') { const L = parks().find((Q) => Q.id === +id); if (!L || !['open', 'closed'].includes(v)) return false; P.lotsOff = (P.lotsOff || []).filter((x) => x !== L.id); if (v === 'closed') P.lotsOff.push(L.id); if (!P.lotsOff.length) delete P.lotsOff; }
   else if (a === 'opsLots') { const n = clamp(lotsIn(P) + +b.dataset.d, 1, state.lotSections); P.lots = n === state.lotSections ? null : n; }
@@ -30920,6 +30973,16 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.22', date: 'Nov 30, 2026', title: 'Summer fixes and shorter lines', items: [
+    'Bike trails can start at a lift’s mid-station. Riders get off there for them. Thanks Adum888!',
+    'In summer the Trails list shows your bike trails, with a tab for the ski trails.',
+    'A lift you set to Full speed in the summer plan stays at Full speed. Before, it went back to Off.',
+    'A village gondola set to Off in a plan now stops for the day. In summer the village gondolas run unless you turn them off.',
+    'Between days, the Lifts list and lift cards say Off in plan for lifts the next day’s plan keeps shut, instead of Running.',
+    'Guests choosing where to eat or drink count everyone already on the way, so a crowd no longer piles into one restaurant while the one next door has empty tables.',
+    'At closing, guests heading out for dinner skip a restaurant with a long line if another is close by.',
+    'Fixed the Summer panel failing to open when an event offer was for a pavilion you had since removed.',
+  ] },
   { v: '4.21.2', date: 'Nov 29, 2026', title: 'Sign in with Google', small: true, items: [
     'New accounts now sign in with Google. If you already saved your resort with email, you can still get a sign-in link by email, under Saved your resort with email before?',
   ] },
