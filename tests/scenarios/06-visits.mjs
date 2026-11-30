@@ -12,7 +12,7 @@ export default async function ({ browser, url }) {
   await g.ev(`visitResort('theirs')`); await g.wait(2000);
   eq(await g.ev(`[visiting.name, world.lifts.length, state.ticket, $('tbGo').textContent].join()`), 'Sam Summit,1,80,Watch a day', 'visiting');
   // The visit bar is a menu behind a floating eye button, open on arrival and tucked away by a tap on the map.
-  eq(await g.ev(`[!$('mpFab').hidden, getComputedStyle($('mpFab').querySelector('.eye')).display !== 'none', getComputedStyle($('mpFab').querySelector('.crown')).display, $('visitBar').classList.contains('open')]`), [true, true, 'none', true], 'an eye button, its menu open on arrival');
+  eq(await g.ev(`[!$('mpFab').hidden, getComputedStyle($('mpFab').querySelector('.eye')).display !== 'none', !$('mpFab').querySelector('.crown'), $('visitBar').classList.contains('open')]`), [true, true, true, true], 'an eye button, its menu open on arrival');
   assert(/Visiting.*Sam Summit/.test(await g.ev(`$('visitBar').innerText`)), 'the menu says whose resort it is');
   await g.page.mouse.click(640, 500); await g.wait(100);
   eq(await g.page.isVisible('#visitBar'), false, 'a tap on the map closes it');

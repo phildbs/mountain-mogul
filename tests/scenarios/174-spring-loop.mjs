@@ -37,19 +37,5 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`state.phase`), 'season', 'the season is over');
   assert(/You ended the season in spring/.test(await g.ev(`$('rpBody').innerText`)), 'the season report says why');
   eq(await g.ev(`saveData(false).clock.seasonStats.shut`), true, 'and it is saved');
-  // in a match the server does it from the order, before the day plays
-  await g.ev(`(() => { state.phase = 'closed'; state.seasonStats = newSeasonStats(); state.day = 100; })()`);
-  assert(await g.ev(`matchDo('other', { seasonEnd: true })`), 'not before April');
-  await g.ev(`state.day = 140`);
-  eq(await g.ev(`matchDo('other', { seasonEnd: true })`), '', 'the server ends it in spring');
-  eq(await g.ev(`state.phase`), 'season', 'closed from this morning');
-  // a match player's button only sends the order: their screen keeps playing until the server ends it
-  await g.ev(`(() => { state.phase = 'closed'; state.seasonStats = newSeasonStats(); matchPlay = { lobby: 'x', slot: 0 }; matchView = { pending: 0, players: [], resorts: [], lobby: { name: 'Test', status: 'running', day: 140, days: 168 } }; openManage('snow'); })()`); await g.wait(200);
-  await g.ev(`$('sheet').querySelector('[data-action=seasonEnd]').click()`); await g.wait(100);
-  assert(/from tomorrow morning/.test(await g.ev(`$('sheet').innerText`)), 'a match asks about tomorrow morning');
-  await g.ev(`$('sheet').querySelector('[data-action=seasonYes]').click()`); await g.wait(200);
-  eq(await g.ev(`[state.phase, !!matchView.seasonEnd]`), ['closed', true], 'noted, not ended on the screen');
-  assert(/Your season ends tomorrow morning/.test(await g.ev(`$('sheet').innerText`)), 'the panel says it ends tomorrow');
-  await g.ev(`(() => { matchPlay = null; matchView = null; })()`);
   return 'spring loop rule, old-match average rule, ending the season early';
 }

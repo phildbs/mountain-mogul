@@ -1,8 +1,7 @@
 // Mesh fence (3.0): a decor chain of tapped posts like string lights, with see-through mesh between, a cost per post
 // and per length, upkeep per post, a colour picked on its card (saved, remembered for the next fence), blueprints,
-// the bulldozer, and match orders that carry the posts and colour (the server builds the same fence).
+// and the bulldozer.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
-import { pageOrders } from '../../match/market.mjs';
 export default async function ({ browser, url }) {
   for (const [width, height] of [[1280, 900], [390, 844]]) {
     const g = await openGame(browser, url, { width, height, hasTouch: width < 600 });
@@ -68,19 +67,6 @@ export default async function ({ browser, url }) {
 
     // The bulldozer takes away the whole fence.
     eq(await g.ev(`(() => { const F = world.buildings.find((b) => b.type === 'mfence' && b.hue === 1); dozeApply({ kind: 'bld', B: F }); return world.buildings.filter((b) => b.type === 'mfence').length; })()`), 1, 'the bulldozer removes a fence');
-
-    // In a match the build order carries the posts and colour, and the server's order code builds the same fence.
-    const order = await g.ev(`(() => {
-      const F = world.buildings.find((b) => b.type === 'mfence'), sent = [], mo = matchOrder, mp = matchPlay, mv = matchView;
-      const info = evalChain(F.pts.map(([lx, lz]) => ({ x: F.x + lx + 0.5, z: F.z + lz + 0.5 })), 'mfence'); removeBuilding(F);
-      matchOrder = (kind, payload) => sent.push({ kind, payload }); matchPlay = { lobby: 'x', slot: 0 }; matchView = { quiet: false, soon: [], pend: new Set() }; fencePick = 2;
-      try { commitBuilding(info, 'mfence', info.x, info.z, 0); } finally { matchOrder = mo; matchPlay = mp; matchView = mv; }
-      const p = sent[0] && sent[0].payload; removeBuilding(world.buildings.find((b) => b.type === 'mfence'));
-      return p && { what: p.what, type: p.type, posts: p.pts.length, hue: p.hue, x: p.x, z: p.z, pts: p.pts };
-    })()`);
-    eq({ ...order, x: 0, z: 0, pts: 0 }, { what: 'building', type: 'mfence', posts: 2, hue: 2, x: 0, z: 0, pts: 0 }, 'a match build order carries the posts and the colour');
-    const server = await g.ev(`(() => { state.cash = 1e7; const out = ${pageOrders([{ kind: 'build', payload: order }])}; const F = world.buildings.find((b) => b.type === 'mfence'); return { out, posts: F && F.pts.length, hue: F && F.hue }; })()`);
-    eq({ posts: server.posts, hue: server.hue }, { posts: 2, hue: 2 }, `the server builds the same fence (${JSON.stringify(server.out)})`);
 
     eq(g.errors, [], 'no page errors');
     await g.page.close();

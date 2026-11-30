@@ -1,6 +1,6 @@
 // Giants were full every weekend at the $300 top price, and past about 2.2 times the usual price a higher ticket turned
 // nobody away (Zac). From 4.21 tickets go to $500 ($600 on busy days), and above $300 each $300 more keeps about one in six.
-// Prices up to $300 work exactly as before; matches keep the old limits.
+// Prices up to $300 work exactly as before.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url);
@@ -28,11 +28,9 @@ export default async function ({ browser, url }) {
   eq(await click('price', 40), [500, 295], 'weekday tickets stop at $500');
   eq(await click('pricePeak', 40), [500, 600], 'busy-day tickets stop at $600');
   assert(/\$600/.test(await g.ev(`$('sheet').innerText`)), 'the Prices panel shows $600');
-  // a match keeps the old limits
-  eq(await g.ev(`(() => { const m = matchPlay; matchPlay = { lobby: 0, slot: 0 }; const r = [ticketMax(false), ticketMax(true)]; matchPlay = m; return r; })()`), [250, 300], 'matches keep $250 and $300');
   // a high price saves and loads
   eq(await g.ev(`(() => { applySave(JSON.parse(JSON.stringify(saveData(false)))); return [state.ticket, state.ticketPeak]; })()`), [500, 600], 'high prices save and load');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
-  return 'ticket prices to $500/$600, fewer guests above $300, old prices unchanged, matches unchanged';
+  return 'ticket prices to $500/$600, fewer guests above $300, old prices unchanged';
 }

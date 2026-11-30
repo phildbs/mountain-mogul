@@ -9,7 +9,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   end is the player-facing changelog.
 - `guide.html` (how-to), `stats.html` (owner-only dashboard), `privacy.html`, `blog.html` (dev blog). `roadmap.html` is
   retired (Nov 29, 2026): it only sends old links to the game.
-- `supabase/*.sql`: database functions and tables (project `iwhhoneaxmeiktqzwxjs`). `tests/`: Playwright scenarios.
+- `supabase/*.sql`: database functions and tables (project `iwhhoneaxmeiktqzwxjs`); the `match*` files are for King of the
+  Mountain, retired on Nov 30, 2026 (its tables stay). `tests/`: Playwright scenarios.
 - `STYLE_GUIDE.md`: colours, fonts, icons, 3D art and writing style. `RELEASING.md`: rollback and release details.
 
 ## How Phil works
@@ -17,12 +18,9 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   `https://raw.githack.com/phildbs/mountain-mogul/<full-commit-sha>/index.html`.
   Say to play as a guest and not sign in: previews keep separate saves, but feedback and votes go to the live database.
   A link is preferred over lots of screenshots.
-  For multiplayer changes, add `?matchDemo=1` to the link: it opens Crown Peak with a starter resort and two
-  pretend rivals, no match or sign-in needed, and never saves.
   For summer changes (hidden until 4.0), add `?summerDemo=1`: it opens a starter resort already in summer, with buttons to
   jump to any part of the summer, change the weather and play a day, and never saves. `?summer=1` turns summer on in a
   normal game.
-  For shaping a match map, `?mapView=1` is a viewer: every slice in full, fly to each base, tilt, steepness, each slice's numbers. Ask Phil to check the preview rather than sending screenshots.
 - **Only merge to `main` when Phil says "Publish".** Then `git merge --ff-only <branch>` and push. Approval
   for one change doesn't cover the next.
 - **Most players are on desktop; Phil tests on his phone.** Design for a mouse and keyboard first, and make sure it also

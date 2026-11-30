@@ -10,7 +10,7 @@ export default async function ({ browser, url }) {
   await g.ev(`openWhatsNew()`); await g.wait(200);
   const r = await g.ev(`(() => { const L = $('wnList'), weeks = [...L.querySelectorAll('.wn-week')];
     return { weeks: weeks.length, want: new Set(GENERAL.map((c) => wnGroupOf(c.date, wnDayOf(GENERAL[0].date)))).size,
-      tab: $('wnTabs').querySelector('[aria-pressed=true]').dataset.wn, leaks: [...L.querySelectorAll('.wn-week summary, .wn-small')].some((x) => KOTM_CHANGES.some((c) => x.textContent.includes(c.title))),
+      leaks: [...L.querySelectorAll('.wn-week summary, .wn-small')].some((x) => CHANGES.some((c) => c.kotm && x.textContent.includes(c.title))),
       open: weeks.map((w) => w.open), firstOpen: [...L.querySelectorAll('.wn-up:not(.wn-fixes)')].map((d) => d.open).indexOf(true),
       shownOpen: [...L.querySelectorAll('.wn-up:not(.wn-fixes)')].filter((d) => d.open).length,
       ups: L.querySelectorAll('.wn-up:not(.wn-fixes)').length, fixes: L.querySelectorAll('.wn-small').length,
@@ -24,9 +24,9 @@ export default async function ({ browser, url }) {
   if (r.onlyFixes) eq([r.fixesOpen, r.shownOpen], [true, 0], 'the newest group has only fixes: its fixes fold is open, no update');
   else eq([r.firstOpen, r.shownOpen], [0, 1], 'only the newest update is open');
   eq([r.ups, r.fixes], [r.bigs, r.smalls], 'every update and fix is listed once');
-  eq([r.tab, r.leaks], ['all', false], 'outside a match it opens on the game’s updates, with no match-only changes in them');
+  eq(r.leaks, false, 'no match-only changes in it');
   // King of the Mountain has ended (4.23): no tab of its own, and its old match-only changes aren't listed.
-  eq(await g.ev(`[$('wnTabs').hidden, KOTM_CHANGES.length, CHANGES.some((c) => c.kotm) && !GENERAL.some((c) => c.kotm)]`), [true, 0, true], 'no King of the Mountain tab, and its match-only changes stay out');
+  eq(await g.ev(`[!!$('wnTabs'), CHANGES.some((c) => c.kotm) && !GENERAL.some((c) => c.kotm)]`), [false, true], 'no King of the Mountain tab, and its match-only changes stay out');
   await g.ev(`openWhatsNew('all')`);
   assert(!(await g.ev('latestBig().kotm')), 'a match-only change never headlines');
   assert(r.onlyFixes ? /small fix/.test(r.top) : r.top.startsWith(r.firstTitle), `newest update first: ${r.top}`);
