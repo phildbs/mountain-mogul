@@ -14,7 +14,7 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`!!CLOUD.boardLoaded`), false, 'the full board is not downloaded just for playing');
   assert(await g.ev(`JSON.parse(localStorage.getItem('FAKE_DB')).peeks`) >= 1, 'the title card asks for the small peek instead');
   // 6 other resorts on this mountain (the sandbox doesn't count), all busier than a new resort
-  eq(await g.ev(`$('titleSlots').querySelector('.ccard .cc-rank b').textContent`), '#7', 'your rank on this mountain');
+  eq(await g.ev(`$('titleComm').querySelector('.ccard .cc-rank b').textContent`), '#7', 'your rank on this mountain');
   const me = await g.ev(`state.resortName`);
   eq(await g.ev(`[...document.querySelectorAll('.ccard .cc-top li:not(.gap) b')].map((b) => b.firstChild.textContent)`), (await g.ev(`MOUNTAIN.id`)) === 'maple' ? ['Resort 1', 'Resort 3', 'Resort 5', me] : ['Resort 0', 'Resort 2', 'Resort 4', me], 'the top 3, then you');
   eq(await g.ev(`$('commBtnLabel').textContent`), '#7 of 7', 'the Leaderboard button shows your place');

@@ -1,33 +1,45 @@
-// The title screen fits on desktops and tablets: only your mountains scroll, the one you'll play (and New mountain)
-// is always whole, and the sign-in card sits in the right-hand column. Phones keep one scrolling column.
+// The title screen (4.26): your resort's name with Play and Your mountains, over the resort itself. It fits on desktops
+// and tablets with nothing to scroll, the sign-in card at the bottom of the right-hand column; Your mountains opens a
+// window with every mountain and New mountain. Phones keep one scrolling column.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url, { width: 1440, height: 900 });
   await g.ev(SETUPS.juniperStarter); await g.ev(`saveNow()`);
-  for (let k = 0; k < 3; k++) { // more mountains than fit
+  for (let k = 0; k < 3; k++) { // more mountains
     await g.click('[data-slot=new]'); await g.wait(150);
+    eq(await g.ev(`[$('mtsBox').hidden, $('mtsTitle').textContent]`), [false, 'Pick a mountain'], 'New mountain opens the picker in its window');
     await g.click('[data-slot=pick][data-mt=maple]'); await g.wait(500);
+    eq(await g.ev(`$('mtsBox').hidden`), true, 'picking one closes it and plays');
     await g.ev(`saveNow(); $('mTitle').onclick()`); await g.wait(400);
   }
   const look = () => g.ev(`(() => {
-    const T = $('title'), S = $('titleSlots'), r = (el) => el.getBoundingClientRect(), s = r(S);
-    const go = S.querySelector('.scard.on .btn'), nw = S.querySelector('[data-slot=new]');
-    const inside = (el) => { const b = r(el); return b.top >= s.top - 1 && b.bottom <= s.bottom + 1; };
-    return { fits: T.scrollHeight <= T.clientHeight + 1, listScrolls: S.scrollHeight > S.clientHeight + 4, go: inside(go), nw: inside(nw),
-      acctRight: !!$('titleAcct').closest('.tside'), footer: r(document.querySelector('.tfoot')).bottom <= innerHeight + 1 };
+    const T = $('title'), r = (el) => el.getBoundingClientRect(), on = (el) => { const b = r(el); return b.top >= 0 && b.bottom <= innerHeight + 1 && b.width > 0; };
+    return { fits: T.scrollHeight <= T.clientHeight + 1, play: on($('startBtn')), mine: on(document.querySelector('#titleHero [data-slot=mine]')),
+      acctRight: !!$('titleAcct').closest('.tside'), acctLast: !$('titleAcct').nextElementSibling, footer: r(document.querySelector('.tfoot')).bottom <= innerHeight + 1 };
   })()`);
   for (const [w, h] of [[1440, 900], [1280, 720], [1024, 768], [820, 1180]]) {
     await g.page.setViewportSize({ width: w, height: h }); await g.wait(300);
     const L = await look();
-    eq([L.fits, L.go, L.nw, L.acctRight, L.footer], [true, true, true, true, true], `${w}×${h}: everything in view, your mountain's Continue and New mountain whole, sign-in on the right`);
-    if (w === 1280) assert(L.listScrolls, 'with 4 mountains on a laptop, the list scrolls on its own');
+    eq([L.fits, L.play, L.mine, L.acctRight, L.acctLast, L.footer], [true, true, true, true, true, true], `${w}×${h}: everything in view, Play and Your mountains whole, sign-in last on the right`);
   }
-  // the list scrolls, New mountain stays in reach
-  await g.ev(`$('titleSlots').scrollTop = 9999`); await g.wait(100);
-  eq((await look()).nw, true, 'New mountain still in view at the end of the list');
-  // phones: one column, the sign-in card back under your mountains
+  eq(await g.ev(`[$('mName').textContent, $('startBtn').textContent, document.querySelector('#titleHero [data-slot=mine] i').textContent]`), [await g.ev(`state.resortName`), 'Play', String(await g.ev(`slotRows().length`))], 'your resort, Play, and how many mountains');
+  // Your mountains: every one, with stats, and New mountain; Escape closes it
+  await g.click('#titleHero [data-slot=mine]'); await g.wait(200);
+  eq(await g.ev(`[$('mtsBox').hidden, document.querySelectorAll('#titleSlots .scard:not(.empty)').length, !!document.querySelector('#titleSlots [data-slot=new]'), !!document.querySelector('#titleSlots .scard.on .sc-facts')]`), [false, await g.ev(`slotRows().length`), true, true], 'Your mountains lists them all, with stats, and New mountain');
+  eq(await g.ev(`document.querySelectorAll('#startBtn, #mName, #mGoals').length`), 3, 'no doubled ids between the title and the window');
+  await g.page.keyboard.press('Escape'); await g.wait(100);
+  eq(await g.ev(`$('mtsBox').hidden`), true, 'Escape closes it');
+  // Play another mountain from the window
+  await g.click('#titleHero [data-slot=mine]'); await g.wait(100);
+  const other = await g.ev(`document.querySelector('#titleSlots .scard:not(.on) [data-slot=play]').dataset.id`);
+  await g.click(`#titleSlots [data-slot=play][data-id="${other}"]`); await g.reloaded().catch(() => {}); await g.wait(500);
+  eq(await g.ev(`[slots.active, $('mtsBox').hidden]`), [other, true], 'Play on another mountain goes there');
+  // phones: one column, the sign-in card back under the rest
+  await g.ev(`$('mTitle').onclick()`); await g.wait(300);
   await g.page.setViewportSize({ width: 390, height: 844 }); await g.wait(300);
-  eq(await g.ev(`[!!$('titleAcct').closest('.tside'), $('titleSlots').style.minHeight, $('title').scrollHeight > $('title').clientHeight]`), [false, '', true], 'a phone: sign-in back in the column, which scrolls as before');
+  eq(await g.ev(`[!!$('titleAcct').closest('.tside'), $('title').scrollHeight > $('title').clientHeight]`), [false, true], 'a phone: sign-in in the column, which scrolls as before');
+  const order = await g.ev(`[$('titleHero').getBoundingClientRect().bottom, $('titleComm').getBoundingClientRect().top, $('titleComm').hidden, $('titleComm').innerHTML.length]`);
+  assert(order[0] <= order[1] + 1, `a phone: your resort first, then the leaderboards (${order})`);
   eq(g.errors, [], 'no page errors');
   await g.page.close();
 }

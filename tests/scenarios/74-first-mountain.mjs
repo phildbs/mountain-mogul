@@ -4,7 +4,7 @@ import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url, { mountain: 'fresh' });
   eq(await g.ev(`MOUNTAIN.id`), 'maple', 'a first visit opens on Maple Notch');
-  assert(/Maple Notch/i.test(await g.ev(`$('titleSlots').innerText`)), 'the title card is Maple Notch');
+  assert(/Maple Notch/i.test(await g.ev(`$('titleHero').innerText`)), 'the title card is Maple Notch');
   assert(await g.ev(`!!document.querySelector('[data-slot=tutorial]')`), 'with the tutorial offered');
   await g.click('#startBtn'); await g.wait(400);
   eq(await g.ev(`[state.started, state.cash, activeSlot().mountain]`), [true, 2200000, 'maple'], 'and starts there with its money');

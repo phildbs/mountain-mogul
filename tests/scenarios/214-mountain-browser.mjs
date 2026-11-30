@@ -117,6 +117,7 @@ export default async function ({ browser, url }) {
   await d.click('[data-slot=new]'); await d.wait(100); await d.click('#titleSlots [data-slot=customs]'); await d.wait(400);
   assert(await d.ev(`!!document.getElementById('mbList') && document.getElementById('community').hidden !== false`), 'Custom mountains in the new-mountain list opens the browser, not the leaderboard');
   await d.ev(`document.getElementById('crisis').hidden = true`);
+  await d.click('[data-slot=new]'); await d.wait(100); // the picker again (the browser closed Your mountains)
   await d.click('[data-slot=editor]'); await d.reloaded();
   assert(await d.ev('EDITOR && !!document.getElementById("edAskName")'), 'Make your own in the new-mountain list opens the editor, asking for a name');
   eq(d.errors, [], 'no errors'); await d.page.close();

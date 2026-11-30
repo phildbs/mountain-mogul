@@ -16,16 +16,16 @@ export default async function ({ browser, url }) {
     const x = c.getContext('2d'); x.drawImage(img, 0, 0, 72, 36); const d = x.getImageData(0, 0, 72, 36).data;
     let s = 0; for (let i = 0; i < d.length; i += 4) s += (d[i] + d[i + 1] + d[i + 2]) / 3; return Math.round(s / (d.length / 4));
   });
-  const picker = () => g.ev(`[...document.querySelectorAll('.scard.on .sc-look button')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '') + (b.classList.contains('off') ? '-' : ''))`);
-  eq(await picker(), ['Day*', 'Dusk', 'Night-'], 'Day, Dusk or Night on your card; Day to start, Night waits for lights');
+  const picker = () => g.ev(`[...document.querySelectorAll('#titleHero .sc-look button')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '') + (b.classList.contains('off') ? '-' : ''))`);
+  eq(await picker(), ['Day*', 'Dusk', 'Night-'], 'Day, Dusk or Night beside your resort’s name; Day to start, Night waits for lights');
   eq(await g.ev(`[lookNow, saveData(false).clock.look]`), ['day', undefined], 'the title shows Day, and a Day save carries nothing new');
   const day = await bright();
   // Night with no lights: a nudge, nothing changes
-  await g.click('.scard.on .sc-look [data-v=night]'); await g.wait(100);
+  await g.click('#titleHero .sc-look [data-v=night]'); await g.wait(100);
   eq(await g.ev(`[state.look, /light a trail/i.test($('toast').textContent)]`), ['day', true], 'Night without lights says what to do');
   // Dusk: a new, darker photo, saved, on the title and online at once
   const before = await g.ev('activeSlot().photo');
-  await g.click('.scard.on .sc-look [data-v=dusk]'); await g.wait(200);
+  await g.click('#titleHero .sc-look [data-v=dusk]'); await g.wait(200);
   eq(await picker(), ['Day', 'Dusk*', 'Night-'], 'Dusk chosen');
   const dusk = await bright();
   assert(await g.ev('activeSlot().photo') !== before && dusk < day - 15, `a new photo, darker at dusk (${day} → ${dusk})`);
@@ -34,7 +34,7 @@ export default async function ({ browser, url }) {
   // lights: a lit trail makes Night possible
   await g.ev(`(() => { realTrails()[0].lit = true; rebuildLights(); renderSlots(); })()`);
   eq(await picker(), ['Day', 'Dusk*', 'Night'], 'a lit trail: Night can be picked');
-  await g.click('.scard.on .sc-look [data-v=night]'); await g.wait(200); // (the title's look is applied each frame; tests don't draw, so ask)
+  await g.click('#titleHero .sc-look [data-v=night]'); await g.wait(200); // (the title's look is applied each frame; tests don't draw, so ask)
   const night = await bright();
   assert(night < dusk, `darker again at night (${dusk} → ${night})`);
   eq(await g.ev(`(() => { updateDusk(); return [state.look, lookNow, duskK, trailLightsShow()]; })()`), ['night', 'night', 1, true], 'Night: dark sky, trail lights on');

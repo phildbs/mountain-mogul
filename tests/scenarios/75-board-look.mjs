@@ -10,9 +10,9 @@ export default async function ({ browser, url }) {
     const g = await openGame(browser, url, { width: w, height: h });
     await g.page.evaluate(seed); await g.page.reload(); await g.wait(1500);
     await g.click('#startBtn'); await g.wait(300); await g.ev(`showTitle()`); await g.wait(300);
-    eq(await g.ev(`[!$('titleComm').hidden, !!$('titleComm').querySelector('.ccard'), !!$('titleSlots').querySelector('.ccard')]`), [wide, wide, !wide], wide ? 'wide: community card heads the right column' : 'phone: community card in line');
+    eq(await g.ev(`[!$('titleComm').hidden, !!$('titleComm').querySelector('.ccard'), !!$('titleSlots').querySelector('.ccard')]`), [true, true, false], wide ? 'wide: community card heads the right column' : 'phone: community card in line, under your resort');
     if (wide) {
-      const r = await g.ev(`(() => { const b = (e) => e.getBoundingClientRect(), c = b($('titleComm')), t = b(document.querySelector('.tcards')), s = b($('titleSlots')); return { clear: c.left > s.right && t.left > s.right, stacked: t.top >= c.bottom - 1 }; })()`);
+      const r = await g.ev(`(() => { const b = (e) => e.getBoundingClientRect(), c = b($('titleComm')), t = b(document.querySelector('.tcards')), s = b($('titleHero')); return { clear: c.left > s.right && t.left > s.right, stacked: t.top >= c.bottom - 1 }; })()`);
       eq(r, { clear: true, stacked: true }, `${w}x${h}: the column is clear of your mountains, community above the other cards`);
       // folded to one row at first, so the cards under it stay in view; a tap opens it, and it stays open next time
       eq(await g.ev(`[document.querySelector('#titleComm details').open, document.querySelector('#titleComm .cc-top').checkVisibility()]`), [false, false], 'wide: community card starts folded');
