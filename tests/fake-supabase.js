@@ -39,6 +39,11 @@
           for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v);
           return { data: q.single ? rows[0] || null : rows, error: null };
         }
+        // taking a like back (supabase/comments.sql adds the policy; before it, nothing is deleted and no error, as for real)
+        if (q.op === 'delete' && table === 'likes') {
+          const gone = d.noComments ? [] : list.filter((r) => r.user_id === me && q.filters.every(([c, v]) => r[c] === v));
+          d.likes = list.filter((r) => !gone.includes(r)); put(d); return { data: gone.map((r) => ({ mountain_id: r.mountain_id })), error: null };
+        }
         if (q.op !== 'insert') return { data: null, error: { code: '42501', message: 'permission denied' } };
         const m = d.rows.find((r) => r.id === q.obj.mountain_id);
         if (!me || !m || !m.public || m.owner === me || (table === 'likes' && (d.users[me] || {}).anon)) return { data: null, error: { code: '42501', message: 'row-level security' } };
@@ -83,6 +88,27 @@
         if (ex && q.op === 'insert') return { data: null, error: { code: '23505', message: 'duplicate key' } };
         if (ex) ex.stars = q.obj.stars; else list.push({ mountain_id: m.id, user_id: me, ...(key === 'sRatings' ? { stars: q.obj.stars } : {}), ...(key === 'sReports' ? { reason: q.obj.reason || null } : {}) });
         put(d); return { data: null, error: null };
+      }
+      // comments on resorts and shared mountains (supabase/comments.sql): readable by anyone (hidden ones aside), written
+      // only through comment_post; which have comments off; reports are your own rows, once, never on your own comment.
+      // d.noComments: before that file is run.
+      if (table === 'comments' || table === 'comments_off' || table === 'comment_reports') {
+        if (d.noComments) return { data: null, error: { code: '42P01', message: 'relation "public.' + table + '" does not exist' } };
+        const pick = (rows) => { for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c])); return rows; };
+        if (table === 'comments') {
+          if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table comments' } };
+          return { data: pick((d.comments || []).filter((c) => !c.hidden)).sort((a, b) => b.id - a.id).map(({ hidden, owner, ...c }) => c), error: null };
+        }
+        if (table === 'comments_off') {
+          if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table comments_off' } };
+          return { data: pick((d.commentsOff || []).map((o) => ({ ...o }))), error: null };
+        }
+        const list = d.commentReports || (d.commentReports = []);
+        if (q.op === 'select') return { data: pick(list.filter((r) => r.user_id === me)).map((r) => ({ ...r })), error: null };
+        const c = q.op === 'insert' && (d.comments || []).find((x) => x.id === q.obj.comment_id && !x.hidden);
+        if (!c || !me || (d.users[me] || {}).anon || c.user_id === me) return { data: null, error: { code: '42501', message: 'row-level security' } };
+        if (list.some((r) => r.comment_id === c.id && r.user_id === me)) return { data: null, error: { code: '23505', message: 'duplicate key' } };
+        list.push({ comment_id: c.id, user_id: me, reason: q.obj.reason || null }); put(d); return { data: null, error: null };
       }
       // featured: the staff picks, readable by anyone, written only by the owner (not from the game)
       if (table === 'update_reactions') {
@@ -274,6 +300,43 @@
         if (!o.some((r) => r.player === me && r.day === day && r.what === args.what)) o.push({ player: me, day, what: args.what });
         put(d); return { data: true, error: null };
       }
+      // comments (supabase/comments.sql; one word stands in for match_clean's list)
+      if (/^comment/.test(fn) && d.noComments) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
+      const ownerOfTarget = (k, t) => (k === 'resort' ? (d.rows.find((r) => r.id === t && r.public) || {}).owner : k === 'mountain' ? ((d.shared || []).find((r) => r.id === t) || {}).owner : null);
+      if (fn === 'comment_counts') {
+        const by = new Map();
+        for (const c of d.comments || []) if (!c.hidden) { const k = c.kind + ' ' + c.target, o = by.get(k) || { kind: c.kind, target: c.target, comments: 0, last_at: c.created_at }; o.comments++; if (c.created_at > o.last_at) o.last_at = c.created_at; by.set(k, o); }
+        return { data: [...by.values()], error: null };
+      }
+      if (fn === 'comment_post') {
+        const list = d.comments || (d.comments = []), boss = ((sess() || {}).user || {}).email === 'phildbs@gmail.com';
+        if (!me || (d.users[me] || {}).anon) return { data: null, error: { code: '42501', message: 'sign_in_needed' } };
+        const n = ((d.profiles || {})[me] || {}).name;
+        if (!n) return { data: null, error: { code: '22023', message: 'name_needed' } };
+        const own = ownerOfTarget(args.pkind, args.ptarget);
+        if (!own) return { data: null, error: { code: '22023', message: 'not_found' } };
+        if ((d.commentsOff || []).some((o) => o.kind === args.pkind && o.target === args.ptarget)) return { data: null, error: { code: '42501', message: 'comments_off' } };
+        const b = String(args.pbody || '').replace(/\s+/g, ' ').trim().slice(0, 280);
+        if (!b) return { data: null, error: { code: '22023', message: 'empty' } };
+        if (!boss && list.some((c) => c.user_id === me && Date.now() - Date.parse(c.created_at) < 20000)) return { data: null, error: { code: 'P0001', message: 'slow_down' } };
+        if (!boss && /\bshit\b/i.test(b)) return { data: null, error: { code: '22023', message: 'not_friendly' } };
+        const row = { id: list.reduce((a, c) => Math.max(a, c.id), 0) + 1, kind: args.pkind, target: args.ptarget, owner: own, user_id: me, name: n, body: b, hidden: false, created_at: new Date().toISOString() };
+        list.push(row); put(d); return { data: row.id, error: null };
+      }
+      if (fn === 'comment_delete') {
+        const c = (d.comments || []).find((x) => x.id === args.pid && !x.hidden), boss = ((sess() || {}).user || {}).email === 'phildbs@gmail.com';
+        if (!me) return { data: null, error: { code: '42501', message: 'sign_in_needed' } };
+        if (!c) return { data: false, error: null };
+        if (!boss && c.user_id !== me && c.owner !== me) return { data: null, error: { code: '42501', message: 'not_yours' } };
+        c.hidden = true; put(d); return { data: true, error: null };
+      }
+      if (fn === 'comments_set_off') {
+        const own = args.pkind === 'resort' ? (d.rows.find((r) => r.id === args.ptarget) || {}).owner : ((d.shared || []).find((r) => r.id === args.ptarget) || {}).owner;
+        if (!me || own !== me) return { data: null, error: { code: '42501', message: 'not_yours' } };
+        d.commentsOff = (d.commentsOff || []).filter((o) => !(o.kind === args.pkind && o.target === args.ptarget));
+        if (args.poff) d.commentsOff.push({ kind: args.pkind, target: args.ptarget, owner: me });
+        put(d); return { data: !!args.poff, error: null };
+      }
       if (/^blog_/.test(fn) && d.noBlog) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
       if (fn === 'blog_tally') {
         const out = {}, at = (p) => out[p] || (out[p] = { reactions: {}, comments: 0 });
@@ -308,6 +371,16 @@
       const owner = ((sess() || {}).user || {}).email === 'phildbs@gmail.com';
       if (/^admin_/.test(fn) && !owner) return { data: null, error: { code: '42501', message: 'not allowed' } };
       if (fn === 'admin_stats') return { data: { generated: new Date().toISOString(), per_day: [], visitors: 3, started: 2, built_lift: 1, opened: 1, goals3: 0, season2: 0, mountains: 1, mountains_built: 1, by_mountain: [], by_mountain_built: [], top: [], top_built: [], new_24h: 1, new_7d: 2, played_24h: 1, played_7d: 1, signed_in: 1, invited_joined: 0, feedback: [], feedback_count: 0 }, error: null };
+      if (fn === 'admin_comments') {
+        if (d.noComments) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.admin_comments' } };
+        const up = (d.comments || []).filter((c) => !c.hidden), reps = d.commentReports || [];
+        const nameOf = (c) => (c.kind === 'resort' ? ((d.rows.find((r) => r.id === c.target) || {}).summary || {}).name : ((d.shared || []).find((r) => r.id === c.target) || {}).name) || null;
+        const list = up.map((c) => ({ id: c.id, kind: c.kind, target: c.target, name: c.name, user_id: c.user_id, body: c.body, created_at: c.created_at, target_name: nameOf(c),
+          reports: reps.filter((r) => r.comment_id === c.id).length, reasons: reps.filter((r) => r.comment_id === c.id && r.reason).map((r) => r.reason) }))
+          .sort((a, b) => b.reports - a.reports || b.id - a.id);
+        return { data: { totals: { comments: up.length, comments_7d: up.length, writers: new Set(up.map((c) => c.user_id)).size, hidden: (d.comments || []).length - up.length,
+          reports: reps.filter((r) => up.some((c) => c.id === r.comment_id)).length, off: (d.commentsOff || []).length, likes_7d: (d.likes || []).length }, comments: list }, error: null };
+      }
       if (fn === 'admin_shared_mountains' || fn === 'admin_shared_remove') {
         if (d.noSharedAdmin) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
         if (fn === 'admin_shared_remove') { const n = (d.shared || []).length; d.shared = (d.shared || []).filter((m) => m.id !== args.pid); for (const k of ['sLikes', 'sRatings', 'sReports']) d[k] = (d[k] || []).filter((r) => r.mountain_id !== args.pid); put(d); return { data: d.shared.length < n, error: null }; }

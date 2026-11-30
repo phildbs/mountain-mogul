@@ -189,6 +189,7 @@ details > summary { cursor: pointer; }
     <button role="tab" data-tab="resorts">Resorts</button>
     <button role="tab" data-tab="health">Health<span class="badge warn" id="errBadge" hidden></span></button>
     <button role="tab" data-tab="custom">Custom mountains<span class="badge warn" id="cBadge" hidden></span></button>
+    <button role="tab" data-tab="comments">Comments<span class="badge warn" id="cmBadge" hidden></span></button>
   </nav>
   <div id="out"></div>
   <p class="note" style="text-align:center;margin:18px 0 8px">Mountain Mogul · a <a href="https://mossquake.com">MossQuake</a> game</p>
@@ -228,6 +229,7 @@ details > summary { cursor: pointer; }
     loadSources();
     loadBoardOpens();
     loadCustom();
+    loadComments();
   }
 
   async function loadRetention() {
@@ -391,6 +393,7 @@ details > summary { cursor: pointer; }
         <section class="card" id="players">${playersHtml(players)}</section>
       </div>
       <div class="panel" data-panel="custom" id="custom"><section class="card"><h2>Custom mountains</h2><p class="note">Loading…</p></section></div>
+      <div class="panel" data-panel="comments" id="comments"><section class="card"><h2>Comments</h2><p class="note">Loading…</p></section></div>
       <div class="panel" data-panel="health">
         <section class="card" id="errs">${errorsHtml(errs)}</section>
         <section class="card" id="reacts">${reactionsHtml(reacts)}</section>
@@ -405,7 +408,7 @@ details > summary { cursor: pointer; }
 
 
   // Tabs: the page shows one area at a time and remembers the last one (or the one in the address, like #feedback).
-  const TABS = ['overview', 'feedback', 'resorts', 'health', 'custom'];
+  const TABS = ['overview', 'feedback', 'resorts', 'health', 'custom', 'comments'];
   let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (() => { try { return localStorage.getItem('mm.stats.tab'); } catch (e) { return null; } })();
   if (!TABS.includes(tab)) tab = 'overview';
   function showTab(t) {
@@ -416,6 +419,29 @@ details > summary { cursor: pointer; }
     document.querySelectorAll('.panel').forEach((p) => { p.hidden = p.dataset.panel !== t; });
     if (t === 'feedback') { renderFeedback(); markFeedbackSeen(); }
     if (t === 'custom') loadCustom();
+    if (t === 'comments') loadComments();
+  }
+  // Comments on resorts and shared mountains (supabase/comments.sql, 4.28): totals, then every reported comment and the
+  // newest 200, reported first, each one to take down.
+  async function loadComments() {
+    const { data, error } = await sb.rpc('admin_comments');
+    const el = $('comments'); if (!el) return;
+    if (error) { el.innerHTML = `<section class="card"><h2>Comments</h2><p class="note">${/admin_comments/.test(error.message) && !/not allowed/.test(error.message) ? 'Not set up yet. Run <b>supabase/comments.sql</b> in the Supabase SQL Editor.' : `<span class="err">${esc(error.message)}</span>`}</p></section>`; return; }
+    const t = data.totals || {}, list = data.comments || [], reported = list.filter((c) => c.reports > 0).length;
+    $('cmBadge').hidden = !reported; $('cmBadge').textContent = reported;
+    const where = (c) => c.kind === 'resort' ? `<a class="visit" href="./?visit=${encodeURIComponent(c.target)}">${esc(c.target_name || 'A resort')}</a>`
+      : `<a class="visit" href="index.html?mountain=${esc(c.target.slice(3))}" target="_blank" rel="noopener">${esc(c.target_name || 'A mountain')}</a> <small>mountain</small>`;
+    el.innerHTML = `<dl class="grid">
+        <div class="card tile"><dt>Comments</dt><dd>${num(t.comments)}</dd><small>${num(t.comments_7d)} this week · by ${num(t.writers)} players</small></div>
+        <div class="card tile"><dt>Reports</dt><dd>${num(t.reports)}</dd><small>${num(reported)} comments reported</small></div>
+        <div class="card tile"><dt>Taken down</dt><dd>${num(t.hidden)}</dd><small>${num(t.off)} resorts and mountains have comments off</small></div>
+        <div class="card tile"><dt>Likes this week</dt><dd>${num(t.likes_7d)}</dd><small>on resorts</small></div>
+      </dl>
+      <section class="card"><h2>Comments</h2><p class="note">Reported first, then newest. Take down hides a comment for everyone; its writer and the owner can do the same.</p>
+      ${list.length ? `<div class="scroll"><table class="cohorts"><thead><tr><th>On</th><th>By</th><th>When</th><th>Comment</th><th>Reports</th><th></th></tr></thead><tbody>
+      ${list.map((c) => `<tr${c.reports ? ' class="flag"' : ''}><td>${where(c)}</td><td>${esc(c.name)}</td><td>${esc(ago(c.created_at))}</td><td>${esc(c.body)}</td>
+        <td>${c.reports ? `<b>${num(c.reports)}</b>${(c.reasons || []).length ? ` <small>${c.reasons.slice(0, 3).map(esc).join(' · ')}</small>` : ''}` : ''}</td>
+        <td><button class="btn small" data-cmdel="${c.id}">Take down</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="note">No comments yet.</p>'}</section>`;
   }
   // Custom mountains (supabase/shared-mountains-admin.sql): how the editor is used, and every shared mountain with its
   // likes, rating, resorts and reports (reported first), each removable.
@@ -594,6 +620,14 @@ details > summary { cursor: pointer; }
       const { error } = await sb.rpc('admin_shared_remove', { pid: cr.dataset.cremove });
       if (error) { cr.textContent = 'Failed'; return; }
       return loadCustom();
+    }
+    const cd = e.target.closest('[data-cmdel]');
+    if (cd) {
+      if (!cd.dataset.sure) { cd.dataset.sure = '1'; cd.textContent = 'Really take it down?'; return; }
+      cd.disabled = true;
+      const { error } = await sb.rpc('comment_delete', { pid: Number(cd.dataset.cmdel) });
+      if (error) { cd.textContent = 'Failed'; return; }
+      return loadComments();
     }
     const tb = e.target.closest('[data-tab]');
     if (tb) { showTab(tb.dataset.tab); return window.scrollTo({ top: 0 }); }
