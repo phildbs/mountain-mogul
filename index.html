@@ -456,6 +456,7 @@ body.visiting .badge { cursor: default; }
 .podium .pod-pic { display: block; width: calc(100% + 8px); margin: -10px -4px 6px; aspect-ratio: 16 / 10; border-radius: 9px; overflow: hidden; background: linear-gradient(160deg, #dfe8f3, #b9c9dc); }
 .sc-social { margin: 2px 0 0; font-size: 13px; color: #1f6f3f; font-weight: 600; }
 .sc-social b { font-variant-numeric: tabular-nums; }
+.sc-social.sc-rotd { color: #a86a00; }
 .sc-social .sc-cmt { color: inherit; font-weight: 600; text-decoration-color: rgba(31, 111, 63, 0.4); }
 .rotd { flex: none; display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; align-items: center; gap: 0 12px; width: min(400px, 100%); margin: 0; padding: 8px 12px 8px 8px; border: 0; border-radius: 14px; text-align: left; cursor: pointer; font: inherit; color: var(--ink); background: #fff; box-shadow: 0 6px 20px rgba(20, 36, 58, 0.12); transition: transform 0.15s ease, box-shadow 0.15s ease; }
 .rotd:hover { transform: translateY(-1px); box-shadow: 0 10px 26px rgba(20, 36, 58, 0.18); }
@@ -14360,15 +14361,16 @@ function waitDay() {
 }
 // Bonuses from the community, paid at the start of a day: $100k for each new like (up to 10 paid a
 // season) and $1M the first time the resort is a staff pick.
-const LIKE_BONUS = 100000, LIKES_PAID_MAX = 10, PICK_BONUS = 1000000;
+const LIKE_BONUS = 100000, LIKES_PAID_MAX = 10, PICK_BONUS = 1000000, ROTD_BONUS = 500000; // and $500k for each Resort of the day (4.29)
 let socialAt = 0;
 async function socialBonus() {
   if (!CLOUD.ready || visiting || practice || simulating || !slots.active || state.bankrupt || Date.now() - socialAt < 15000) return;
   socialAt = Date.now();
   const id = slots.active;
-  const [counts, pick] = await Promise.all([
+  const [counts, pick, days] = await Promise.all([
     CLOUD.sb.rpc('social_counts').eq('mountain_id', id).then((r) => r, () => ({ data: null })), // just this resort's row, not every resort's
     CLOUD.sb.from('featured').select('mountain_id').eq('mountain_id', id).eq('picked', true).then((r) => r, () => ({ data: null })),
+    CLOUD.sb.from('rotd').select('day').eq('mountain_id', id).eq('skipped', false).then((r) => r, () => ({ data: null })), // (none before supabase/rotd.sql)
   ]);
   if (slots.active !== id || visiting || !counts || !counts.data) return;
   const so = state.social || (state.social = { likesSeen: 0, season: state.season, paid: 0, pickPaid: false });
@@ -14383,6 +14385,8 @@ async function socialBonus() {
     msgs.push(pay ? `❤ ${fresh} new ${fresh === 1 ? 'like' : 'likes'}: +${money(pay * LIKE_BONUS)}` : `❤ ${fresh} new ${fresh === 1 ? 'like' : 'likes'} (this season’s like bonuses are all paid)`);
   }
   if (pick && pick.data && pick.data.length && !so.pickPaid) { so.pickPaid = true; total += PICK_BONUS; msgs.push(`★ Staff pick! +${money(PICK_BONUS)}`); }
+  const paidDays = so.rotdPaid || [], newDays = ((days && days.data) || []).map((r) => String(r.day)).filter((d) => !paidDays.includes(d));
+  if (newDays.length) { so.rotdPaid = [...paidDays, ...newDays].slice(-20); total += newDays.length * ROTD_BONUS; msgs.push(`🌟 Resort of the day! +${money(newDays.length * ROTD_BONUS)}`); }
   if (!msgs.length) return;
   state.cash += total;
   if (state.seasonStats) state.seasonStats.bonus = (state.seasonStats.bonus || 0) + total;
@@ -28832,6 +28836,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.29', date: 'Nov 30, 2026', title: 'Your resort could be Resort of the day', items: [
+    'Resort of the day is no longer only staff picks. Each day it’s chosen from players’ resorts played in the last week with at least 5 lifts and 10 trails, a photo and a creator name.',
+    'If yours is picked, its card on the title screen says so, every player sees it, and you get a $500,000 bonus when you next play it.',
+    'Everyone gets a turn: the same resort won’t come up again for 30 days, and the same player not for two weeks.',
+  ] },
   { v: '4.28.1', date: 'Nov 30, 2026', title: 'A tidier Staff pick badge', small: true, items: [
     'Fixed: when visiting a staff pick, its Staff pick badge in the visit menu was stretched out of shape. It’s a small badge beside the name again.',
   ] },
@@ -30398,26 +30407,40 @@ function renderSlots() {
   paintThumbs();
   fitTitle();
 }
-/* Resort of the day (4.24): one staff pick, a different one each day and the same for everyone, with its photo and a
-   Visit button, at the top of the title's right-hand list. In the two weeks to Nov 30 only about 120 of 1,100 players
-   visited anyone, and only from Community. */
-const ROTD = { at: 0, m: null };
+/* Resort of the day (4.24): one resort a day, the same for everyone, with its photo and a Visit button, at the top of
+   the title's right-hand list. In the two weeks to Nov 30 only about 120 of 1,100 players visited anyone.
+   4.29: picked by the database (supabase/rotd.sql, rotd_today) from good resorts played in the last week, staff picks
+   more often; its owner sees it on their card and gets ROTD_BONUS. Before that file is run: a staff pick, in turn. */
+const ROTD = { at: 0, m: null, mine: false };
 async function loadRotd() {
   if (!CLOUD.ready || ROTD.busy) return;
   if (Date.now() - ROTD.at < 600000) return renderRotd();
   ROTD.at = Date.now(); ROTD.busy = true;
   try {
-    const { data: picks } = await CLOUD.sb.from('featured').select('mountain_id').eq('picked', true).then((r) => r, () => ({}));
-    const mine = ownIds(), ids = [...new Set((picks || []).map((r) => r.mountain_id))].filter((id) => !mine.has(id) && id !== slots.active).sort();
-    const day = Math.floor(Date.now() / 864e5);
-    ROTD.m = null;
-    for (let k = 0; k < Math.min(ids.length, 4); k++) { // the day's pick, or the next one if it's gone private
-      const id = ids[(day + k) % ids.length];
-      const { data } = await CLOUD.sb.from('mountains').select('id, owner, summary, public, updated_at, photo').eq('id', id).eq('public', true).maybeSingle().then((r) => r, () => ({}));
+    const t = await CLOUD.sb.rpc('rotd_today').then((r) => r, (e) => ({ error: e }));
+    if (!t.error) {
+      const id = ((Array.isArray(t.data) ? t.data[0] : t.data) || {}).mountain_id;
+      ROTD.m = null; ROTD.mine = false;
+      const { data } = id ? await CLOUD.sb.from('mountains').select('id, owner, summary, public, updated_at, photo').eq('id', id).eq('public', true).maybeSingle().then((r) => r, () => ({})) : {};
       if (data && data.summary && data.summary.name) {
         if (validResortPhoto(data.photo)) RPICS.set(id, data.photo);
         ROTD.m = { ...data.summary, id, owner: data.owner, updatedAt: Date.parse(data.updated_at) };
-        break;
+        ROTD.mine = data.owner === CLOUD.uid || ownIds().has(id);
+        if (ROTD.mine && !$('title').hidden) renderSlots(); // the line on your card
+      }
+    } else { // before supabase/rotd.sql: a staff pick, in turn
+      const { data: picks } = await CLOUD.sb.from('featured').select('mountain_id').eq('picked', true).then((r) => r, () => ({}));
+      const mine = ownIds(), ids = [...new Set((picks || []).map((r) => r.mountain_id))].filter((id) => !mine.has(id) && id !== slots.active).sort();
+      const day = Math.floor(Date.now() / 864e5);
+      ROTD.m = null;
+      for (let k = 0; k < Math.min(ids.length, 4); k++) { // the day's pick, or the next one if it's gone private
+        const id = ids[(day + k) % ids.length];
+        const { data } = await CLOUD.sb.from('mountains').select('id, owner, summary, public, updated_at, photo').eq('id', id).eq('public', true).maybeSingle().then((r) => r, () => ({}));
+        if (data && data.summary && data.summary.name) {
+          if (validResortPhoto(data.photo)) RPICS.set(id, data.photo);
+          ROTD.m = { ...data.summary, id, owner: data.owner, updatedAt: Date.parse(data.updated_at) };
+          break;
+        }
       }
     }
   } finally { ROTD.busy = false; }
@@ -30428,16 +30451,18 @@ function renderRotd() {
   $('exploreCard').hidden = !CLOUD.ready;
   b.hidden = !m || !CLOUD.ready;
   if (b.hidden) return;
-  const M = MOUNTAINS[m.mt], who = m.creator ? `by ${m.creator}` : m.guest ? 'by a guest' : '';
+  const M = MOUNTAINS[m.mt], who = ROTD.mine ? 'yours!' : m.creator ? `by ${m.creator}` : m.guest ? 'by a guest' : '';
   const html = `${rpicHtml(m.id, m.mt)}<span class="rd-txt"><small>Resort of the day</small><b>${esc(m.name)}</b><em>${esc([M ? M.name : 'Custom mountain', who].filter(Boolean).join(' · '))}</em>`
-    + `<span>${plural(m.lifts || 0, 'lift')} · ${plural(m.trails || 0, 'trail')}${m.bestGuests ? ` · ${(m.bestGuests).toLocaleString('en-US')} guests on its best day` : ''}</span></span><span class="rd-go">Visit <i aria-hidden="true">›</i></span>`;
+    + (ROTD.mine ? `<span>Every player sees it here today. ${money(ROTD_BONUS)} for you when you next play it.</span></span><span class="rd-go">🌟</span>`
+      : `<span>${plural(m.lifts || 0, 'lift')} · ${plural(m.trails || 0, 'trail')}${m.bestGuests ? ` · ${(m.bestGuests).toLocaleString('en-US')} guests on its best day` : ''}</span></span><span class="rd-go">Visit <i aria-hidden="true">›</i></span>`);
   if (b.innerHTML !== html) b.innerHTML = html;
-  b.setAttribute('aria-label', `Resort of the day: visit ${m.name}`);
+  b.setAttribute('aria-label', ROTD.mine ? `Your resort ${m.name} is today’s Resort of the day` : `Resort of the day: visit ${m.name}`);
   rpicWatch(b);
 }
 $('exploreAll').onclick = () => openCommunity('browse');
 $('rotdCard').onclick = () => {
   const m = ROTD.m; if (!m) return;
+  if (ROTD.mine) { toast(`${m.name} is today’s Resort of the day: every player sees it on their title screen. 🌟`); return; } // you can't visit your own
   if (!CLOUD.mountains.some((x) => x.id === m.id)) CLOUD.mountains.push(m); // so the visit knows its mountain
   visitResort(m.id);
 };
@@ -30460,6 +30485,10 @@ async function loadOwnSocial() {
   if (JSON.stringify([...OWN_SOCIAL.map]) !== before && !$('title').hidden) renderSlots();
 }
 function socialLine(id) {
+  const star = ROTD.mine && ROTD.m && ROTD.m.id === id ? '<p class="sc-social sc-rotd">🌟 Today’s Resort of the day! Every player sees it on their title screen.</p>' : '';
+  return star + socialCounts(id);
+}
+function socialCounts(id) {
   const so = OWN_SOCIAL.map.get(id); if (!so || (!so.visits && !so.likes && !so.comments)) return '';
   const seen = seenSocial()[id], nv = so.visits - (seen ? seen.v : 0), nl = so.likes - (seen ? seen.l : 0), nc = so.comments - (seen ? seen.c || 0 : 0);
   // comments (4.28): a link that opens them, where you can answer, take one down or turn them off

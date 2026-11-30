@@ -110,6 +110,14 @@
         if (list.some((r) => r.comment_id === c.id && r.user_id === me)) return { data: null, error: { code: '23505', message: 'duplicate key' } };
         list.push({ comment_id: c.id, user_id: me, reason: q.obj.reason || null }); put(d); return { data: null, error: null };
       }
+      // Resort of the day (supabase/rotd.sql): anyone reads; written only by rotd_today. d.noRotd: before that file is run.
+      if (table === 'rotd') {
+        if (d.noRotd) return { data: null, error: { code: '42P01', message: 'relation "public.rotd" does not exist' } };
+        if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table rotd' } };
+        let rows = (d.rotd || []).map((r) => ({ ...r }));
+        for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v);
+        return { data: rows, error: null };
+      }
       // featured: the staff picks, readable by anyone, written only by the owner (not from the game)
       if (table === 'update_reactions') {
         if (q.op !== 'upsert') return { data: null, error: null };
@@ -300,6 +308,23 @@
         if (!o.some((r) => r.player === me && r.day === day && r.what === args.what)) o.push({ player: me, day, what: args.what });
         put(d); return { data: true, error: null };
       }
+      // Resort of the day, as supabase/rotd.sql picks it (the draw is the newest-played fit, staff picks first, not random)
+      if (/rotd/.test(fn) && d.noRotd) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
+      const rotdToday = () => {
+        const day = new Date().toISOString().slice(0, 10), L = d.rotd || (d.rotd = []), ago = (x) => (Date.parse(day) - Date.parse(x)) / 864e5;
+        const cur = L.find((r) => r.day === day && !r.skipped);
+        if (cur && d.rows.some((r) => r.id === cur.mountain_id && r.public)) return cur;
+        if (cur) cur.skipped = true;
+        const staff = new Set((d.featured || []).filter((f) => f.picked).map((f) => f.mountain_id));
+        const fits = d.rows.filter((r) => { const m = r.summary || {}; return r.public && r.photo && Date.now() - Date.parse(r.updated_at || 0) < 7 * 864e5 && !m.sandbox && !m.guest && String(m.creator || '').trim() && String(m.name || '').trim()
+          && (m.lifts || 0) >= 5 && (m.trails || 0) >= 10 && !/\bshit\b/i.test(m.name) && !L.some((x) => x.mountain_id === r.id && ago(x.day) < 30) && !L.some((x) => x.owner === r.owner && !x.skipped && ago(x.day) < 14); })
+          .sort((a, b) => staff.has(b.id) - staff.has(a.id) || Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0));
+        const p = fits[0] || d.rows.filter((r) => staff.has(r.id) && r.public && r.summary && r.summary.name).sort((a, b) => L.some((x) => x.mountain_id === a.id && ago(x.day) < 30) - L.some((x) => x.mountain_id === b.id && ago(x.day) < 30))[0];
+        if (!p) return null;
+        const row = { id: L.length + 1, day, mountain_id: p.id, owner: p.owner, name: p.summary.name, staff: staff.has(p.id), skipped: false };
+        L.push(row); return row;
+      };
+      if (fn === 'rotd_today') { const r = rotdToday(); put(d); return { data: r ? [{ day: r.day, mountain_id: r.mountain_id }] : [], error: null }; }
       // comments (supabase/comments.sql; one word stands in for match_clean's list)
       if (/^comment/.test(fn) && d.noComments) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
       const ownerOfTarget = (k, t) => (k === 'resort' ? (d.rows.find((r) => r.id === t && r.public) || {}).owner : k === 'mountain' ? ((d.shared || []).find((r) => r.id === t) || {}).owner : null);
@@ -371,6 +396,8 @@
       const owner = ((sess() || {}).user || {}).email === 'phildbs@gmail.com';
       if (/^admin_/.test(fn) && !owner) return { data: null, error: { code: '42501', message: 'not allowed' } };
       if (fn === 'admin_stats') return { data: { generated: new Date().toISOString(), per_day: [], visitors: 3, started: 2, built_lift: 1, opened: 1, goals3: 0, season2: 0, mountains: 1, mountains_built: 1, by_mountain: [], by_mountain_built: [], top: [], top_built: [], new_24h: 1, new_7d: 2, played_24h: 1, played_7d: 1, signed_in: 1, invited_joined: 0, feedback: [], feedback_count: 0 }, error: null };
+      if (fn === 'admin_rotd') return { data: { eligible: 1, days: (d.rotd || []).slice().reverse().map((x) => ({ ...x, creator: ((d.rows.find((r) => r.id === x.mountain_id) || {}).summary || {}).creator || null, public: d.rows.some((r) => r.id === x.mountain_id && r.public) })) }, error: null };
+      if (fn === 'admin_rotd_skip') { const day = new Date().toISOString().slice(0, 10); for (const x of d.rotd || []) if (x.day === day) x.skipped = true; const r = rotdToday(); put(d); return { data: r ? r.mountain_id : null, error: null }; }
       if (fn === 'admin_comments') {
         if (d.noComments) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.admin_comments' } };
         const up = (d.comments || []).filter((c) => !c.hidden), reps = d.commentReports || [];
