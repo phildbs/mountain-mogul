@@ -24,6 +24,8 @@ export default async function ({ browser, url }) {
   const far = await g.ev(`(() => { for (let x = -60; x <= 60; x += 10) for (let z = -50; z <= 50; z += 10) { const v = evalBuilding('garage', x, z, 0, false, null, null, 0);
     if (v.problems.some((p) => /couldn’t reach any of your trails/.test(p))) return v.problems.find((p) => /reach/.test(p)); } return ''; })()`);
   assert(/couldn’t reach any of your trails/.test(far), 'far from every trail: refused');
+  // a spot being placed has no id: checking a far spot first mustn't make every later spot look out of reach (Liam, Dec 2)
+  eq(await g.ev(`(() => { const B = world.buildings.find((b) => b.type === 'garage'); garageReach({ x: -60, z: -50, rot: 0, tier: 0 }); return garageReach({ x: B.x, z: B.z, rot: B.rot, tier: 0 }).size; })()`), placed.reach.split(',').length, 'each spot checked on its own');
 
   // a trail on its own, joined to nothing, is out of reach, and the card names it
   // a trail ending in the base away from the others is reached across the base (Phil, Dec 2); one up on the mountain,
