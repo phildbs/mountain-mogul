@@ -92,6 +92,14 @@ ungroomed and turns to moguls and ice, which guests notice.
   `ax`, shared by every style so groomers park the same way), `GROOM_ON` (`?groom=1`) shows it under Services.
   building-preview.html shows it (`?b=garage&t=classic,modern,scandi,retro`) with a groomer in front of each door.
 
+- **Step 2 done (Dec 2):** reach (`groomGroups`: trails joined where samples come within `GROOM_JOIN` 2.5, ends within
+  `GROOM_ENDS` 8, or ends within `GROOM_STATION` 6 of the same lift station; memo on `netGen`), `garageExit` (front of
+  the apron), `garageReach(B)`, `fleetReach()`, `fleetSize()`, `reachText`. Placement is refused when there are trails
+  and none is reached. The garage card (`garageSheet`): groomers − / + overnight (`buyGroomer`, `B.cats`, saved; $180k,
+  sells back for half; `B.spent` counts them for salvage) and what it reaches. No opening hours (`planBlds`,
+  `assetPlans`), no day staff (`bldStaff`), shut in summer (`SUMMER_SHUT`). Scenario 262. Not yet: roads between a
+  garage and a trail aren't checked; the map doesn't highlight trails out of reach.
+
 ## 6. Releases
 - **First release (big):** the garage in 3 sizes, groomers, reach, nightly capacity and order of priority,
   Manage › Grooming, report lines, a map toggle for groomed trails, guest effects (moguls from skiing, falls,
