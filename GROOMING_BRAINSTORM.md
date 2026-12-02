@@ -3,8 +3,8 @@
 **Phil's decisions (Dec 2):** a hard switch, so grooming needs your own garage and groomers. Current resorts get a one-time
 free garage and groomers, plus a grace week. Players see the groomers: they come out on their own as each trail's lifts
 close, with no extra overnight stretch. Grooming affects both money and guests (how happy they are, and injuries). A
-garage goes anywhere its groomers can reach the trail network. All three sizes in all three styles in the first release
-(nine models). No shifts: the work done is however much the groomers manage in the time left before morning.
+garage goes anywhere its groomers can reach the trail network. All three sizes in every style in the first release
+(Phil said three styles; the game has four with Retro, so twelve models). No shifts: the work done is however much the groomers manage in the time left before morning.
 
 Design sketch by Claude after reading the grooming, snow, patrol and day-end code. Nothing is built. Numbers marked
 *first guess* get tuned in a test resort before release.
@@ -26,7 +26,7 @@ ungroomed and turns to moguls and ice, which guests notice.
 
 ## 1. Garage and groomers
 - **Garage** (`BTYPES.garage`, a new building type): three sizes with 2, 4 and 8 bays. *First guess:* $120k, $200k and
-  $340k, upkeep like other service buildings. All three sizes in all three themes (nine models, Phil).
+  $340k, upkeep like other service buildings. All three sizes in all four themes (twelve models).
 - **Groomers** are bought on the garage's card, one per bay. *First guess:* $180k each. They're saved on the garage
   (`B.cats: n`), so a garage keeps working with any number up to its bays.
 - **Reach:** a garage's door must be within a short distance of a trail (like a ski patrol hut's snow apron). Groomers
@@ -86,11 +86,17 @@ ungroomed and turns to moguls and ice, which guests notice.
 - **Saves:** new fields default for older saves (`B.cats`, `state.groomPlan`, the voucher's state `state.fleetGift`).
   Sandbox: free as always. Visits show other players' garages.
 
+## Progress
+- **Step 1 done (Dec 2):** `BTYPES.garage` (3 tiers: 2, 4 and 8 bays), `modelGarage`, `modelGarageModern`,
+  `modelGarageScandinavian`, `modelGarageRetro`, `modelGroomer`, `garageLayout(tier)` (door positions, apron, office
+  `ax`, shared by every style so groomers park the same way), `GROOM_ON` (`?groom=1`) shows it under Services.
+  building-preview.html shows it (`?b=garage&t=classic,modern,scandi,retro`) with a groomer in front of each door.
+
 ## 6. Releases
 - **First release (big):** the garage in 3 sizes, groomers, reach, nightly capacity and order of priority,
   Manage › Grooming, report lines, a map toggle for groomed trails, guest effects (moguls from skiing, falls,
   corduroy), groomers seen working from lift closing, the voucher and grace week, guide, scenarios.
-- **Build order:** (1) the nine garage models and the groomer, in a preview page like `building-preview.html`, for Phil
+- **Build order:** (1) the twelve garage models and the groomer, in a preview page like `building-preview.html`, for Phil
   to see first; (2) the garage as a building, reach and buying groomers; (3) the night's work, costs and report;
   (4) guest effects; (5) groomers driving on screen; (6) the voucher, grace week and old saves; then the full suite.
 - **Later:** winch groomers for black and double-black trails (normal ones can't), grooming half a trail's width,
