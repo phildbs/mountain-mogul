@@ -48,6 +48,11 @@ export default async function ({ browser, url }) {
   eq(await b.ev(`location.search`), '', 'link removed from the address');
   await b.click('#visitHome'); await b.wait(1000);
   eq(await b.ev(`[!$('title').hidden, slots.list.length].join()`), 'true,0', 'back on the title, nothing of theirs saved');
+  // the title's Suggest a feature card opens the box on Feature idea
+  eq(await b.ev(`$('fbLink').offsetParent !== null`), true, 'Suggest a feature card shows on the title');
+  await b.click('#fbLink'); await b.wait(200);
+  eq(await b.ev(`[$('feedbackBox').hidden, fbKind].join()`), 'false,idea', 'opens on Feature idea');
+  await b.click('#fbClose');
   // a link to a resort that doesn't exist
   await b.page.goto(url + '?visit=00000000-0000-0000-0000-000000000000'); await b.reloaded(); await b.wait(1500);
   eq(await b.ev(`!!visiting`), false, 'no visit for a missing resort');
