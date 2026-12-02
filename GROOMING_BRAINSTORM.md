@@ -130,6 +130,14 @@ ungroomed and turns to moguls and ice, which guests notice.
   `catAt({ jobs: [j, j.back] })`. Done: `t.gn`, bumps 0, no ice, `updateTrailSnow`, a toast with Reopen. Reopened early:
   called off (`cut`), the groomer turns for home. Paid at `GROOM_HOUR` for the whole trip (`dayCost`), into
   `today.exp.grooming`. Trail card: `dayGroomText`. Report: `r.dayGroom` note. Scenario 266.
+- **Step 6 done (Dec 2), 4.32 candidate:** `GROOM_ON` is on by default (`?groom=0` turns it off). Hired crew: `state.hired`
+  (default 7, `GROOM_GRACE`) nights while `fleetSize()` is 0 (`hiredOn`, `hiredNight`: the old per-trail price, all
+  groomed). Gift for saves from before (no `fleetGift` key in the clock; `hired` and `fleetGift` are only written when
+  `GROOM_ON`): `fleetGiftFor()` { tier, cats: ceil(hours / 10) capped at `GIFT_MAX` 12, garage, seen }. `evalBuilding`
+  makes the first garage free up to the gift's size (`v.gift`); `commitBuilding` → `useFleetGift` fills it with free
+  groomers (`B.free`); the rest come free with the next ones bought; a free one sold goes back to the gift
+  (`buyGroomer`); removing a garage returns its free ones (`returnGift`). `maybeFleetCard` (once, `seen`), Trails list
+  and report notes for the hired crew, "Place my free garage", What next? advice. Changelog 4.32, guide. Scenario 267.
 
 ## 6. Releases
 - **First release (big):** the garage in 3 sizes, groomers, reach, nightly capacity and order of priority,

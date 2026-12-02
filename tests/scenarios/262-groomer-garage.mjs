@@ -2,15 +2,15 @@
 // card says which trails it reaches, and groomers are bought and sold on it overnight and kept in the save.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
-  const off = await openGame(browser, url);
+  const off = await openGame(browser, url, { query: '?groom=0' });
   await off.click('#startBtn'); await off.wait(200);
-  eq(await off.ev(`(() => { setTool('bld'); setBTab('services'); renderSheet(); const on = !!document.querySelector('#sheet [data-v=garage]'); setTool('explore'); return on; })()`), false, 'hidden without ?groom=1');
+  eq(await off.ev(`(() => { setTool('bld'); setBTab('services'); renderSheet(); const on = !!document.querySelector('#sheet [data-v=garage]'); setTool('explore'); return on; })()`), false, 'hidden with ?groom=0');
   await off.page.close();
 
   const g = await openGame(browser, url, { query: '?groom=1' });
   await g.click('#startBtn'); await g.wait(300);
   await g.ev(SETUPS.juniperStarter);
-  eq(await g.ev(`(() => { setTool('bld'); setBTab('services'); renderSheet(); const on = !!document.querySelector('#sheet [data-v=garage]'); setTool('explore'); return on; })()`), true, 'under Build › Services with ?groom=1');
+  eq(await g.ev(`(() => { setTool('bld'); setBTab('services'); renderSheet(); const on = !!document.querySelector('#sheet [data-v=garage]'); setTool('explore'); return on; })()`), true, 'under Build › Services');
 
   // a spot beside the trails reaches them all; one far from them is refused
   const placed = await g.ev(`(() => { state.cash = 5e6; const ids = realTrails().map((t) => t.id).sort().join();

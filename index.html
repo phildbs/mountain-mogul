@@ -4203,6 +4203,7 @@ function saveData(withSim) {
         season: state.season, referralPromptSeason: state.referralPromptSeason, referralCredit: state.referralCredit, wx: state.wx, treeSnow: state.treeSnow, seasonStats: state.seasonStats, nightCost: state.nightCost, summer: state.summer, sum: state.sum, sumLen: state.sumLen, baseSm: state.baseSm,
         records: state.records, resortName: state.resortName, creator: state.creator, isPublic: state.isPublic, look: state.look !== 'day' ? state.look : undefined, tut: state.tut, debt: state.debt, intAcc: state.intAcc, ohAcc: state.ohAcc, leaseAcc: state.leaseAcc, grads: state.grads || undefined, smAcc: state.smAcc, smNights: state.smNights, rebated: state.rebated, nightRebated: state.nightRebated,
         groomOrder: state.groomOrder !== 'easy' ? state.groomOrder : undefined, groomAfter: state.groomAfter || undefined,
+        hired: GROOM_ON ? state.hired : undefined, fleetGift: GROOM_ON ? state.fleetGift : undefined, // written only once the fleet is on, so older saves still get their gift
         investor: state.investor, investorUsed: state.investorUsed, bankrupt: state.bankrupt, devRun: state.devRun, welcomed: state.welcomed, social: state.social,
         goals: state.goals, passPrice: state.passPrice, passSale: state.passSale, ticketPeak: state.ticketPeak, event: state.event, eventsHeld: state.eventsHeld, ops: state.ops, history: state.history, land: state.land, offsite: state.offsite, sandbox: state.sandbox, nudges: state.nudges, owners: state.owners || undefined, springRule: state.springRule || undefined },
       snow: encodeSnow(),
@@ -4287,6 +4288,7 @@ function applySave(sv) {
   rebuildWorld(ok ? sv.world : null);
   if (!ok && MOUNTAIN.ponds && !EDITOR) mountainPonds();
   Object.assign(state, SIM_DEFAULTS, ok && sv.clock ? sv.clock : {});
+  if (GROOM_ON && ok && sv.clock && !('fleetGift' in sv.clock) && !visiting && !practice) state.fleetGift = fleetGiftFor(); // a resort from before the grooming fleet
   if (!Number.isInteger(state.referralCredit) || state.referralCredit < 0 || state.referralCredit > 300000 || state.referralCredit % 100000) state.referralCredit = 0;
   if (!Array.isArray(state.land)) state.land = [];
   if (ok && sv.clock && !('rebated' in sv.clock)) state.rebated = 0; // saved before 2.33.2: may be owed the grooming refund
@@ -8057,9 +8059,11 @@ function evalBuilding(type, x, z, rot, allowPlans, selfPlan, mover, tier = 0, tu
   const build = mover ? (turnOnly ? 0 : moveFee(mover)) : sizeCost(type, tier);
   if (type === 'garage') { // its groomers must be able to reach your trails from here
     v.reach = garageReach({ x, z, rot, tier });
+    if (!mover && giftGarage()) { v.gift = true; v.build = Math.max(0, sizeCost(type, tier) - sizeCost(type, giftGarage().tier)); } // the free garage, up to its size
     if (realTrails().length && !v.reach.size) v.problems.push('Its groomers couldn’t reach any of your trails from here. Build it beside a trail or a lift station.');
   }
-  return { ...v, tier, build, cost: build + v.treeSet.size * TREE_COST + v.grading };
+  const paid = v.gift ? v.build : build;
+  return { ...v, tier, build: paid, cost: paid + v.treeSet.size * TREE_COST + v.grading };
 }
 function commitBuilding(info, type, x, z, rot, style) {
   const hue = info.hue != null ? info.hue : type === 'mfence' ? fencePick : BULB_TYPES.includes(type) ? bulbPick : 0;
@@ -8077,6 +8081,7 @@ function commitBuilding(info, type, x, z, rot, style) {
   applyTerrainChange(res.i0, res.j0, res.i1, res.j1);
   addBuilding(b);
   refreshOnTerrain(res.i0, res.j0, res.i1, res.j1, b);
+  if (type === 'garage' && info.gift) useFleetGift(b);
   return b;
 }
 
@@ -9377,6 +9382,7 @@ function sheetAct(b) {
   else if (a === 'qGlade') { const A = areaById(+b.dataset.id); if (isGlade(A)) { pushUndo(A.closed ? 'opening a glade' : 'closing a glade'); A.closed = !A.closed; A.snowClosed = undefined; computeNetwork(); labelsDirty = true; scheduleSave(); renderSheet(); } }
   else if (a === 'bulkOpen') { const k = b.dataset.v, shown = listedItems(); setItemsOpen(k === 'bad' ? toCloseBad() : k === 'good' ? toReopen() : k === 'open' ? shown.filter((it) => !itemOpen(it)) : shown.filter(itemOpen), k === 'good' || k === 'open', k === 'bad'); }
   else if (a === 'qLift') { const L = liftById(+b.dataset.id); if (L) setOpen('lift', L, !L.open); }
+  else if (a === 'fleetPlace') { const G = giftGarage(); if (G) pickBuilding('garage', G.tier); }
   else if (a === 'groomOrder') { state.groomOrder = b.dataset.v === 'busy' ? 'busy' : 'easy'; renderSheet(); scheduleSave(); }
   else if (a === 'qGroom') { const t = trailById(+b.dataset.id); if (t) { t.groomed = !t.groomed; updateTrailSnow(t, todayWx()); renderSheet(); scheduleSave(); } }
   else if (a === 'qSm') { const t = trailById(+b.dataset.id); if (t && t.sm) { t.sm.mode = SM_NEXT[t.sm.mode] || 'auto'; renderSheet(); scheduleSave(); } }
@@ -9400,7 +9406,7 @@ function sheetAct(b) {
     if (selected.kind === 'trail') removeTrail(obj);
     else if (selected.kind === 'area') { state.cash += Math.round((obj.cost || 0) * 0.25); removeArea(obj); computeNetwork(); updateCash(true); }
     else if (selected.kind === 'pond') removePond(obj, true);
-    else if (selected.kind === 'bld') { state.cash += Math.round((obj.spent || 0) * 0.25); removeBuilding(obj); updateCash(true); }
+    else if (selected.kind === 'bld') { state.cash += Math.round((obj.spent || 0) * 0.25); if (obj.type === 'garage') returnGift(obj); removeBuilding(obj); updateCash(true); }
     else { state.cash += Math.round((obj.cost || 0) * 0.25); removeLift(obj); updateCash(true); }
     toast(`Removed ${obj.name}`);
     select(null);
@@ -10079,7 +10085,7 @@ function serializeWorld() {
     nextId: world.nextId,
     trails: realTrails().map((t) => ({ id: t.id, name: t.name, pts: t.pts, width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn == null ? undefined : t.gn, bumps: t.bumps ? Math.round(t.bumps * 100) / 100 : undefined, machine: t.machine, sm: t.sm, lit: t.lit, litCost: t.litCost, icy: t.icy, sinceSnow: t.sinceSnow, ws: t.ws || undefined, snowClosed: t.snowClosed || undefined, feats: t.feats && t.feats.length ? t.feats.map((f) => ({ id: f.id, type: f.type, at: f.at, off: f.off, rm: f.rm || undefined })) : undefined })),
     lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, learn: L.learn || undefined })),
-    buildings: world.buildings.map((B) => ({ ...bldCore(B), bare: B.bare || undefined, hue: B.hue || undefined, pts: B.pts || undefined, cats: B.cats || undefined, patrollers: B.type === 'patrol' ? patrolSize(B) : undefined, style: B.style || undefined, sold: B.sold || undefined, sales: B.sales || undefined, road: B.road || undefined, keep: B.keep || undefined, wear: B.wear ? Math.round(B.wear * 1000) / 1000 : undefined, crewOff: B.crewOff || undefined })),
+    buildings: world.buildings.map((B) => ({ ...bldCore(B), bare: B.bare || undefined, hue: B.hue || undefined, pts: B.pts || undefined, cats: B.cats || undefined, free: B.free || undefined, patrollers: B.type === 'patrol' ? patrolSize(B) : undefined, style: B.style || undefined, sold: B.sold || undefined, sales: B.sales || undefined, road: B.road || undefined, keep: B.keep || undefined, wear: B.wear ? Math.round(B.wear * 1000) / 1000 : undefined, crewOff: B.crewOff || undefined })),
     areas: world.areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind, cells: a.cells, cost: a.cost, sm: a.sm, fenced: a.fenced || undefined, noFence: a.noFence && a.noFence.length ? a.noFence : undefined, thin: a.thin, trees0: a.trees0, signs: a.signs, closed: a.closed || undefined, snowClosed: a.snowClosed || undefined })),
     ponds: world.ponds.length ? world.ponds.map((P) => ({ id: P.id, name: P.name, cells: P.cells, cost: P.cost, water: P.water, orig: P.orig, pump: P.pump, free: P.free || undefined })) : undefined,
     noGuns: world.noGuns && world.noGuns.length ? world.noGuns : undefined,
@@ -10142,7 +10148,7 @@ const FATIGUE = 0.5;
 const SEASON_START = Date.UTC(2026, 11, 1);
 // Summer days (see SUMMER DAYS), on for everyone from 4.0. A link with ?summer=0 brings back the old quiet summer, for checks.
 const SUMMER_ON = !/[?&]summer=0\b/.test(location.search) || !!SUMMER_DEMO;
-const GROOM_ON = /[?&]groom=1\b/.test(location.search); // the grooming fleet (garages and groomers), built in pieces until it ships
+const GROOM_ON = !/[?&]groom=0\b/.test(location.search); // the grooming fleet (4.32): garages and groomers of your own; ?groom=0 for the old way
 const summerNow = () => !!state.summer && state.phase === 'open'; // a summer day is being played
 // Six stops through the summer; `day` is near each one's Saturday (day 0 is Dec 1), `pull` how busy it gets.
 const SUMMER_STOPS = [
@@ -10182,7 +10188,7 @@ const STAFF_DAY = 4650, STAFF_PER_LIFT = 1200, STAFF_PER_BUILDING = 600, STAFF_P
 // and a lighter rate through the summer.
 const OVERHEAD_DAY = 2500, OVERHEAD_PER_LIFT = 350, OFFSEASON_RATE = 0.35;
 const dailyOverhead = () => (OVERHEAD_DAY + world.lifts.length * OVERHEAD_PER_LIFT) * MOUNTAIN.costs;
-const SIM_DEFAULTS = { groomOrder: 'easy', groomAfter: 0, day: 0, phase: 'closed', time: DAY_OPEN, speed: 1, ticket: 65, lotSections: 1, lotLayout: null, parks: null, proads: null, mainRoad: null, reputation: 1, repLog: null, lastReport: null, records: null, resortName: 'Juniper Ridge', creator: '', isPublic: true, tut: null, debt: 0, intAcc: 0, ohAcc: 0, leaseAcc: 0, smAcc: 0, smNights: 0, rebated: 1, nightRebated: 1, investor: null, investorUsed: false, bankrupt: false, devRun: false, goals: null, passPrice: 399, passSale: null, ticketPeak: null, event: null, eventsHeld: null, ops: null, history: null, welcomed: false, social: null, offsite: -1, nudges: null, sandbox: false, look: 'day', dayUse: null, owners: null, springRule: null, grads: 0 };
+const SIM_DEFAULTS = { groomOrder: 'easy', groomAfter: 0, hired: 7, fleetGift: null, day: 0, phase: 'closed', time: DAY_OPEN, speed: 1, ticket: 65, lotSections: 1, lotLayout: null, parks: null, proads: null, mainRoad: null, reputation: 1, repLog: null, lastReport: null, records: null, resortName: 'Juniper Ridge', creator: '', isPublic: true, tut: null, debt: 0, intAcc: 0, ohAcc: 0, leaseAcc: 0, smAcc: 0, smNights: 0, rebated: 1, nightRebated: 1, investor: null, investorUsed: false, bankrupt: false, devRun: false, goals: null, passPrice: 399, passSale: null, ticketPeak: null, event: null, eventsHeld: null, ops: null, history: null, welcomed: false, social: null, offsite: -1, nudges: null, sandbox: false, look: 'day', dayUse: null, owners: null, springRule: null, grads: 0 };
 Object.assign(state, SIM_DEFAULTS);
 
 /* =====================================================================
@@ -20784,7 +20790,7 @@ function bldDraftSheet() {
     ${body}
     ${draft.btype === 'condo' && info && !info.problems.length ? condoPreview() : ''}
     ${draft.btype === 'hotel' && info && !info.problems.length ? hotelPreview() : ''}
-    ${draft.btype === 'garage' && info && info.reach ? `<p class="help"><b>Reaches:</b> ${reachText(info.reach)} Groomers are bought on its card once it’s built, ${money(GROOMER_COST)} each.</p>` : ''}
+    ${draft.btype === 'garage' && info && info.reach ? `<p class="help">${info.gift ? `<b>Free:</b> your grooming fleet gift pays for ${info.build ? `a ${esc(BTYPES.garage.tiers[giftGarage().tier].title.toLowerCase())} toward it` : 'it'}, and it comes with ${plural(Math.min(BTYPES.garage.tiers[draft.btier || 0].bays, giftGarage().cats), 'free groomer')}. ` : ''}<b>Reaches:</b> ${reachText(info.reach)}${info.gift ? '' : ` Groomers are bought on its card once it’s built, ${money(GROOMER_COST)} each.`}</p>` : ''}
     ${plan ? PLAN_NOTE : ''}
     ${draft.btype === 'tree' && !plan ? '' : `<button class="btn wide" data-action="build" ${info && !info.problems.length && !short ? '' : 'disabled'}>${!info ? 'Place it on the map' : chain && info.problems.length ? info.problems[0] : short ? `Need ${money(info.cost - state.cash)} more` : `${plan ? 'Plan it' : ['bench', 'picnic'].includes(draft.btype) ? 'Confirm placement' : 'Build'} · ${money(info.cost)}`}</button>${blueprintBtn(info, info && !info.problems.length)}`}
     </div><button class="link" data-action="pickB" data-v="">Choose a different building</button>`;
@@ -20926,22 +20932,26 @@ function reachText(ids) {
 function garageSheet(B) {
   const s = bspec(B), n = B.cats || 0, night = overnightOk() && !visiting;
   return `<div class="field-label">Groomers · ${n} of ${s.bays} bays</div>
-    ${visiting ? '' : `<div class="stepper"><button data-action="catBuy" data-d="-1" aria-label="Sell a groomer" ${night && n > 0 ? '' : 'disabled'}>−</button><output>${n}</output><button data-action="catBuy" data-d="1" aria-label="Buy a groomer" ${night && n < s.bays && state.cash >= GROOMER_COST ? '' : 'disabled'}>+</button></div>`}
-    <p class="help">${n ? '' : '<b>No groomers yet: buy one to groom from here.</b> '}${money(GROOMER_COST)} each, and one sells back for ${money(GROOMER_COST * GROOMER_RESALE)}.${n >= s.bays ? ' Every bay is full: a bigger garage holds more.' : ''}${night || visiting ? '' : ' Buy or sell groomers overnight.'}</p>
+    ${visiting ? '' : `<div class="stepper"><button data-action="catBuy" data-d="-1" aria-label="Sell a groomer" ${night && n > 0 ? '' : 'disabled'}>−</button><output>${n}</output><button data-action="catBuy" data-d="1" aria-label="Buy a groomer" ${night && n < s.bays && (giftCats() || state.cash >= GROOMER_COST) ? '' : 'disabled'}>+</button></div>`}
+    <p class="help">${n ? '' : '<b>No groomers yet: buy one to groom from here.</b> '}${giftCats() ? `<b>Your next ${plural(giftCats(), 'groomer')} ${giftCats() === 1 ? 'is' : 'are'} free</b> (your grooming fleet gift). ` : ''}${money(GROOMER_COST)} each, and one sells back for ${money(GROOMER_COST * GROOMER_RESALE)}${B.free ? `; ${B.free === n ? (n === 1 ? 'this one was' : 'these were') : `${B.free} of these were`} free, and go back to your gift if sold` : ''}.${n >= s.bays ? ' Every bay is full: a bigger garage holds more.' : ''}${night || visiting ? '' : ' Buy or sell groomers overnight.'}</p>
     <div class="field-label">Reaches</div><p class="help">${reachText(garageReach(B))}</p>`;
 }
 function buyGroomer(B, d) {
   if (!B || B.type !== 'garage' || visiting || !overnightOk() || ![-1, 1].includes(d)) return;
-  const n = B.cats || 0;
-  if (d > 0 && (n >= bspec(B).bays || state.cash < GROOMER_COST)) return;
+  const n = B.cats || 0, free = d > 0 ? giftCats() > 0 : n <= (B.free || 0); // free ones come first; paid ones are sold first
+  if (d > 0 && (n >= bspec(B).bays || (!free && state.cash < GROOMER_COST))) return;
   if (d < 0 && !n) return;
   pushUndo(d > 0 ? 'buying a groomer' : 'selling a groomer');
   B.cats = n + d;
-  const amt = d > 0 ? GROOMER_COST : GROOMER_COST * GROOMER_RESALE;
-  state.cash += d > 0 ? -amt : amt;
-  B.spent = Math.max(0, (B.spent || 0) + (d > 0 ? GROOMER_COST : -GROOMER_COST)); // its salvage counts the groomers still in it
+  if (free) { B.free = (B.free || 0) + d; state.fleetGift.cats -= d; } // a free one sold goes back to the gift
+  else {
+    const amt = d > 0 ? GROOMER_COST : GROOMER_COST * GROOMER_RESALE;
+    state.cash += d > 0 ? -amt : amt;
+    B.spent = Math.max(0, (B.spent || 0) + (d > 0 ? GROOMER_COST : -GROOMER_COST)); // its salvage counts the groomers still in it
+  }
   updateCash(true); renderSheet(); scheduleSave();
-  toast(d > 0 ? `${B.name} has a new groomer · −${money(amt)}` : `Sold a groomer from ${B.name} · +${money(amt)}`);
+  toast(free ? (d > 0 ? `${B.name} has a new groomer · free` : `A free groomer from ${B.name} goes back to your gift`)
+    : d > 0 ? `${B.name} has a new groomer · −${money(GROOMER_COST)}` : `Sold a groomer from ${B.name} · +${money(GROOMER_COST * GROOMER_RESALE)}`);
 }
 /* The night's work (GROOM_ON). Each groomer works from when the lifts close (4 pm) until 6 am, and is paid for the hours
    it works. Learning areas come first, then your trails in your order (easiest or busiest first), each to whichever groomer
@@ -21018,6 +21028,7 @@ function missText(miss) {
 }
 // Tonight's plan, for the Trails list.
 function groomTonightHtml() {
+  if (hiredOn()) return `<p class="help"><b>Tonight:</b> a hired crew grooms every open trail with Groom on, as before, for ${plural(state.hired, 'more night')}. ${giftGarage() ? 'Place your free groomer garage to start your own fleet.' : 'Build a groomer garage (Build › Services) and buy groomers before they go.'}</p>${giftGarage() ? '<button class="btn secondary" data-action="fleetPlace">Place my free garage</button>' : ''}`;
   const P = planGrooming();
   if (!P.cats.length) return `<p class="help"><b>No groomers yet.</b> Nothing gets groomed until you build a groomer garage (Build › Services) and buy groomers on its card.</p>`;
   return `<p class="help"><b>Tonight:</b> ${plural(P.cats.length, 'groomer')} · ${P.jobs.length} of ${plural(P.of, 'trail')} to groom · about ${Math.round(P.hrs)} hours · about ${money(P.cost)} for drivers and fuel.${P.miss.length ? ` Not tonight: ${missText(P.miss)}.` : ''}</p>
@@ -21028,6 +21039,7 @@ function groomTrailText(t) {
   if (!t.groomed) return 'Left ungroomed: powder after storms, moguls later';
   const day = state.phase === 'open' && !t.open && dayGroomText(t);
   if (day) return day;
+  if (hiredOn()) return `Groomed nightly by a hired crew, for ${plural(state.hired, 'more night')}`;
   const P = planGrooming(), m = P.miss.find((x) => x.t === t);
   return m ? `Not tonight: ${MISS_WORD[m.why]}` : P.jobs.some((j) => j.t === t) ? `Groomed tonight by your groomers${t.gn === false ? ' (not last night)' : ''}` : 'Groomed when it’s open';
 }
@@ -21036,6 +21048,7 @@ function groomNotes(r, note) {
   const dg = r.dayGroom;
   if (dg) note(2, dg.n ? `During the day your groomers groomed ${plural(dg.n, 'closed trail')} (${dg.names.map((n) => `<b>${esc(n)}</b>`).join(', ')}), for ${money(dg.cost)}.` : `Your groomers went out in the day, but every trail was reopened before they finished (${money(dg.cost)}).`);
   const g = r.groom; if (!g) return;
+  if (g.hired) { note(3, `A hired crew groomed your trails last night, for ${money(g.cost)}. ${g.left ? `They’re here for ${plural(g.left, 'more night')}` : 'That was their last night'}: ${giftGarage() ? 'place your free groomer garage (Build › Services) to groom with your own groomers.' : 'build a groomer garage (Build › Services) and buy groomers to groom with your own.'}`); return; }
   if (!g.cats) { note(4, '<b>No groomers last night</b>, so none of your trails was groomed. Build a groomer garage (Build › Services) and buy groomers on its card.'); return; }
   const bumpy = Object.entries(r.bumpy || {}).sort((a, b) => b[1] - a[1]), names = (ids) => ids.map(([id]) => (realTrails().find((t) => t.id === +id) || {}).name).filter(Boolean);
   const nb = bumpy.reduce((a, [, n]) => a + n, 0);
@@ -21202,6 +21215,59 @@ function dayGroomText(t) {
   if (j) return 'Groomed today: ready to reopen';
   if (!t.groomed || state.time >= DAY_CLOSE) return null;
   return needsGroom(t) ? 'Closed: a groomer comes out when one that reaches it is free and can finish before the lifts close' : null;
+}
+/* Switching over to your own groomers (GROOM_ON). A hired crew grooms as grooming always did for a resort's first
+   GROOM_GRACE grooming nights without groomers of its own (state.hired: nights left). Resorts from before the switch that
+   have trails also get a free fleet (state.fleetGift { tier, cats, garage, seen }): their first garage is free up to that
+   size, and comes with free groomers; free ones left over come with the next ones bought. A free groomer sold goes back
+   to the gift, not for cash (B.free: how many in a garage are free). */
+const GROOM_GRACE = 7, GIFT_MAX = 12;
+const learnAreas = () => world.areas.filter((A) => !isGlade(A) && !isHub(A) && A.cells.length);
+function fleetGiftFor() {
+  const ts = realTrails().filter((t) => t.groomed);
+  if (!ts.length) return null;
+  const hrs = (ts.reduce((a, t) => a + groomArea(t), 0) + learnAreas().reduce((a, A) => a + A.cells.length * AREA_GROOM_CELL / GROOM_PER_UNIT, 0)) / GROOM_RATE;
+  const cats = clamp(Math.ceil(hrs / 10), 1, GIFT_MAX); // about 10 hours' work a groomer, from 4 pm, with time to drive
+  return { tier: cats <= 2 ? 0 : cats <= 4 ? 1 : 2, cats, garage: true, seen: false };
+}
+const hiredOn = () => GROOM_ON && (state.hired || 0) > 0 && !fleetSize();
+const giftGarage = () => (GROOM_ON && state.fleetGift && state.fleetGift.garage ? state.fleetGift : null);
+const giftCats = () => (GROOM_ON && state.fleetGift ? state.fleetGift.cats || 0 : 0);
+// The hired crew's night: every open trail with Groom on, at the old price.
+function hiredNight() {
+  let cost = 0, done = 0, of = 0;
+  const fresh = (todayWx().snow || 0) >= 4;
+  for (const t of realTrails()) {
+    const on = runnable(t) && t.groomed; t.gn = on;
+    if (on) { cost += groomCost(t); t.icy = false; t.bumps = 0; done++; } else if (fresh) t.bumps = (t.bumps || 0) / 2;
+    if (t.groomed && t.open && t.snowOk !== false) of++;
+  }
+  for (const A of learnAreas()) cost += A.cells.length * AREA_GROOM_CELL;
+  state.hired = Math.max(0, (state.hired || 0) - 1);
+  return { cost, sum: { hired: true, left: state.hired, cats: 0, done, of, hrs: 0, cost, miss: [] } };
+}
+// Placing a garage uses the gift: free up to its size, filled with free groomers.
+function useFleetGift(B) {
+  const G = giftGarage(); if (!G) return;
+  G.garage = false;
+  const n = Math.min(bspec(B).bays, G.cats);
+  B.cats = n; B.free = n; G.cats -= n;
+  toast(`${B.name} comes with ${plural(n, 'free groomer')}${G.cats ? `, and your next ${plural(G.cats, 'groomer')} ${G.cats === 1 ? 'is' : 'are'} free too` : ''}.`);
+}
+function returnGift(B) { if (B.free && state.fleetGift) state.fleetGift.cats += B.free; }
+// Once, on opening a resort from before the switch: what's changed, and its free garage.
+function maybeFleetCard() {
+  const G = giftGarage();
+  if (!G || G.seen || visiting || practice || !state.started) return;
+  G.seen = true; scheduleSave();
+  const size = BTYPES.garage.tiers[G.tier];
+  showCrisis(`<div><div class="eyebrow">New: a grooming fleet</div><h2 id="crTitle">Groomers of your own</h2></div>
+    <p class="help">Your trails are now groomed by your own groomers. Each night, from when the lifts close until morning, they groom as many trails as they can, in your order, and guests notice the trails they miss: moguls, ice and more falls.</p>
+    <p class="help"><b>Here’s a free ${esc(size.title.toLowerCase())}</b> with <b>${plural(G.cats, 'groomer')}</b>, enough for the trails you have today. Place it beside your trails: its groomers drive out from it.</p>
+    <p class="help">Until it’s placed, a hired crew grooms your trails as before, for ${plural(state.hired || 0, 'more night')}.</p>`,
+  `<button class="btn" id="fleetGo">Place it</button><button class="btn secondary" id="fleetLater">Later</button>`);
+  $('fleetGo').onclick = () => { $('crisis').hidden = true; pickBuilding('garage', G.tier); };
+  $('fleetLater').onclick = () => { $('crisis').hidden = true; };
 }
 function setPatrolStaff(B, delta) {
   if (!B || B.type !== 'patrol' || visiting || !shut() || ![-1, 1].includes(delta)) return;
@@ -22063,7 +22129,7 @@ function updatePlumes(time) {
 function finishNight() {
   const w = todayWx();
   let groom = 0, fleet = null;
-  if (GROOM_ON) { fleet = groomNight(); groom = fleet.cost; } // your own groomers (the grooming fleet)
+  if (GROOM_ON) { fleet = hiredOn() ? hiredNight() : groomNight(); groom = fleet.cost; } // your own groomers, or a hired crew while you have none
   else for (const t of realTrails()) if (runnable(t) && t.groomed) { groom += groomCost(t); t.icy = false; }
   let park = 0; // park crews reshape the jumps, rails and halfpipe on open trails
   for (const t of realTrails()) if (runnable(t)) park += parkUpkeep(t);
@@ -22355,6 +22421,12 @@ function advice() {
     if (lone.length) add(!!(r && r.bases && r.bases.stranded), `Guests at ${esc(baseName(lone[0]))} can’t get to your other bases, so they only ski the lifts by where they parked, and anyone who ends up elsewhere waits a long time for a ride back. Link it with a village gondola, or a shuttle station at each base.`, 'Build a village gondola', () => { draft.liftType = 'village'; setTool('lift'); });
     if (zoneLifts(1) && !baseSpaces(1)) add(false, `You have lifts at the ${esc(other.replace(/ lot$/, ''))} base but no parking there. Build the ${esc(other)} so guests can park by those lifts.`, 'Parking', () => openManage('lotgrow'));
     else if (baseSpaces(1) && zoneLifts(0) && zoneLifts(1) && crossCost(0, 1) === Infinity) add(!!(r && r.bases && r.bases.stranded), `Guests can’t get between your two bases, so they only ski the lifts by where they parked${r && r.bases && r.bases.stranded ? `, and ${r.bases.stranded} ended up stuck at the wrong one` : ''}. Link them with a village gondola, or a shuttle station at each base.`, 'Build a village gondola', () => { draft.liftType = 'village'; setTool('lift'); });
+  }
+  if (GROOM_ON && !state.summer && net.length && !fleetSize() && !practice) {
+    const G = giftGarage();
+    add(!hiredOn(), G ? `Your free groomer garage is waiting, with ${plural(G.cats, 'groomer')}. Place it beside your trails${hiredOn() ? ` before the hired crew leaves in ${plural(state.hired, 'night')}` : ''}.`
+      : hiredOn() ? `A hired crew grooms your trails for ${plural(state.hired, 'more night')}. Build a groomer garage and buy groomers before they go.`
+      : 'Nobody is grooming your trails, so they’ll turn to moguls and ice. Build a groomer garage and buy groomers.', G ? 'Place my garage' : 'Build a garage', () => pickBuilding('garage', G ? G.tier : 0));
   }
   if (defaultName(state.resortName) && !practice) add(false, `Give your resort a name of its own, so it stands out on the leaderboards. Right now it’s just “${esc(state.resortName)}”.`, 'Name my resort', () => openCommunity('profile'));
   if (!out.length) add(false, 'Things are running smoothly. Read the day report each evening for ideas, and check your goals for what to aim at next.', 'Goals', () => openGoals());
@@ -29402,6 +29474,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.32', date: 'Dec 2, 2026', title: 'Groomers of your own', items: [
+    'Grooming now takes groomers of your own. Build a groomer garage (Build › Services), in three sizes and every building style, and buy groomers on its card. Each night they groom as many trails as they can before morning, and you pay their drivers and fuel by the hour.',
+    'Groomers drive along your trails, so put the garage beside them: its card says which trails it reaches.',
+    'Choose what’s groomed first in Manage › Trails: the easiest trails or the busiest. Trails your groomers miss wear into moguls as skiers use them, ice stays icy, and beginners fall more. The day report says which trails were missed and why.',
+    'Watch them work: groomers come out as the lifts close, with their lights on, and trails turn to fresh corduroy behind them. Trails now look like their snow: corduroy, fresh powder or moguls.',
+    'Close a trail during the day and a free groomer comes out to groom it, so you can reopen it smooth.',
+    'Already have a resort? You get a free groomer garage with groomers for the trails you have, and a hired crew grooms as before until you place it, for up to a week. New resorts get the hired crew for their first week too.'] },
   { v: '4.31.1', date: 'Dec 2, 2026', title: 'Invitation rewards on a weak connection', small: true, items: [
     'Fixed: if the connection dropped just as you claimed a reward for inviting a friend, the reward still arrived, but the game could reload your resort a moment later. It now carries on as normal.'] },
   { v: '4.31', date: 'Dec 2, 2026', title: 'Save your resort to a file', items: [
@@ -31593,7 +31672,7 @@ function startGame(camFrom) {
   winterView = false;
   styleSnowVisuals();
   refreshTimebar(true);
-  { const built = resortBuilt(); setTimeout(maybeRebate, 1200); setTimeout(maybeNightRebate, 1400); setTimeout(() => maybeUpdateCard(built), 1800); }
+  { const built = resortBuilt(); setTimeout(maybeRebate, 1200); setTimeout(maybeNightRebate, 1400); setTimeout(maybeFleetCard, 1600); setTimeout(() => maybeUpdateCard(built), 1800); }
   if (state.phase === 'report') showReport();
   if (state.phase === 'season') showSeasonReport();
   const goal = sv && sv.cam
@@ -31855,7 +31934,7 @@ function start(hot) {
     winterView = false;
     styleSnowVisuals();
     refreshTimebar(true);
-    { const built = resortBuilt(); setTimeout(maybeRebate, 1200); setTimeout(maybeNightRebate, 1400); setTimeout(() => maybeUpdateCard(built), 1800); }
+    { const built = resortBuilt(); setTimeout(maybeRebate, 1200); setTimeout(maybeNightRebate, 1400); setTimeout(maybeFleetCard, 1600); setTimeout(() => maybeUpdateCard(built), 1800); }
     if (state.phase === 'report') showReport();
     if (state.phase === 'season') showSeasonReport();
     if (hot.cam) { cam.target.x = hot.cam.x; cam.target.z = hot.cam.z; cam.az = cam.azGoal = hot.cam.az; cam.viewH = hot.cam.viewH; if (hot.cam.el) EL = hot.cam.el; }
