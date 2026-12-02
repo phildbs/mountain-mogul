@@ -108,6 +108,13 @@ ungroomed and turns to moguls and ice, which guests notice.
   clears ice on groomed trails and charges `GROOM_HOUR` $140 an hour worked; `updateTrailSnow` reads `groomedNow(t)`.
   Report: `r.groom` and `groomNotes`. Trails list: `groomTonightHtml` (tonight's plan, Groom first: Easiest / Busiest);
   a trail's card: `groomTrailText`. Without `GROOM_ON` nothing changes. Scenario 263.
+- **Step 4 done (Dec 2):** `t.bumps` (runs since last groomed, per unit of `groomArea`, saved; `wearTrail` in `runDone`):
+  powder turns 'variable' at `BUMP_AT`/2, an ungroomed trail 'moguls' at `BUMP_AT` 4, during the day and next morning
+  (`updateTrailSnow`); grooming resets it, 4"+ of snow halves it. `surfRisk(surf, ab)`: moguls ×2 (beginners) / ×1.5
+  (intermediates), ice ×2.5 for both. `surfacePref` 'variable': −1 / −0.5 / +0.3. Fresh corduroy before 11 am: +0.8 and
+  a thought (15%). `today.bumpy` (runs by ab ≤ 1 on moguls, ice or chop on trails not groomed last night) → `r.bumpy` and
+  a report note at 10+. All gated on `GROOM_ON`. Juniper starter, 3 days each: satisfaction 69% all groomed vs 60% all
+  missed and bumpy. Scenario 264.
 
 ## 6. Releases
 - **First release (big):** the garage in 3 sizes, groomers, reach, nightly capacity and order of priority,

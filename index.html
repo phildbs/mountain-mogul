@@ -10075,7 +10075,7 @@ function bldFrom(b) {
 function serializeWorld() {
   return {
     nextId: world.nextId,
-    trails: realTrails().map((t) => ({ id: t.id, name: t.name, pts: t.pts, width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn == null ? undefined : t.gn, machine: t.machine, sm: t.sm, lit: t.lit, litCost: t.litCost, icy: t.icy, sinceSnow: t.sinceSnow, ws: t.ws || undefined, snowClosed: t.snowClosed || undefined, feats: t.feats && t.feats.length ? t.feats.map((f) => ({ id: f.id, type: f.type, at: f.at, off: f.off, rm: f.rm || undefined })) : undefined })),
+    trails: realTrails().map((t) => ({ id: t.id, name: t.name, pts: t.pts, width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn == null ? undefined : t.gn, bumps: t.bumps ? Math.round(t.bumps * 100) / 100 : undefined, machine: t.machine, sm: t.sm, lit: t.lit, litCost: t.litCost, icy: t.icy, sinceSnow: t.sinceSnow, ws: t.ws || undefined, snowClosed: t.snowClosed || undefined, feats: t.feats && t.feats.length ? t.feats.map((f) => ({ id: f.id, type: f.type, at: f.at, off: f.off, rm: f.rm || undefined })) : undefined })),
     lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, learn: L.learn || undefined })),
     buildings: world.buildings.map((B) => ({ ...bldCore(B), bare: B.bare || undefined, hue: B.hue || undefined, pts: B.pts || undefined, cats: B.cats || undefined, patrollers: B.type === 'patrol' ? patrolSize(B) : undefined, style: B.style || undefined, sold: B.sold || undefined, sales: B.sales || undefined, road: B.road || undefined, keep: B.keep || undefined, wear: B.wear ? Math.round(B.wear * 1000) / 1000 : undefined, crewOff: B.crewOff || undefined })),
     areas: world.areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind, cells: a.cells, cost: a.cost, sm: a.sm, fenced: a.fenced || undefined, noFence: a.noFence && a.noFence.length ? a.noFence : undefined, thin: a.thin, trees0: a.trees0, signs: a.signs, closed: a.closed || undefined, snowClosed: a.snowClosed || undefined })),
@@ -12632,6 +12632,7 @@ function surfacePref(T, g) {
   if (s === 'firm') return -1;
   if (s === 'spring') return 1;
   if (s === 'thin') return -2;
+  if (GROOM_ON && s === 'variable') return a === 0 ? -1 : a === 1 ? -0.5 : 0.3; // chopped up and not groomed
   return 0;
 }
 // A learning area that has a lift serving it, so first-timers can use it.
@@ -13288,6 +13289,7 @@ function runDone(g, T) {
   g.seen[T.id] = (g.seen[T.id] || 0) + 1;
   g.fat += T.an.vert * PACE * FATIGUE; g.vert += T.an.vert;
   today.trailRuns[T.id] = (today.trailRuns[T.id] || 0) + 1;
+  wearTrail(T);
   if (nightNow()) today.night.runs[T.id] = (today.night.runs[T.id] || 0) + 1;
   if (T.virtual && !T.glade) {
     // A lap of the learning area: first-timers gain confidence fast.
@@ -13309,6 +13311,11 @@ function runDone(g, T) {
     g.sat += (r === g.pref ? 3.5 : 2) * RUN_W;
     const sp = surfacePref(T, g);
     g.sat += sp * RUN_W * 0.6;
+    if (GROOM_ON) { // the grooming fleet: who noticed what the groomers did, or didn't
+      const P = T.link ? T.parent : T;
+      if (g.ab <= 1 && (T.surface === 'moguls' || T.surface === 'icy' || T.surface === 'variable') && !T.virtual && P.gn === false) { const b = today.bumpy || (today.bumpy = {}); b[P.id] = (b[P.id] || 0) + AGENT; }
+      else if (T.surface === 'groomed' && state.time < 660 && Math.random() < 0.15) { g.sat += 0.8 * RUN_W; thought(g, `Fresh corduroy on ${T.name} first thing!`); }
+    }
     if (T.surface === 'powder' && g.ab >= 2 && Math.random() < 0.5) thought(g, `Fresh powder on ${T.name}!`);
     else if (T.surface === 'icy' && Math.random() < 0.4) thought(g, `${T.name} was icy and scraped off.`);
     else if (T.surface === 'moguls' && g.ab <= 1 && Math.random() < 0.4) thought(g, `The moguls on ${T.name} wore me out.`);
@@ -13849,6 +13856,9 @@ function carLeave(car) {
   for (const e of car.extra || []) stalls[e.i].car = null;
   for (const id of car.members) { const g = gById.get(id); if (g) g.gone = true; gById.delete(id); }
 }
+// How much likelier a fall is on today's snow. With the grooming fleet, beginners and intermediates struggle more on ice
+// and moguls, so trails the groomers miss cost something.
+const surfRisk = (surf, ab) => (surf === 'icy' ? (GROOM_ON && ab <= 1 ? 2.5 : 2) : surf === 'thin' ? 1.6 : GROOM_ON && surf === 'moguls' && ab <= 1 ? (ab ? 1.5 : 2) : 1);
 function updateSki(g, dt) {
   const T = g.T, n = T.samples.length, len = T.len;
   const i0 = Math.min(n - 2, Math.floor(g.s / 0.5));
@@ -13859,7 +13869,7 @@ function updateSki(g, dt) {
   if (g.fs && T.fx && T.fx.length) for (const f of T.fx) if (f.s1 > was && f.s1 <= g.s && ridesFeat(g, f) && featHit(g, T, f)) return;
   // Falls are rare, likelier on terrain beyond the skier and on crowded trails.
   const risk = 1.6e-6 * (r > g.ab ? 4 : 1) * (1 + (T.crowd || 0)) * (g.ab === 0 && !g.lessoned ? 1.4 : 1) * (g.first && g.learnLaps < 3 && !g.lessoned && !T.virtual ? 1.5 : 1)
-    * (surf === 'icy' ? 2 : surf === 'thin' ? 1.6 : 1) * (todayWx().type === 'ice' ? 1.6 : 1)
+    * surfRisk(surf, g.ab) * (todayWx().type === 'ice' ? 1.6 : 1)
     * (T.glade ? T.gladeRisk * (surf === 'powder' ? 1.25 : 1) : 1); // trees: tighter is riskier; deep powder hides tree wells
   if (Math.random() < risk * dt) return injure(g, T);
   if (g.hotel && T.homes && T.homes.length && skiHome(g, T, was)) return;
@@ -14352,7 +14362,7 @@ function endDay() {
     liftWaits: Object.fromEntries(world.lifts.filter((L) => (today.liftRiders[L.id] || 0) >= 10).map((L) => [L.id, Math.round(today.liftWait[L.id] / today.liftRiders[L.id] * 10) / 10])), // for Upgrade lift
     liftTypes: Object.fromEntries(world.lifts.map((L) => [L.id, L.type])),
     full: !!today.full, day: today.day, guests: today.guests, passGuests: today.passGuests, passesSold: today.passesSold || 0, turnedAway: today.turnedAway, peak: today.peak,
-    rev: { ...today.rev, refunds: today.refunds }, refunded: today.refunded, groom: today.groom || undefined, pmHolds: today.pmHolds, exp: { lifts: Math.round(today.exp.lifts), grooming: today.exp.grooming, park: today.exp.park || 0, staff: today.exp.staff, upkeep: today.exp.upkeep, parking: today.exp.parking, shuttles: today.exp.shuttles || 0, claims: today.exp.claims, cogs: today.exp.cogs, snowmaking: today.exp.snowmaking || 0, interest: today.exp.interest || 0, overhead: today.exp.overhead || 0, lease: today.exp.lease || 0, investor: today.exp.investor, apres: today.exp.apres || 0, night: today.exp.night || 0 },
+    rev: { ...today.rev, refunds: today.refunds }, refunded: today.refunded, groom: today.groom || undefined, bumpy: today.bumpy || undefined, pmHolds: today.pmHolds, exp: { lifts: Math.round(today.exp.lifts), grooming: today.exp.grooming, park: today.exp.park || 0, staff: today.exp.staff, upkeep: today.exp.upkeep, parking: today.exp.parking, shuttles: today.exp.shuttles || 0, claims: today.exp.claims, cogs: today.exp.cogs, snowmaking: today.exp.snowmaking || 0, interest: today.exp.interest || 0, overhead: today.exp.overhead || 0, lease: today.exp.lease || 0, investor: today.exp.investor, apres: today.exp.apres || 0, night: today.exp.night || 0 },
     payroll: { other: costs.other, patrol: costs.patrol },
     ops: opsReport(ops, claims, repHit), baseBare: !!today.baseBare, baseDepth: today.baseDepth, hubMud: today.hubMud ? Object.entries(today.hubMud).map(([id, n]) => { const A = areaById(+id); return [A ? A.name : 'A guest area', n, A ? A.id : 0]; }) : undefined,
     wx: today.wx, holds: today.holds, trailsOpen: realTrails().filter((t) => t.open && t.snowOk !== false).length, // the day's trails, not just the lit ones still open at night (Adum888) trailsTotal: realTrails().length, base: avgBase(),
@@ -20976,11 +20986,23 @@ function planGrooming(nightUntil = groomNightEnd()) {
 // stay as they were (t.gn: groomed last night).
 function groomNight() {
   const P = planGrooming(), done = new Set(P.jobs.map((j) => j.t.id));
-  for (const t of realTrails()) { t.gn = done.has(t.id); if (t.gn) t.icy = false; }
+  const fresh = (todayWx().snow || 0) >= 4;
+  for (const t of realTrails()) { t.gn = done.has(t.id); if (t.gn) { t.icy = false; t.bumps = 0; } else if (fresh) t.bumps = (t.bumps || 0) / 2; }
   return { cost: P.cost, sum: { cats: P.cats.length, done: done.size, of: P.of, hrs: Math.round(P.hrs * 10) / 10, cost: P.cost,
     miss: P.miss.map((m) => ({ id: m.t.id, name: m.t.name, why: m.why })) } };
 }
 const groomedNow = (t) => (GROOM_ON && t.gn != null ? t.gn : t.groomed); // what's on the snow today
+// Skiers wear a trail into moguls (GROOM_ON): t.bumps counts its runs since it was last groomed, per unit of its area.
+// Powder is skied out first, then an ungroomed trail turns to moguls, during the day as well as by the next morning.
+// Grooming smooths it again; a big snowfall softens it.
+const BUMP_AT = 4;
+function wearTrail(T) {
+  const P = T.link ? T.parent : T;
+  if (!GROOM_ON || !P || P.virtual || !P.an) return;
+  P.bumps = (P.bumps || 0) + AGENT / Math.max(20, groomArea(P));
+  if (P.surface === 'powder' && P.bumps >= BUMP_AT / 2) P.surface = 'variable';
+  else if (P.surface === 'variable' && P.bumps >= BUMP_AT) P.surface = 'moguls';
+}
 const MISS_WORD = { reach: 'out of reach of your garages', time: 'out of time before morning', fleet: 'no groomers' };
 function missText(miss) {
   const by = {};
@@ -21004,6 +21026,9 @@ function groomTrailText(t) {
 function groomNotes(r, note) {
   const g = r.groom; if (!g) return;
   if (!g.cats) { note(4, '<b>No groomers last night</b>, so none of your trails was groomed. Build a groomer garage (Build › Services) and buy groomers on its card.'); return; }
+  const bumpy = Object.entries(r.bumpy || {}).sort((a, b) => b[1] - a[1]), names = (ids) => ids.map(([id]) => (realTrails().find((t) => t.id === +id) || {}).name).filter(Boolean);
+  const nb = bumpy.reduce((a, [, n]) => a + n, 0);
+  if (nb >= 10) note(4, `<b>${nb.toLocaleString('en-US')} runs</b> by beginners and intermediates were on moguls, ice or chopped-up snow on trails your groomers didn’t get to: ${names(bumpy.slice(0, 3)).map((n) => `<b>${esc(n)}</b>`).join(', ')}. More groomers, or grooming those first, would help.`);
   note(g.miss.length ? 4 : 1, `Last night ${plural(g.cats, 'groomer')} groomed ${g.done} of ${plural(g.of, 'trail')} in about ${Math.round(g.hrs)} hours, for ${money(g.cost)} in drivers and fuel.${g.miss.length ? ` Not groomed: ${missText(g.miss)}.` : ''}`);
 }
 function setPatrolStaff(B, delta) {
@@ -21344,7 +21369,7 @@ function updateTrailSnow(t, w) {
   else if (t.icy) t.surface = groomedNow(t) ? 'firm' : 'icy';
   else if (w && trailMidTemp(t, w.hi) > 38) t.surface = 'spring';
   else if (groomedNow(t)) t.surface = 'groomed';
-  else t.surface = (t.sinceSnow || 0) >= 2 ? 'moguls' : 'variable';
+  else t.surface = (t.sinceSnow || 0) >= 2 || (GROOM_ON && (t.bumps || 0) >= BUMP_AT) ? 'moguls' : 'variable';
 }
 function meltTrailMachine(t, w) {
   const temp = trailMidTemp(t, w.hi);
