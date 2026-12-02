@@ -138,6 +138,12 @@ ungroomed and turns to moguls and ice, which guests notice.
   groomers (`B.free`); the rest come free with the next ones bought; a free one sold goes back to the gift
   (`buyGroomer`); removing a garage returns its free ones (`returnGift`). `maybeFleetCard` (once, `seen`), Trails list
   and report notes for the hired crew, "Place my free garage", What next? advice. Changelog 4.32, guide. Scenario 267.
+- **Routes (Phil, Dec 2):** groomers drive along the trails, not through the trees. `groomRoutes()` (memo on the
+  `groomGroups` key): points every `ROUTE_STEP` 6 samples along each trail, linked along it, where trails touch or cross,
+  between close ends and through lift stations (same rules as reach). `garageSrc(B)` (apron onto the trails beside it),
+  `nodeSrc(n)`, `routeFrom(src)` (Dijkstra, cached per start; Float64 distances: Float32 made the start skip itself),
+  `routePts`, `alongRoute`, `routeLen`, `jobRoute(job)`. Planning and day jobs time drives by route length / `GROOM_SPEED`
+  (no straight-line × 1.3); `catAt` follows the route. Scenario 265 checks every drive stays on or beside the trails.
 
 ## 6. Releases
 - **First release (big):** the garage in 3 sizes, groomers, reach, nightly capacity and order of priority,

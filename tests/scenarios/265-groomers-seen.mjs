@@ -26,6 +26,16 @@ export default async function ({ browser, url }) {
     return { before: catAt(c, 950), mid: !!mid && !mid.idle, inside: ok.every(Boolean), after: after && after.idle && Math.hypot(after.x - j.to.x, after.z - j.to.z) < 1e-6 }; })()`);
   eq(path, { before: null, mid: true, inside: true, after: true }, 'parked, driving, grooming inside the trail, then done');
 
+  // every drive follows the trails: never more than a hop between trails from snow, never through the trees
+  const roads = await g.ev(`(() => { const P = planGrooming(0), out = [];
+    const onSnow = (p) => realTrails().some((t) => t.samples.some((s) => Math.hypot(s.x - p.x, s.z - p.z) <= sampleHW(t, s) + GROOM_ENDS / 2))
+      || world.lifts.some((L) => [L.a, L.b].some((s) => Math.hypot(s.x - p.x, s.z - p.z) <= GROOM_STATION)) || world.buildings.some((B) => B.type === 'garage' && Math.hypot(garageExit(B).x - p.x, garageExit(B).z - p.z) <= GARAGE_REACH);
+    for (const c of P.cats) for (const j of c.jobs) { const pts = jobRoute(j); for (let f = 0; f <= 1; f += 0.02) out.push(onSnow(alongRoute(pts, f))); }
+    const j = P.jobs.find((x) => x.e === 1) || P.jobs[0], straight = Math.hypot(j.src.at.x - j.t.samples[j.e ? j.t.samples.length - 1 : 0].x, j.src.at.z - j.t.samples[j.e ? j.t.samples.length - 1 : 0].z);
+    return { n: out.length, all: out.every(Boolean), longer: routeLen(jobRoute(j)) >= straight - 1e-6, timed: Math.abs((j.arrive - j.leave) - routeLen(jobRoute(j)) / GROOM_SPEED * 60) < 0.5 }; })()`);
+  assert(roads.n > 0 && roads.all, 'every drive stays on or beside the trails');
+  eq([roads.longer, roads.timed], [true, true], 'the way round, and its time is the route’s length');
+
   // the trails look like their snow, and turn to corduroy as soon as a groomer has finished one
   const looks = await g.ev(`(() => { const [a, b] = realTrails(); a.surface = 'moguls'; b.surface = 'powder'; syncTrailLooks();
     const before = [a.mesh.material.map === BUMPS_TEX, b.mesh.material.map === POWDER_TEX];

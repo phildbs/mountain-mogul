@@ -20953,6 +20953,96 @@ function buyGroomer(B, d) {
   toast(free ? (d > 0 ? `${B.name} has a new groomer · free` : `A free groomer from ${B.name} goes back to your gift`)
     : d > 0 ? `${B.name} has a new groomer · −${money(GROOMER_COST)}` : `Sold a groomer from ${B.name} · +${money(GROOMER_COST * GROOMER_RESALE)}`);
 }
+/* Groomers' routes: they drive along the trails, never through the trees. The network is points along each trail (every
+   ROUTE_STEP samples), joined along the trail, where two trails touch or cross (GROOM_JOIN), where trail ends are close
+   (GROOM_ENDS) and through a lift station a trail starts or ends at (GROOM_STATION): the same rules as a garage's reach.
+   A garage joins it from the front of its apron. Shortest routes are worked out once per starting point and kept until
+   the network changes. */
+const ROUTE_STEP = 6;
+let groomRt = { key: '' };
+function groomRoutes() {
+  const G = groomGroups();
+  if (groomRt.key === G.key) return groomRt;
+  const nodes = [], adj = [], tn = [], add = (x, z) => { nodes.push({ x, z }); adj.push([]); return nodes.length - 1; };
+  const link = (a, b) => { if (a === b) return; const d = Math.hypot(nodes[a].x - nodes[b].x, nodes[a].z - nodes[b].z); adj[a].push(b, d); adj[b].push(a, d); };
+  G.ts.forEach((t, i) => {
+    const ks = []; for (let k = 0; k < t.samples.length; k += ROUTE_STEP) ks.push(k);
+    if (ks[ks.length - 1] !== t.samples.length - 1) ks.push(t.samples.length - 1);
+    tn[i] = ks.map((k) => add(t.samples[k].x, t.samples[k].z));
+    for (let q = 1; q < tn[i].length; q++) link(tn[i][q - 1], tn[i][q]);
+  });
+  const nodeAt = (i, k) => tn[i][Math.min(tn[i].length - 1, Math.round(k / ROUTE_STEP))];
+  // where two trails touch or cross
+  const C = GROOM_JOIN, cells = new Map(), done = new Set(), at = (x, z) => `${Math.floor(x / C)},${Math.floor(z / C)}`;
+  G.ts.forEach((t, i) => t.samples.forEach((p, k) => { const c = at(p.x, p.z); if (!cells.has(c)) cells.set(c, []); cells.get(c).push([i, k, p.x, p.z]); }));
+  for (const [c, list] of cells) {
+    const [cx, cz] = c.split(',').map(Number);
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      const near = cells.get(`${cx + dx},${cz + dz}`); if (!near) continue;
+      for (const [a, ka, ax, az] of list) for (const [b, kb, bx2, bz] of near) {
+        if (a >= b || (ax - bx2) ** 2 + (az - bz) ** 2 > C * C) continue;
+        const na = nodeAt(a, ka), nb = nodeAt(b, kb), key = na + ',' + nb;
+        if (!done.has(key)) { done.add(key); link(na, nb); }
+      }
+    }
+  }
+  const ends = G.ts.map((_, i) => [tn[i][0], tn[i][tn[i].length - 1]]);
+  const near = (n, p, r) => (nodes[n].x - p.x) ** 2 + (nodes[n].z - p.z) ** 2 <= r * r;
+  for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) for (const a of ends[i]) for (const b of ends[j]) if (near(a, nodes[b], GROOM_ENDS)) link(a, b);
+  for (const L of world.lifts) for (const s of [L.a, L.b]) {
+    const by = ends.flat().filter((n) => near(n, s, GROOM_STATION));
+    if (by.length) { const sn = add(s.x, s.z); for (const n of by) link(sn, n); }
+  }
+  groomRt = { key: G.key, nodes, adj, tn, ends, nodeAt, idx: new Map(G.ts.map((t, i) => [t, i])), cache: new Map() };
+  return groomRt;
+}
+// Where a route can start: a garage (onto the trails beside its apron, or a lift station by it) or a point of the network.
+function garageSrc(B) {
+  const R = groomRoutes(), p = garageExit(B), key = `g${B.id}:${p.x.toFixed(2)},${p.z.toFixed(2)}`, seeds = [];
+  if (R.cache.has('s' + key)) return R.cache.get('s' + key);
+  R.idx.forEach((i, t) => { let best = null; t.samples.forEach((q, k) => { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d <= GARAGE_REACH && (!best || d < best.d)) best = { d, k }; }); if (best) { const n = R.nodeAt(i, best.k); seeds.push([n, Math.hypot(R.nodes[n].x - p.x, R.nodes[n].z - p.z)]); } });
+  for (const L of world.lifts) for (const s of [L.a, L.b]) if (Math.hypot(s.x - p.x, s.z - p.z) <= GROOM_STATION) {
+    const n = R.nodes.findIndex((q) => q.x === s.x && q.z === s.z); if (n >= 0) seeds.push([n, Math.hypot(s.x - p.x, s.z - p.z)]);
+  }
+  const src = { key, seeds, at: p }; R.cache.set('s' + key, src);
+  return src;
+}
+const nodeSrc = (n) => ({ key: 'n' + n, seeds: [[n, 0]], at: groomRoutes().nodes[n] });
+// Shortest routes from a start to every point of the network (Dijkstra), kept until the network changes.
+function routeFrom(src) {
+  const R = groomRoutes();
+  if (R.cache.has(src.key)) return R.cache.get(src.key);
+  const n = R.nodes.length, dist = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1), heap = [];
+  const push = (d, v) => { heap.push([d, v]); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  for (const [v, d] of src.seeds) if (d < dist[v]) { dist[v] = d; push(d, v); }
+  while (heap.length) {
+    const [d, v] = pop(); if (d > dist[v]) continue;
+    const a = R.adj[v]; for (let j = 0; j < a.length; j += 2) { const w = a[j], nd = d + a[j + 1]; if (nd < dist[w]) { dist[w] = nd; prev[w] = v; push(nd, w); } }
+  }
+  const out = { dist, prev, src };
+  R.cache.set(src.key, out);
+  return out;
+}
+// The points of the route from a start to a point of the network, start first.
+function routePts(src, to) {
+  const R = groomRoutes(), { prev } = routeFrom(src), pts = [];
+  for (let v = to; v >= 0; v = prev[v]) pts.push(R.nodes[v]);
+  pts.push(src.at);
+  return pts.reverse();
+}
+// Along a route: where you are a fraction f of the way, and which way you're facing.
+function alongRoute(pts, f) {
+  let total = 0; const seg = [];
+  for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z); seg.push(d); total += d; }
+  let want = clamp(f, 0, 1) * total;
+  for (let i = 0; i < seg.length; i++) {
+    if (want <= seg[i] || i === seg.length - 1) { const a = pts[i], b = pts[i + 1], u = seg[i] ? clamp(want / seg[i], 0, 1) : 1; return { x: lerp(a.x, b.x, u), z: lerp(a.z, b.z, u), dx: b.x - a.x, dz: b.z - a.z }; }
+    want -= seg[i];
+  }
+  const p = pts[pts.length - 1]; return { x: p.x, z: p.z, dx: 0, dz: 1 };
+}
+const routeLen = (pts) => pts.reduce((a, p, i) => a + (i ? Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) : 0), 0);
 /* The night's work (GROOM_ON). Each groomer works from when the lifts close (4 pm) until 6 am, and is paid for the hours
    it works. Learning areas come first, then your trails in your order (easiest or busiest first), each to whichever groomer
    that reaches it can finish it soonest. A trail can only be groomed once it has closed: lit trails close later on a
@@ -20965,34 +21055,41 @@ const groomNightEnd = () => (state.phase === 'open' ? nightEnd() : state.groomAf
 function planGrooming(nightUntil = groomNightEnd()) {
   const cats = [];
   for (const B of world.buildings) if (B.type === 'garage' && B.cats) {
-    const reach = garageReach(B), at = garageExit(B);
-    for (let i = 0; i < Math.min(B.cats, bspec(B).bays); i++) cats.push({ B, i, reach, at, pos: at, clock: DAY_CLOSE, hrs: 0, jobs: [] });
+    const reach = garageReach(B), home = garageSrc(B);
+    for (let i = 0; i < Math.min(B.cats, bspec(B).bays); i++) cats.push({ B, i, reach, home, src: home, clock: DAY_CLOSE, hrs: 0, jobs: [] });
   }
+  const R = cats.length ? groomRoutes() : null, mins = (d) => d / GROOM_SPEED * 60;
   const runs = (state.dayUse && state.dayUse.runs) || {}, busy = (t) => runs[t.id] || 0;
   const want = realTrails().filter((t) => t.groomed && t.open && t.snowOk !== false)
     .sort(state.groomOrder === 'busy' ? (a, b) => busy(b) - busy(a) || groomRank(a) - groomRank(b) : (a, b) => groomRank(a) - groomRank(b) || busy(b) - busy(a));
   const soonest = () => cats.reduce((m, c) => (!m || c.clock < m.clock ? c : m), null);
-  const drive = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) * 1.3 / GROOM_SPEED * 60; // minutes, the long way round
-  // A job: leave at `leave`, arrive at `arrive` and finish at `end` (minutes from midnight); the groomer ends up at `to`.
-  const take = (c, job, mins) => { c.clock = job.end; c.hrs += mins / 60; c.pos = job.to; c.jobs.push(job); };
+  // A job: leave at `leave`, arrive at `arrive` and finish at `end` (minutes from midnight), driving the trails from `src`
+  // to network point `node`; the groomer ends up at `to`, and starts its next drive from `next`.
+  const take = (c, job, m) => { c.clock = job.end; c.hrs += m / 60; c.src = job.next; c.jobs.push(job); };
   let areas = 0;
-  for (const A of world.areas) if (!isGlade(A) && !isHub(A) && A.cells.length && cats.length) { // learning areas: by the groomer free soonest
-    const c = soonest(), at = areaCenter(A), go = drive(c.pos, at), work = A.cells.length * AREA_GROOM_CELL / GROOM_PER_UNIT / GROOM_RATE * 60;
-    if (c.clock + go + work <= GROOM_MORNING) { take(c, { A, at, from: c.pos, to: at, leave: c.clock, arrive: c.clock + go, end: c.clock + go + work }, go + work); areas++; }
+  for (const A of learnAreas()) if (cats.length) { // learning areas: by the groomer free soonest
+    const c = soonest(), at = areaCenter(A), D = routeFrom(c.src).dist;
+    let n = -1; R.nodes.forEach((q, k) => { if (D[k] < Infinity && (n < 0 || Math.hypot(q.x - at.x, q.z - at.z) < Math.hypot(R.nodes[n].x - at.x, R.nodes[n].z - at.z))) n = k; });
+    if (n < 0) continue;
+    const go = mins(D[n] + Math.hypot(R.nodes[n].x - at.x, R.nodes[n].z - at.z)), work = A.cells.length * AREA_GROOM_CELL / GROOM_PER_UNIT / GROOM_RATE * 60;
+    if (c.clock + go + work <= GROOM_MORNING) { take(c, { A, at, src: c.src, node: n, to: at, next: nodeSrc(n), leave: c.clock, arrive: c.clock + go, end: c.clock + go + work }, go + work); areas++; }
   }
   const jobs = [], miss = [];
   for (const t of want) {
-    const from = nightUntil && t.lit ? Math.max(DAY_CLOSE, nightUntil) : DAY_CLOSE, ends = [t.samples[0], t.samples[t.samples.length - 1]];
+    const from = nightUntil && t.lit ? Math.max(DAY_CLOSE, nightUntil) : DAY_CLOSE, i = R ? R.idx.get(t) : -1;
     const passes = clamp(Math.round(widthFactor(t) * 2), 1, 4), work = groomArea(t) / GROOM_RATE * 60;
     let best = null;
     for (const c of cats) {
       if (!c.reach.has(t.id)) continue;
-      const e = drive(c.pos, ends[0]) <= drive(c.pos, ends[1]) ? 0 : 1, go = drive(c.pos, ends[e]), leave = Math.max(c.clock, from);
+      const D = routeFrom(c.src).dist, [n0, n1] = R.ends[i], e = D[n0] <= D[n1] ? 0 : 1, d = D[R.ends[i][e]];
+      if (!(d < Infinity)) continue;
+      const leave = Math.max(c.clock, from), go = mins(d);
       if (!best || leave + go + work < best.end) best = { c, e, leave, end: leave + go + work, go };
     }
     if (!best) { miss.push({ t, why: cats.length ? 'reach' : 'fleet' }); continue; }
     if (best.end > GROOM_MORNING) { miss.push({ t, why: 'time' }); continue; }
-    const job = { t, c: best.c, e: best.e, passes, from: best.c.pos, to: ends[passes % 2 ? 1 - best.e : best.e], leave: best.leave, arrive: best.leave + best.go, end: best.end };
+    const x = passes % 2 ? 1 - best.e : best.e; // the end its last pass finishes at
+    const job = { t, c: best.c, e: best.e, passes, src: best.c.src, node: R.ends[i][best.e], to: t.samples[x ? t.samples.length - 1 : 0], next: nodeSrc(R.ends[i][x]), leave: best.leave, arrive: best.leave + best.go, end: best.end };
     take(best.c, job, best.go + work);
     jobs.push(job);
   }
@@ -21077,17 +21174,25 @@ function catMesh() {
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.5), CAT_POOL); pool.rotation.x = -Math.PI / 2 + 0.12; pool.position.set(0, 0.32, 1.2); pool.renderOrder = 3; pool.name = 'pool'; // tipped up a little, to clear a slope ahead
   g.add(pool); return g;
 }
-// Where a groomer is at minute T of its night, and which way it's heading; null while it's still parked.
+// The route a job drives before its work starts (or the whole of a trip home).
+function jobRoute(job) {
+  if (!job.route) job.route = job.home ? routePts(garageSrc(job.B), job.node).reverse() : routePts(job.src, job.node).concat(job.A ? [job.at] : []);
+  return job.route;
+}
+// Where a groomer is at minute T of its jobs, and which way it's heading; null while it's in or at the garage.
 function catAt(c, T) {
   let job = null;
   for (const j of c.jobs) { if (T < j.leave) break; job = j; if (T < j.end) break; }
   if (!job) return null;
-  const n = job.t ? job.t.samples.length : 0, dest = job.home ? job.to : job.A ? job.at : job.t.samples[job.e ? n - 1 : 0];
   if (T >= job.end && job.home) return null; // back at the garage
-  if (T >= job.end) return { x: job.to.x, z: job.to.z, dx: job.to.x - job.from.x, dz: job.to.z - job.from.z, idle: true };
-  if (T < job.arrive) { const f = (T - job.leave) / Math.max(1e-6, job.arrive - job.leave); return { x: lerp(job.from.x, dest.x, f), z: lerp(job.from.z, dest.z, f), dx: dest.x - job.from.x, dz: dest.z - job.from.z }; }
+  if (T >= job.end) { // done: waiting where it finished, facing on along the trail
+    if (!job.t) return { x: job.to.x, z: job.to.z, dx: 0, dz: 1, idle: true };
+    const s = job.t.samples, last = job.to === s[s.length - 1], a = last ? s[s.length - 2] : s[1], b = job.to;
+    return { x: b.x, z: b.z, dx: b.x - a.x, dz: b.z - a.z, idle: true };
+  }
+  if (T < job.arrive || job.home) return alongRoute(jobRoute(job), (T - job.leave) / Math.max(1e-6, job.arrive - job.leave));
   if (job.A) { const a = (T - job.arrive) / 4; return { x: job.at.x + Math.cos(a) * 1.4, z: job.at.z + Math.sin(a) * 1.4, dx: -Math.sin(a), dz: Math.cos(a) }; } // round and round a learning area
-  const t = job.t, u = (T - job.arrive) / Math.max(1e-6, job.end - job.arrive) * job.passes, i = Math.min(job.passes - 1, Math.floor(u)), f = u - i;
+  const t = job.t, n = t.samples.length, u = (T - job.arrive) / Math.max(1e-6, job.end - job.arrive) * job.passes, i = Math.min(job.passes - 1, Math.floor(u)), f = u - i;
   const fwd = (i % 2 === 0) === (job.e === 0), s = fwd ? f : 1 - f; // the first pass leaves the end it arrived at; each pass turns back
   const k = s * (n - 1), k0 = Math.min(n - 2, Math.floor(k)), w = k - k0, A = t.samples[k0], B = t.samples[k0 + 1];
   const dx = B.x - A.x, dz = B.z - A.z, L = Math.hypot(dx, dz) || 1, off = ((i + 0.5) / job.passes * 2 - 1) * sampleHW(t, A) * 0.6;
@@ -21168,10 +21273,12 @@ function dayGroomTick() {
   D.min = Math.floor(T);
   for (const j of D.jobs) {
     if (j.paid) continue;
-    if (j.t.open && T < j.end) { // reopened before it was done: the groomer turns for home from where it is
-      const at = catAt({ jobs: [j] }, T) || j.from, exit = j.back.to;
+    if (j.t.open && T < j.end) { // reopened before it was done: the groomer turns for home from where it is, along the trails
+      const at = catAt({ jobs: [j] }, T) || j.to, R = groomRoutes(), nodes = R.tn[R.idx.get(j.t)];
+      const nn = nodes.reduce((m, n) => (Math.hypot(R.nodes[n].x - at.x, R.nodes[n].z - at.z) < Math.hypot(R.nodes[m].x - at.x, R.nodes[m].z - at.z) ? n : m), nodes[0]);
+      const route = [{ x: at.x, z: at.z }, ...routePts(garageSrc(j.c.B), nn).reverse()];
       Object.assign(j, { end: T, to: { x: at.x, z: at.z }, cut: true });
-      Object.assign(j.back, { from: j.to, leave: T, arrive: T + Math.hypot(at.x - exit.x, at.z - exit.z) * 1.3 / GROOM_SPEED * 60 }); j.back.end = j.back.arrive;
+      Object.assign(j.back, { leave: T, route, arrive: T + routeLen(route) / GROOM_SPEED * 60 }); j.back.end = j.back.arrive;
     }
     if (T >= j.end) {
       j.paid = true;
@@ -21186,24 +21293,27 @@ function dayGroomTick() {
   if (T >= DAY_CLOSE) return;
   const fleet = [];
   for (const B of world.buildings) if (B.type === 'garage' && B.cats) {
-    const reach = garageReach(B), at = garageExit(B);
-    for (let i = 0; i < Math.min(B.cats, bspec(B).bays); i++) if (!D.jobs.some((j) => j.c.B === B && j.c.i === i && T < j.back.end)) fleet.push({ B, i, reach, at });
+    const reach = garageReach(B);
+    for (let i = 0; i < Math.min(B.cats, bspec(B).bays); i++) if (!D.jobs.some((j) => j.c.B === B && j.c.i === i && T < j.back.end)) fleet.push({ B, i, reach });
   }
   if (!fleet.length) return;
   const want = realTrails().filter((t) => !t.open && t.groomed && t.snowOk !== false && needsGroom(t) && !D.jobs.some((j) => j.t === t && (!j.paid || !j.cut)))
     .sort((a, b) => groomRank(a) - groomRank(b));
+  if (!want.length) return;
+  const R = groomRoutes(), mins = (d) => d / GROOM_SPEED * 60;
   for (const t of want) {
-    const ends = [t.samples[0], t.samples[t.samples.length - 1]], passes = clamp(Math.round(widthFactor(t) * 2), 1, 4), work = groomArea(t) / GROOM_RATE * 60;
-    const drive = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) * 1.3 / GROOM_SPEED * 60;
+    const i = R.idx.get(t), passes = clamp(Math.round(widthFactor(t) * 2), 1, 4), work = groomArea(t) / GROOM_RATE * 60;
     let best = null;
     for (const c of fleet) {
       if (!c.reach.has(t.id)) continue;
-      const e = drive(c.at, ends[0]) <= drive(c.at, ends[1]) ? 0 : 1, to = ends[passes % 2 ? 1 - e : e], home = T + drive(c.at, ends[e]) + work + drive(to, c.at);
-      if (home <= DAY_CLOSE && (!best || home < best.home)) best = { c, e, to, home };
+      const src = garageSrc(c.B), Dg = routeFrom(src).dist, [n0, n1] = R.ends[i], e = Dg[n0] <= Dg[n1] ? 0 : 1, x = passes % 2 ? 1 - e : e;
+      const home = T + mins(Dg[R.ends[i][e]]) + work + mins(Dg[R.ends[i][x]]);
+      if (home < Infinity && home <= DAY_CLOSE && (!best || home < best.home)) best = { c, src, e, x, home, go: mins(Dg[R.ends[i][e]]) };
     }
     if (!best) continue;
-    const c = best.c, arrive = T + drive(c.at, ends[best.e]), end = arrive + work;
-    D.jobs.push({ t, c: { B: c.B, i: c.i }, e: best.e, passes, from: c.at, to: best.to, leave: T, arrive, end, back: { home: true, from: best.to, to: c.at, leave: end, arrive: best.home, end: best.home } });
+    const c = best.c, arrive = T + best.go, end = arrive + work;
+    D.jobs.push({ t, c: { B: c.B, i: c.i }, e: best.e, passes, src: best.src, node: R.ends[i][best.e], to: t.samples[best.x ? t.samples.length - 1 : 0], leave: T, arrive, end,
+      back: { home: true, B: c.B, node: R.ends[i][best.x], leave: end, arrive: best.home, end: best.home } });
     fleet.splice(fleet.indexOf(c), 1);
     if (!fleet.length) break;
   }

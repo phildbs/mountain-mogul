@@ -9,7 +9,7 @@ export default async function ({ browser, url }) {
   const finish = `(() => { while (state.phase === 'open') simStep(1.5); $('report').hidden = true; state.phase = 'closed'; })()`;
 
   // no garage: nothing groomed, nothing paid, and the report says why
-  await g.ev(`(() => { state.wx.days[0] = { ...state.wx.days[0], type: 'sunny', snow: 0, hi: 25, lo: 12 }; for (const t of realTrails()) { t.icy = true; t.gn = undefined; } })()`);
+  await g.ev(`(() => { state.hired = 0; state.wx.days[0] = { ...state.wx.days[0], type: 'sunny', snow: 0, hi: 25, lo: 12 }; for (const t of realTrails()) { t.icy = true; t.gn = undefined; } })()`); // after the hired crew's week
   const m0 = await g.ev(open); await g.ev(finish);
   const none = await g.ev(`(() => { const r = state.lastReport; return { cats: r.groom.cats, cost: r.exp.grooming }; })()`);
   eq({ ...none, gn: m0.gn, icy: m0.icy }, { cats: 0, cost: 0, gn: [false, false], icy: true }, 'no groomers: no trail groomed, the ice stays, nothing paid');
