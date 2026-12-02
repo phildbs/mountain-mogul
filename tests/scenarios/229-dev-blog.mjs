@@ -13,31 +13,34 @@ export default async function ({ browser, url }) {
   p.on('dialog', (d) => d.accept());
   const ev = (c) => p.evaluate(c);
   const load = async () => { await p.goto(url + 'blog.html'); await p.waitForFunction(() => !/Loading/.test(document.querySelector('.cform').textContent)); };
-  const reacts = () => ev(`[...document.querySelectorAll('[data-post=hello-players] .react')].map((b) => b.dataset.e + ' ' + b.querySelector('.n').textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : ''))`);
-  const form = () => ev(`document.querySelector('[data-post=hello-players] .cform').textContent.replace(/\\s+/g, ' ').trim()`);
-  const said = () => ev(`[...document.querySelectorAll('[data-post=hello-players] .clist li')].map((li) => [li.querySelector('b').textContent, li.querySelector('p').textContent, !!li.querySelector('.dev'), (li.querySelector('.del') || {}).textContent || ''])`);
+  const reacts = () => ev(`[...document.querySelectorAll('[data-post=happy-december] .react')].map((b) => b.dataset.e + ' ' + b.querySelector('.n').textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : ''))`);
+  const form = () => ev(`document.querySelector('[data-post=happy-december] .cform').textContent.replace(/\\s+/g, ' ').trim()`);
+  const said = () => ev(`[...document.querySelectorAll('[data-post=happy-december] .clist li')].map((li) => [li.querySelector('b').textContent, li.querySelector('p').textContent, !!li.querySelector('.dev'), (li.querySelector('.del') || {}).textContent || ''])`);
   const settle = () => p.waitForTimeout(150);
   await load();
-  eq(await ev(`[...document.querySelectorAll('.post')].map((a) => [a.dataset.post, a.querySelector('h2').textContent])`), [['hello-players', 'Hello players!']], 'the first post');
-  assert(/One month ago, I started Mountain Mogul/.test(await ev(`document.querySelector('.post .body').textContent`)), 'Phil’s words');
+  eq(await ev(`[...document.querySelectorAll('.post')].map((a) => [a.dataset.post, a.querySelector('h2').textContent])`), [['happy-december', 'Happy December!'], ['hello-players', 'Hello players!']], 'the posts, newest first');
+  eq(await ev(`[...document.querySelectorAll('.comments')].map((c) => c.classList.contains('folded'))`), [false, true], 'older posts fold their comments away');
+  await p.click('[data-post=hello-players] .comments h3 button');
+  eq(await ev(`[document.querySelector('[data-post=hello-players] .comments').classList.contains('folded'), document.querySelector('[data-post=hello-players] .comments h3 button').getAttribute('aria-expanded')]`), [false, 'true'], 'and open with a tap');
+  assert(/One month ago, I started Mountain Mogul/.test(await ev(`document.querySelector('[data-post=hello-players] .body').textContent`)) && /Happy December, everybody/.test(await ev(`document.querySelector('.post .body').textContent`)), 'Phil’s words');
   eq(await reacts(), ['heart 0', 'thumbs 0', 'party 0', 'laugh 0', 'wow 0', 'ski 0'], 'six emoji, none yet');
   eq(await ev(`document.querySelector('.support a.coffee').href`), 'https://buymeacoffee.com/mossquake', 'a coffee link');
   assert(/sign in from the game’s title screen/.test(await form()), `a guest is told how to comment: ${await form()}`);
 
   // reactions: a guest session, once per emoji, tap again to take it back, kept after a reload
-  await p.click('[data-post=hello-players] .react[data-e=heart]'); await settle();
+  await p.click('[data-post=happy-december] .react[data-e=heart]'); await settle();
   eq((await reacts())[0], 'heart 1*', 'a heart');
   eq(await ev(`JSON.parse(localStorage.getItem('FAKE_SESSION')).user.is_anonymous`), true, 'as a guest');
-  await p.click('[data-post=hello-players] .react[data-e=heart]'); await settle();
+  await p.click('[data-post=happy-december] .react[data-e=heart]'); await settle();
   eq((await reacts())[0], 'heart 0', 'tap again takes it back');
-  await p.click('[data-post=hello-players] .react[data-e=heart]'); await settle();
-  await p.click('[data-post=hello-players] .react[data-e=ski]'); await settle();
+  await p.click('[data-post=happy-december] .react[data-e=heart]'); await settle();
+  await p.click('[data-post=happy-december] .react[data-e=ski]'); await settle();
   await load();
   eq(await reacts(), ['heart 1*', 'thumbs 0', 'party 0', 'laugh 0', 'wow 0', 'ski 1*'], 'more than one emoji, kept after a reload');
 
   // the game's tag clears once the newest post has been seen (the blog keeps it where the game looks)
   const seen = await ev(`localStorage.getItem('mm.blogSeen')`);
-  eq(seen, 'hello-players', 'the blog remembers the newest post read');
+  eq(seen, 'happy-december', 'the blog remembers the newest post read');
   await g.ev(`localStorage.setItem('mm.blogSeen', ${JSON.stringify(seen)})`);
   eq(await check(), [true, 'New post', false], 'read: no tag');
 
@@ -51,12 +54,12 @@ export default async function ({ browser, url }) {
   eq(await ev(`document.querySelector('.cmform .msg').textContent`), 'Write something first.', 'an empty comment');
   await p.fill('.cmform textarea', 'Love   the game!\n\n\n\nKeep going'); await p.click('.cmform button'); await settle();
   eq(await said(), [['Snowy', 'Love the game!\n\nKeep going', false, 'Delete']], 'posted under the name, tidied, with Delete');
-  eq(await ev(`document.querySelector('[data-post=hello-players] .comments h3').textContent`), 'Comments (1)', 'counted');
+  eq(await ev(`document.querySelector('[data-post=happy-december] .comments h3').textContent`), 'Comments (1)', 'counted');
   await p.fill('.cmform textarea', 'Again'); await p.click('.cmform button'); await settle();
   eq(await ev(`document.querySelector('.cmform .msg').textContent`), 'Slow down a little, then try again.', 'not twice in a row');
   await ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.blogComments.forEach((c) => { c.created_at = new Date(Date.now() - 60000).toISOString(); }); localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`);
   await p.fill('.cmform textarea', 'Second thought'); await p.click('.cmform button'); await settle();
-  await p.click('[data-post=hello-players] .clist li:last-child .del'); await settle();
+  await p.click('[data-post=happy-december] .clist li:last-child .del'); await settle();
   eq((await said()).map((c) => c[1]), ['Love the game!\n\nKeep going'], 'deleted your own');
 
   // Phil: marked Developer, and can hide anyone's
@@ -65,7 +68,7 @@ export default async function ({ browser, url }) {
   await p.fill('.pname', 'Phil'); await p.click('.nameform button'); await settle();
   await p.fill('.cmform textarea', 'Thanks Snowy!'); await p.click('.cmform button'); await settle();
   eq(await said(), [['Snowy', 'Love the game!\n\nKeep going', false, 'Hide'], ['Phil', 'Thanks Snowy!', true, 'Delete']], 'Phil marked Developer, Hide on others');
-  await p.click('[data-post=hello-players] .clist li:first-child .del'); await settle();
+  await p.click('[data-post=happy-december] .clist li:first-child .del'); await settle();
   eq((await said()).map((c) => c[0]), ['Phil'], 'hidden');
   await ev(`localStorage.removeItem('FAKE_SESSION')`); await load();
   eq(await said(), [['Phil', 'Thanks Snowy!', true, '']], 'a visitor sees what’s up, with no buttons');
@@ -73,7 +76,7 @@ export default async function ({ browser, url }) {
 
   // before blog.sql is run: the post still reads, and reacting says it isn't open yet
   await ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.noBlog = true; localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`); await load();
-  await p.click('[data-post=hello-players] .react[data-e=wow]'); await settle();
+  await p.click('[data-post=happy-december] .react[data-e=wow]'); await settle();
   eq([(await reacts())[4], await ev(`document.querySelector('.reacts .note').textContent`)], ['wow 0', 'Reactions aren’t open yet.'], 'not open yet');
   eq(errors, [], 'no errors on the blog');
 
