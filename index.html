@@ -20873,45 +20873,19 @@ function resetPatrolCrew(B) {
   B.crew = Array.from({ length: n }, (_, i) => ({ st: 'idle', x: B.door.x + (i - (n - 1) / 2) * 0.35, z: B.door.z, yaw: 0, home: i, target: null }));
 }
 /* ---------- Grooming fleet (GROOM_ON): groomers, and the trails a garage reaches ----------
-   Groomers drive the trails, uphill as well as down, and cross where two trails touch or join, where their ends are close,
-   or where they start or finish at the same lift station. They don't ride lifts. A garage reaches the trails beside the
-   front of its apron, and every trail joined to those. */
-const GROOMER_COST = 180000, GROOMER_RESALE = 0.5, GARAGE_REACH = 6, GROOM_JOIN = 2.5, GROOM_ENDS = 8, GROOM_STATION = 6;
-let groomNet = { key: '' };
-// Which trails are joined, as groups: rebuilt when the network changes.
-function groomGroups() {
-  const ts = realTrails(), key = `${netGen}:${ts.length}:${world.lifts.length}`;
-  if (groomNet.key === key) return groomNet;
-  const up = ts.map((_, i) => i), find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
-  const join = (a, b) => { a = find(a); b = find(b); if (a !== b) up[a] = b; };
-  const C = GROOM_JOIN, cells = new Map(), at = (x, z) => `${Math.floor(x / C)},${Math.floor(z / C)}`;
-  ts.forEach((t, i) => { for (const p of t.samples) { const k = at(p.x, p.z); if (!cells.has(k)) cells.set(k, []); cells.get(k).push([i, p.x, p.z]); } });
-  for (const [k, list] of cells) {
-    const [cx, cz] = k.split(',').map(Number);
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-      const near = cells.get(`${cx + dx},${cz + dz}`); if (!near) continue;
-      for (const [a, ax, az] of list) for (const [b, bx2, bz] of near) if (a !== b && find(a) !== find(b) && (ax - bx2) ** 2 + (az - bz) ** 2 <= C * C) join(a, b);
-    }
-  }
-  const ends = ts.map((t) => [t.samples[0], t.samples[t.samples.length - 1]]);
-  const near = (p, q, r) => (p.x - q.x) ** 2 + (p.z - q.z) ** 2 <= r * r;
-  for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) if (ends[i].some((p) => ends[j].some((q) => near(p, q, GROOM_ENDS)))) join(i, j);
-  for (const L of world.lifts) for (const s of [L.a, L.b]) {
-    const at = ts.map((_, i) => i).filter((i) => ends[i].some((p) => near(p, s, GROOM_STATION)));
-    for (let k = 1; k < at.length; k++) join(at[0], at[k]);
-  }
-  groomNet = { key, ts, ends, comp: ts.map((_, i) => find(i)) };
-  return groomNet;
-}
+   Groomers drive along the snow, uphill as well as down, never through the trees, and never on a lift. Their network
+   (groomRoutes) is points along each trail, joined along it and wherever the snow joins up: where two trails' snow
+   touches (their widths count), where the game already knows a trail starts or ends (on another trail, at a lift
+   station, in a guest area or the base), where trail ends are close, past a lift station, across a base area (every trail
+   end and station in the same base) and through guest and learning areas. A garage reaches every trail its groomers can
+   drive to from the front of its apron. */
+const GROOMER_COST = 180000, GROOMER_RESALE = 0.5, GARAGE_REACH = 6, GROOM_JOIN = 0.5, GROOM_ENDS = 8, GROOM_STATION = 6;
 // The front of a garage's apron, where its groomers come out (also for a garage still being placed).
 const garageExit = (B) => { const L = garageLayout(B.tier || 0); return toWorld(B, L.bx, L.front + GARAGE_APRON); };
 // The ids of the trails a garage standing here reaches.
 function garageReach(B) {
-  const G = groomGroups(), p = garageExit(B), roots = new Set(), r2 = GARAGE_REACH ** 2;
-  G.ts.forEach((t, i) => { if (t.samples.some((q) => (q.x - p.x) ** 2 + (q.z - p.z) ** 2 <= r2)) roots.add(G.comp[i]); });
-  for (const L of world.lifts) for (const s of [L.a, L.b]) if ((s.x - p.x) ** 2 + (s.z - p.z) ** 2 <= GROOM_STATION ** 2)
-    G.ts.forEach((t, i) => { if (G.ends[i].some((q) => (q.x - s.x) ** 2 + (q.z - s.z) ** 2 <= GROOM_STATION ** 2)) roots.add(G.comp[i]); });
-  return new Set(G.ts.filter((t, i) => roots.has(G.comp[i])).map((t) => t.id));
+  const R = groomRoutes(), D = routeFrom(garageSrc(B)).dist;
+  return new Set(R.ts.filter((t, i) => D[R.tn[i][0]] < Infinity).map((t) => t.id));
 }
 // Every trail your garages reach together.
 function fleetReach() {
@@ -20953,58 +20927,72 @@ function buyGroomer(B, d) {
   toast(free ? (d > 0 ? `${B.name} has a new groomer · free` : `A free groomer from ${B.name} goes back to your gift`)
     : d > 0 ? `${B.name} has a new groomer · −${money(GROOMER_COST)}` : `Sold a groomer from ${B.name} · +${money(GROOMER_COST * GROOMER_RESALE)}`);
 }
-/* Groomers' routes: they drive along the trails, never through the trees. The network is points along each trail (every
-   ROUTE_STEP samples), joined along the trail, where two trails touch or cross (GROOM_JOIN), where trail ends are close
-   (GROOM_ENDS) and through a lift station a trail starts or ends at (GROOM_STATION): the same rules as a garage's reach.
-   A garage joins it from the front of its apron. Shortest routes are worked out once per starting point and kept until
-   the network changes. */
-const ROUTE_STEP = 6;
+const ROUTE_STEP = 6; // a network point every 6 samples (about 30 m) along a trail
 let groomRt = { key: '' };
+const snowPlace = (p) => { const A = areaAt(p.x, p.z); return A && !isGlade(A) ? 'a' + A.id : null; }; // a guest or learning area
 function groomRoutes() {
-  const G = groomGroups();
-  if (groomRt.key === G.key) return groomRt;
-  const nodes = [], adj = [], tn = [], add = (x, z) => { nodes.push({ x, z }); adj.push([]); return nodes.length - 1; };
-  const link = (a, b) => { if (a === b) return; const d = Math.hypot(nodes[a].x - nodes[b].x, nodes[a].z - nodes[b].z); adj[a].push(b, d); adj[b].push(a, d); };
-  G.ts.forEach((t, i) => {
+  const ts = realTrails(), key = `${netGen}:${ts.length}:${world.lifts.length}:${world.areas.length}:${parks().length}`;
+  if (groomRt.key === key) return groomRt;
+  const nodes = [], adj = [], tn = [], add = (x, z, hw = 0) => { nodes.push({ x, z, hw }); adj.push([]); return nodes.length - 1; };
+  const linked = new Set(), link = (a, b) => {
+    if (a === b) return; const k = a < b ? a + ',' + b : b + ',' + a; if (linked.has(k)) return; linked.add(k);
+    const d = Math.hypot(nodes[a].x - nodes[b].x, nodes[a].z - nodes[b].z); adj[a].push(b, d); adj[b].push(a, d);
+  };
+  const places = new Map(), put = (k, n) => { if (!k) return; if (!places.has(k)) places.set(k, new Set()); places.get(k).add(n); };
+  ts.forEach((t, i) => {
     const ks = []; for (let k = 0; k < t.samples.length; k += ROUTE_STEP) ks.push(k);
     if (ks[ks.length - 1] !== t.samples.length - 1) ks.push(t.samples.length - 1);
-    tn[i] = ks.map((k) => add(t.samples[k].x, t.samples[k].z));
+    tn[i] = ks.map((k) => add(t.samples[k].x, t.samples[k].z, sampleHW(t, t.samples[k])));
     for (let q = 1; q < tn[i].length; q++) link(tn[i][q - 1], tn[i][q]);
+    for (const n of tn[i]) put(snowPlace(nodes[n]), n); // through a guest or learning area
   });
-  const nodeAt = (i, k) => tn[i][Math.min(tn[i].length - 1, Math.round(k / ROUTE_STEP))];
-  // where two trails touch or cross
-  const C = GROOM_JOIN, cells = new Map(), done = new Set(), at = (x, z) => `${Math.floor(x / C)},${Math.floor(z / C)}`;
-  G.ts.forEach((t, i) => t.samples.forEach((p, k) => { const c = at(p.x, p.z); if (!cells.has(c)) cells.set(c, []); cells.get(c).push([i, k, p.x, p.z]); }));
+  const idx = new Map(ts.map((t, i) => [t, i])), ends = ts.map((_, i) => [tn[i][0], tn[i][tn[i].length - 1]]);
+  const near = (a, b, r) => (nodes[a].x - nodes[b].x) ** 2 + (nodes[a].z - nodes[b].z) ** 2 <= r * r;
+  // lift stations: the bottom, top and any mid-station of every lift
+  const stations = [];
+  for (const L of world.lifts) for (const s of [L.a, L.b, ...(L.midUp ? [L.midUp.a] : [])]) {
+    const sn = add(s.x, s.z); stations.push(sn);
+    if (isBase(s)) put('b' + baseOf(s), sn);
+    put(snowPlace(s), sn);
+  }
+  // where the snow of two trails touches: points closer than their half-widths together (and the spacing of the points)
+  const C = 10, cells = new Map(), cellOf = (x, z) => `${Math.floor(x / C)},${Math.floor(z / C)}`;
+  ts.forEach((t, i) => { for (const n of tn[i]) { const c = cellOf(nodes[n].x, nodes[n].z); if (!cells.has(c)) cells.set(c, []); cells.get(c).push([i, n]); } });
   for (const [c, list] of cells) {
     const [cx, cz] = c.split(',').map(Number);
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-      const near = cells.get(`${cx + dx},${cz + dz}`); if (!near) continue;
-      for (const [a, ka, ax, az] of list) for (const [b, kb, bx2, bz] of near) {
-        if (a >= b || (ax - bx2) ** 2 + (az - bz) ** 2 > C * C) continue;
-        const na = nodeAt(a, ka), nb = nodeAt(b, kb), key = na + ',' + nb;
-        if (!done.has(key)) { done.add(key); link(na, nb); }
-      }
+      const other = cells.get(`${cx + dx},${cz + dz}`); if (!other) continue;
+      for (const [a, na] of list) for (const [b, nb] of other) if (a < b && near(na, nb, nodes[na].hw + nodes[nb].hw + GROOM_JOIN + 1.5)) link(na, nb);
     }
   }
-  const ends = G.ts.map((_, i) => [tn[i][0], tn[i][tn[i].length - 1]]);
-  const near = (n, p, r) => (nodes[n].x - p.x) ** 2 + (nodes[n].z - p.z) ** 2 <= r * r;
-  for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) for (const a of ends[i]) for (const b of ends[j]) if (near(a, nodes[b], GROOM_ENDS)) link(a, b);
-  for (const L of world.lifts) for (const s of [L.a, L.b]) {
-    const by = ends.flat().filter((n) => near(n, s, GROOM_STATION));
-    if (by.length) { const sn = add(s.x, s.z); for (const n of by) link(sn, n); }
-  }
-  groomRt = { key: G.key, nodes, adj, tn, ends, nodeAt, idx: new Map(G.ts.map((t, i) => [t, i])), cache: new Map() };
+  const nearestOn = (i, p) => tn[i].reduce((m, n) => ((nodes[n].x - p.x) ** 2 + (nodes[n].z - p.z) ** 2 < (nodes[m].x - p.x) ** 2 + (nodes[m].z - p.z) ** 2 ? n : m), tn[i][0]);
+  ts.forEach((t, i) => ends[i].forEach((en, e) => {
+    const p = nodes[en], conn = e ? t.to : t.from;
+    // where the game says it starts or ends: on another trail, at a lift, in a guest area or the base
+    if (conn && conn.kind === 'trail' && conn.obj) { const o = idx.get(conn.obj.link ? conn.obj.parent : conn.obj); if (o != null) link(en, nearestOn(o, p)); }
+    for (const sn of stations) if (near(en, sn, (conn && (conn.kind === 'lift' || conn.kind === 'top')) ? TRANSFER_R : GROOM_STATION)) link(en, sn);
+    if (isBase(p)) put('b' + baseOf(p), en);
+    put(snowPlace(p), en);
+  }));
+  // a trail passing a lift station
+  for (const sn of stations) ts.forEach((t, i) => { for (const n of tn[i]) if (near(n, sn, GROOM_STATION + nodes[n].hw)) { link(n, sn); break; } });
+  // trail ends close together
+  for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) for (const a of ends[i]) for (const b of ends[j]) if (near(a, b, GROOM_ENDS)) link(a, b);
+  // across a base area, or a guest or learning area: everything in it is joined
+  for (const set of places.values()) { const l = [...set]; for (let a = 0; a < l.length; a++) for (let b = a + 1; b < l.length; b++) link(l[a], l[b]); }
+  groomRt = { key, ts, nodes, adj, tn, ends, idx, places, stations, nodeAt: (i, k) => tn[i][Math.min(tn[i].length - 1, Math.round(k / ROUTE_STEP))], cache: new Map() };
   return groomRt;
 }
-// Where a route can start: a garage (onto the trails beside its apron, or a lift station by it) or a point of the network.
+// Where a route can start: a garage, onto the trails beside its apron, a lift station by it, or across the base area or
+// guest area it stands in; or a point of the network. A garage still being placed (no id) isn't kept.
 function garageSrc(B) {
-  const R = groomRoutes(), p = garageExit(B), key = `g${B.id}:${p.x.toFixed(2)},${p.z.toFixed(2)}`, seeds = [];
-  if (R.cache.has('s' + key)) return R.cache.get('s' + key);
-  R.idx.forEach((i, t) => { let best = null; t.samples.forEach((q, k) => { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d <= GARAGE_REACH && (!best || d < best.d)) best = { d, k }; }); if (best) { const n = R.nodeAt(i, best.k); seeds.push([n, Math.hypot(R.nodes[n].x - p.x, R.nodes[n].z - p.z)]); } });
-  for (const L of world.lifts) for (const s of [L.a, L.b]) if (Math.hypot(s.x - p.x, s.z - p.z) <= GROOM_STATION) {
-    const n = R.nodes.findIndex((q) => q.x === s.x && q.z === s.z); if (n >= 0) seeds.push([n, Math.hypot(s.x - p.x, s.z - p.z)]);
-  }
-  const src = { key, seeds, at: p }; R.cache.set('s' + key, src);
+  const R = groomRoutes(), p = garageExit(B), key = B.id ? `g${B.id}:${p.x.toFixed(2)},${p.z.toFixed(2)}` : null;
+  if (key && R.cache.has('s' + key)) return R.cache.get('s' + key);
+  const seeds = [], d = (n) => Math.hypot(R.nodes[n].x - p.x, R.nodes[n].z - p.z);
+  R.nodes.forEach((q, n) => { if (d(n) <= GARAGE_REACH + q.hw || (R.stations.includes(n) && d(n) <= GROOM_STATION)) seeds.push([n, d(n)]); });
+  for (const k of [isBase(p) ? 'b' + baseOf(p) : null, snowPlace(p)]) if (k && R.places.has(k)) for (const n of R.places.get(k)) seeds.push([n, d(n)]);
+  const src = { key, seeds, at: p };
+  if (key) R.cache.set('s' + key, src);
   return src;
 }
 const nodeSrc = (n) => ({ key: 'n' + n, seeds: [[n, 0]], at: groomRoutes().nodes[n] });
@@ -29584,6 +29572,8 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.32.1', date: 'Dec 2, 2026', title: 'Groomers get everywhere they should', small: true, items: [
+    'Groomers now drive across your base area, through guest areas and learning areas, past lift stations, and between trails whose snow touches, so a garage reaches every trail joined to it by snow. Some trails were left out even though they met at the base.'] },
   { v: '4.32', date: 'Dec 2, 2026', title: 'Groomers of your own', items: [
     'Grooming now takes groomers of your own. Build a groomer garage (Build › Services), in three sizes and every building style, and buy groomers on its card. Each night they groom as many trails as they can before morning, and you pay their drivers and fuel by the hour.',
     'Groomers drive along your trails, so put the garage beside them: its card says which trails it reaches.',

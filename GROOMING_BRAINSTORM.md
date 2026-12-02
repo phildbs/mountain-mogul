@@ -144,6 +144,15 @@ ungroomed and turns to moguls and ice, which guests notice.
   `nodeSrc(n)`, `routeFrom(src)` (Dijkstra, cached per start; Float64 distances: Float32 made the start skip itself),
   `routePts`, `alongRoute`, `routeLen`, `jobRoute(job)`. Planning and day jobs time drives by route length / `GROOM_SPEED`
   (no straight-line × 1.3); `catAt` follows the route. Scenario 265 checks every drive stays on or beside the trails.
+- **4.32.1 (Phil, Dec 2: "many trails not covered even though base areas and trails connect them"):** one network for
+  reach and routes (`groomRoutes`; `groomGroups` is gone; `garageReach` = trails with a finite route from
+  `garageSrc`). Joins: snow touching (points closer than their half-widths + `GROOM_JOIN` 0.5 + 1.5 for the spacing),
+  each trail's `t.from`/`t.to` (a trail: its nearest point; a lift or top: stations within `TRANSFER_R`), ends within
+  `GROOM_STATION` of a station, a trail passing a station, ends within `GROOM_ENDS`, and `places`: everything in the same
+  base (`'b' + baseOf`, ends and stations with `isBase`) or the same guest or learning area (`snowPlace`) is joined. A
+  garage seeds from points by its apron, stations by it, and its base or area. Six live public resorts (17–40 trails):
+  before, two split into groups (one trail's snow overlapped its neighbour's; three base trails by another lift); after,
+  all one network, a garage by the main base lift reaches every trail, the gift fleet grooms every trail, build 4–10 ms.
 
 ## 6. Releases
 - **First release (big):** the garage in 3 sizes, groomers, reach, nightly capacity and order of priority,

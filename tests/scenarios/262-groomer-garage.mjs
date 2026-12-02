@@ -21,23 +21,26 @@ export default async function ({ browser, url }) {
   assert(placed, 'found a spot by the base');
   eq(placed.reach, placed.ids, 'a garage by the base reaches both trails (joined at the top station)');
   eq(placed.cats, 0, 'it comes with no groomers');
-  const far = await g.ev(`(() => { for (const [x, z] of [[-55, 40], [-50, 20], [50, 40], [-45, 55]]) for (const r of [0, 1]) { const v = evalBuilding('garage', x, z, r, false, null, null, 0);
+  const far = await g.ev(`(() => { for (let x = -60; x <= 60; x += 10) for (let z = -50; z <= 50; z += 10) { const v = evalBuilding('garage', x, z, 0, false, null, null, 0);
     if (v.problems.some((p) => /couldn’t reach any of your trails/.test(p))) return v.problems.find((p) => /reach/.test(p)); } return ''; })()`);
   assert(/couldn’t reach any of your trails/.test(far), 'far from every trail: refused');
 
   // a trail on its own, joined to nothing, is out of reach, and the card names it
-  const lone = await g.ev(`(() => { const pts = [[-40, 5], [-42, 30], [-40, 52]].map(([x, z]) => ({ x, z, y: heightAt(x, z) })); const t = evalTrail(pts, 'medium');
-    commitTrail(t, pts, 'medium'); computeNetwork(); const T = realTrails().find((q) => Math.abs(q.samples[0].x + 40) < 2); T.name = 'Lonely Run';
-    const B = world.buildings.find((b) => b.type === 'garage'); return { reach: garageReach(B).has(T.id), n: realTrails().length, text: reachText(garageReach(B)) }; })()`);
-  eq(lone.reach, false, 'a trail joined to nothing is out of reach');
-  assert(/^2 of 3 trails\. Its groomers can’t get to Lonely Run/.test(lone.text), 'and named: ' + lone.text);
+  // a trail ending in the base away from the others is reached across the base (Phil, Dec 2); one up on the mountain,
+  // touching nothing, is out of reach and named on the card
+  const lone = await g.ev(`(() => { const make = (path) => { const pts = path.map(([x, z]) => ({ x, z, y: heightAt(x, z) })); commitTrail(evalTrail(pts, 'medium'), pts, 'medium'); computeNetwork();
+      return realTrails().find((q) => Math.hypot(q.samples[0].x - path[0][0], q.samples[0].z - path[0][1]) < 2); };
+    const base = make([[-40, 5], [-42, 30], [-40, 52]]), hi = make([[40, -30], [42, -5], [44, 15]]); base.name = 'Base Run'; hi.name = 'Lonely Run';
+    const B = world.buildings.find((b) => b.type === 'garage'), r = garageReach(B); return { base: r.has(base.id), hi: r.has(hi.id), text: reachText(r) }; })()`);
+  eq([lone.base, lone.hi], [true, false], 'a trail ending in the base is reached; one joined to nothing is not');
+  assert(/^3 of 4 trails\. Its groomers can’t get to Lonely Run/.test(lone.text), 'and named: ' + lone.text);
 
   // groomers: bought and sold overnight, up to the bays, kept in the save; not during the day
   const buy = await g.ev(`(() => { const B = world.buildings.find((b) => b.type === 'garage'), c0 = state.cash;
     buyGroomer(B, 1); buyGroomer(B, 1); buyGroomer(B, 1); const full = B.cats, paid = c0 - state.cash;
     buyGroomer(B, -1); const back = state.cash - (c0 - paid);
     select({ kind: 'bld', obj: B }); renderSheet(); const card = document.getElementById('sheet').textContent;
-    return { full, paid, back, cats: B.cats, card: card.includes('Groomers · 1 of 2 bays') && card.includes('2 of 3 trails. Its groomers can’t get to Lonely Run') }; })()`);
+    return { full, paid, back, cats: B.cats, card: card.includes('Groomers · 1 of 2 bays') && card.includes('3 of 4 trails. Its groomers can’t get to Lonely Run') }; })()`);
   eq(buy, { full: 2, paid: 360000, back: 90000, cats: 1, card: true }, 'two fit a small garage; one sells back for half; the card shows them and its reach');
   eq(await g.ev(`(() => { const B = world.buildings.find((b) => b.type === 'garage'); saveNow(); applySave(loadSave()); return world.buildings.find((b) => b.type === 'garage').cats; })()`), 1, 'kept in the save');
   eq(await g.ev(`(() => { const B = world.buildings.find((b) => b.type === 'garage'); return [planBlds(opsState().plans[planFor(state.day)]).includes(B), bldStaff(B, 'open')]; })()`), [false, 0], 'no opening hours and no day staff: its drivers are paid with the grooming');
