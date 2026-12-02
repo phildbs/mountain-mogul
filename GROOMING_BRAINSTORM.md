@@ -115,6 +115,15 @@ ungroomed and turns to moguls and ice, which guests notice.
   a thought (15%). `today.bumpy` (runs by ab ≤ 1 on moguls, ice or chop on trails not groomed last night) → `r.bumpy` and
   a report note at 10+. All gated on `GROOM_ON`. Juniper starter, 3 days each: satisfaction 69% all groomed vs 60% all
   missed and bumpy. Scenario 264.
+- **Step 5 done (Dec 2):** `planGrooming` now gives each groomer `c.jobs` ({ t or A, e: entry end, passes, from, to,
+  leave, arrive, end }), driving from where the last job ended (`c.pos`) to the nearer end of the next trail; passes =
+  `widthFactor` × 2 (1–4), across the width, turning back each pass. `drawGroomers()` (in `frame`, after `drawPeople`):
+  one clone of `modelGroomer` per groomer (`catGroup`, own `CAT_GLOW` lights and flashing `CAT_BEACON`, a headlight pool
+  `CAT_POOL` faded in by `duskK`), parked in front of the doors (past the doors, inside), and from `DAY_CLOSE` on the
+  open day following `today.gplan` (planned once, `planGrooming(nightEnd())`) via `catAt(c, T)`. Trail looks
+  (`syncTrailLooks`, every 0.5 s): `CORD`, `POWDER_TEX` or `BUMPS_TEX` by surface, and `CORD` once a groomer has finished
+  it (`today.gplan.done`). Garage label: "N out grooming", never Closed; left out of the report's Operations list.
+  Scenario 265. Not done: groomers drive straight between trails (through trees), and don't avoid skiers.
 
 ## 6. Releases
 - **First release (big):** the garage in 3 sizes, groomers, reach, nightly capacity and order of priority,

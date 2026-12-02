@@ -43,9 +43,9 @@ export default async function ({ browser, url }) {
   eq(order, [true, true], 'easiest first by default, busiest first when chosen');
   // a trail joined to nothing is out of reach
   const reach = await g.ev(`(() => { const pts = [[-40, 5], [-42, 30], [-40, 52]].map(([x, z]) => ({ x, z, y: heightAt(x, z) })); commitTrail(evalTrail(pts, 'medium'), pts, 'medium'); computeNetwork();
-    const t = realTrails().find((q) => Math.abs(q.samples[0].x + 40) < 2); t.snowOk = true; return planGrooming(0).miss.map((m) => m.t === t && m.why); })()`);
+    const t = realTrails().find((q) => Math.abs(q.samples[0].x + 40) < 2); t.snowOk = true; t.name = 'Lonely Run'; return planGrooming(0).miss.map((m) => m.t === t && m.why); })()`);
   eq(reach, ['reach'], 'a trail no garage reaches is left out');
-  assert(/Not tonight: <b>Lone[^<]*<\/b> \(out of reach of your garages\)|Not tonight: <b>[^<u]+<\/b> \(out of reach of your garages\)/.test(await g.ev(`groomTonightHtml()`)), 'and named in tonight’s plan');
+  assert((await g.ev(`groomTonightHtml()`)).includes('Not tonight: <b>Lonely Run</b> (out of reach of your garages)'), 'and named in tonight’s plan');
   // kept in the save
   eq(await g.ev(`(() => { saveNow(); applySave(loadSave()); return [state.groomOrder, realTrails().slice(0, 2).map((t) => t.gn)]; })()`), ['busy', [true, true]], 'the order and last night’s grooming are saved');
   eq(g.errors, [], 'no page errors');
