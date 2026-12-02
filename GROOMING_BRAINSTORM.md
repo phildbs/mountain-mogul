@@ -99,6 +99,15 @@ ungroomed and turns to moguls and ice, which guests notice.
   sells back for half; `B.spent` counts them for salvage) and what it reaches. No opening hours (`planBlds`,
   `assetPlans`), no day staff (`bldStaff`), shut in summer (`SUMMER_SHUT`). Scenario 262. Not yet: roads between a
   garage and a trail aren't checked; the map doesn't highlight trails out of reach.
+- **Step 3 done (Dec 2):** `planGrooming(nightUntil)`: groomers (one per bought groomer, up to the bays) work from
+  `DAY_CLOSE` to `GROOM_MORNING` (6 am); learning areas first (by the groomer free soonest), then trails that are on, open
+  and have snow, in `state.groomOrder` ('easy': by sign then busiest; 'busy': by last day's runs, `state.dayUse.runs`), each
+  to the reaching groomer that finishes soonest (driving at `GROOM_SPEED` 600 an hour, straight line × 1.3, plus
+  `groomArea` / `GROOM_RATE` 45 an hour). Lit trails wait for `state.groomAfter` (night end, set in `endDay`). Misses:
+  'reach', 'time', 'fleet'. `groomNight()` in `finishNight` sets `t.gn` (groomed last night, saved, a `LINK_KEYS` key),
+  clears ice on groomed trails and charges `GROOM_HOUR` $140 an hour worked; `updateTrailSnow` reads `groomedNow(t)`.
+  Report: `r.groom` and `groomNotes`. Trails list: `groomTonightHtml` (tonight's plan, Groom first: Easiest / Busiest);
+  a trail's card: `groomTrailText`. Without `GROOM_ON` nothing changes. Scenario 263.
 
 ## 6. Releases
 - **First release (big):** the garage in 3 sizes, groomers, reach, nightly capacity and order of priority,
