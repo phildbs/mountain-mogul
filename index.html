@@ -726,7 +726,7 @@ body.mapview #tTraffic, body.mapview #tLabels, body.mapview #labels, body.mapvie
 body.editor #hud > .top-left { display: block !important; } body.editor #tipsBtn { display: none !important; }
 #edPanel { z-index: 19; top: calc(84px + env(safe-area-inset-top, 0px)); }
 body.editor #menu .msolo, body.editor #mGoalsMenu, body.editor #commBtn, body.editor #mComm, body.editor #mExplore, body.editor #mInvite,
-body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, body.editor #mReset { display: none !important; }
+body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, body.editor #mReset, body.editor #mFile, body.visiting #mFile { display: none !important; }
 .ed-help { margin-top: 12px; border-top: 1px solid rgba(20, 36, 58, 0.08); padding-top: 8px; }
 .ed-help summary { cursor: pointer; font: 600 12.5px var(--ui); color: var(--ink); }
 .ed-help p { margin: 6px 0 0; color: var(--ink-2); font-size: 12px; line-height: 1.45; }
@@ -998,6 +998,8 @@ body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, 
 .tfoot button:hover, .tfoot a:hover { color: var(--ink); text-decoration: underline; }
 .sc-foot .more { font-size: 18px; line-height: 1; letter-spacing: 1px; text-decoration: none; }
 .sc-foot .danger-link { color: var(--steep); margin-left: auto; }
+.sc-opts { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-top: 8px; font-size: 12px; }
+.sc-opts .link { padding: 0; font-size: 12px; } .sc-opts .danger-link { margin-left: auto; color: var(--steep); }
 .sc-foot .danger-link + .link { margin-left: 8px; }
 .scard:not(.on) .sc-facts, .scard:not(.on) .goal-link, .scard.pick p { display: none; }
 .scard:not(.on) .sc-body { gap: 3px; padding: 9px 12px; }
@@ -1690,6 +1692,7 @@ body.visiting #tbAuto, body.visiting .rp-auto { display: none; }
 </style>
 </head>
 <body>
+  <input type="file" id="resortFile" accept=".json,application/json" hidden>
 <noscript><h1>Mountain Mogul: a free ski resort tycoon game</h1><p>Start with an untouched mountain and build it into a ski resort: cut trails, string chairlifts up the slopes, build lodges, shops and parking, make snow and run the resort through a season of weather. Mountain Mogul runs in your browser on a computer, tablet or phone. Turn on JavaScript to play.</p></noscript>
 
 
@@ -1751,6 +1754,7 @@ body.visiting #tbAuto, body.visiting .rp-auto { display: none; }
           <a class="menu-link" id="mPrivacy" href="privacy.html" target="_blank" rel="noopener">Privacy policy <span class="mval">New tab</span></a>
           <button id="mSim" hidden>Simulate (dev)</button>
           <div class="msep"></div>
+          <button id="mFile" title="Keep a copy of this resort on your device, to load back later from Your mountains">Save resort to a file</button>
           <button id="mTitle">Back to title screen</button>
           <button id="mReset" class="danger">Start this mountain over</button>
         </div>
@@ -4020,8 +4024,11 @@ let storeWarned = false;
 // pendSince (on a slot): when this device first saved progress that hasn't gone online since (cleared by an upload or a
 // download). Uploads go every few minutes between days, so progress waiting over an hour means they're failing, whatever
 // the reason: the player is told, and the mountain's card says so (Elk Basin played a week unsaved online, Nov 23).
+// Only once an upload has failed since then (upFail, on the slot): progress also waits through a day (uploads are between
+// days) and while the game is closed, and 4.30 warned nearly 100 players in 4 days a moment before it went up (Dec 2).
 const BEHIND_WARN = 3600000;
-const pendingFor = (s) => (s && s.pendSince && CLOUD.uid && !CLOUD.guest && (!s.owner || s.owner === CLOUD.uid) ? Date.now() - s.pendSince : 0);
+const pendingFor = (s) => (s && s.pendSince && s.upFail >= s.pendSince && CLOUD.uid && !CLOUD.guest && (!s.owner || s.owner === CLOUD.uid) ? Date.now() - s.pendSince : 0);
+function upFailed(slot) { slot.upFail = Date.now(); writeSlots(); if (slots.active === slot.id) warnBehind(slot); }
 const sinceWord = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 let behindWarned = null;
 function warnBehind(s) {
@@ -26195,6 +26202,7 @@ $('mReset').onclick = () => {
   if (visiting) { toast('Return home first.', true); return; }
   $('menuMain').hidden = true; $('menuConfirm').hidden = false; };
 $('mResetNo').onclick = closeMenu;
+$('mFile').onclick = () => { closeMenu(); if (visiting || practice) { toast(visiting ? 'Return home first.' : 'The tutorial isn’t saved.', true); return; } saveToFile(slots.active); };
 $('mResetYes').onclick = () => {
   closeMenu(); setTool('explore');
   if (practice) { newTutorial(); renderTut(); toast('Tutorial restarted'); return; }
@@ -26398,7 +26406,7 @@ async function cloudSave(manual, forReferral = false) {
   if (!slot || (slot.owner && slot.owner !== CLOUD.uid) || !onThisMountain()) return;
   if (!state.started && !loadSave()) return;
   // Never upload over newer progress made on another device.
-  if (onlineIsAhead(slot)) { CLOUD.error = 'A newer copy of this mountain is saved online. Go back to the title screen and press Continue to load it.'; return; }
+  if (onlineIsAhead(slot)) { CLOUD.error = 'A newer copy of this mountain is saved online. Go back to the title screen and press Continue to load it.'; upFailed(slot); return; }
   if (leaving) return;
   if (state.phase === 'open') { if (manual) toast('Your resort saves online once the day is over.'); scheduleCloud(); return; }
   if (CLOUD.uploading) { scheduleCloud(); return; }
@@ -26446,6 +26454,7 @@ async function cloudSave(manual, forReferral = false) {
       : /referral_save_conflict/.test(String(e && e.message)) ? 'A referral reward changed online. Retry saving to bring it into this resort.'
       : full ? `Your account already has ${MAX_MOUNTAINS} mountains online, so this one only saves on this device. Delete one on the title screen to make room.` : setupProblem(e);
     if (!(e && e.code === 'too_big') && !full) scheduleCloud();
+    upFailed(slot); // said now if it's been waiting over an hour
   }
   CLOUD.uploading = false;
   refreshCommunity();
@@ -28902,6 +28911,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.31', date: 'Dec 2, 2026', title: 'Save your resort to a file', items: [
+    'You can now keep a copy of a resort as a file on your device: ⋯ › Save to a file on its card in Your mountains, or Save resort to a file in the game menu.',
+    'Load it back any time: Load a resort file puts it in a free slot, and ⋯ › Load a file here puts it in place of one of your mountains, on this device and online.',
+    'Fixed: the game could warn that your resort hadn’t saved online when you came back after closing it mid-day, a moment before it saved. Now it only warns when saving online has actually failed.'] },
   { v: '4.30.2', date: 'Dec 2, 2026', title: 'Suggest a feature is back', small: true, items: [
     'The Suggest a feature card is back on the title screen. Tap it to send an idea, or switch to Feedback or a problem to report a bug. Every note is read.'] },
   { v: '4.30.1', date: 'Dec 2, 2026', title: 'Guests ski from a lot between two bases', small: true, items: [
@@ -30319,6 +30332,7 @@ $('blogCard').addEventListener('click', blogOpened);
 /* ---------- Your mountains: a shelf of cards, one per save ---------- */
 let slotAsk = null; // the mountain waiting for a delete confirmation
 let slotMore = null; // the mountain whose ⋯ menu is open
+let fileAsk = null; // the mountain a resort file would replace, waiting for a yes
 let picking = false; // choosing which mountain to start next
 // A flag on the title screen for a newly added mountain, for a few weeks after it arrives. It opens the picker.
 // A featured one gets a large card of its own instead.
@@ -30480,8 +30494,9 @@ function renderSlots() {
   if ($('titleComm').innerHTML !== comm) $('titleComm').innerHTML = comm;
   if (CLOUD.ready) { loadPeek(false); loadRotd(); loadOwnSocial(); }
   refreshNewBar();
-  if (left > 0) cards.push(`<button class="scard empty" data-slot="new"><b>+ New mountain</b><span>${left} of ${MAX_MOUNTAINS} ${left === 1 ? 'slot' : 'slots'} free</span></button>`);
-  else cards.push(`<div class="scard empty full"><b>All ${MAX_MOUNTAINS} slots used</b><span>Delete a mountain to start another.</span></div>`);
+  if (left > 0) cards.push(`<button class="scard empty" data-slot="new"><b>+ New mountain</b><span>${left} of ${MAX_MOUNTAINS} ${left === 1 ? 'slot' : 'slots'} free</span></button>`,
+    `<button class="scard empty file" data-slot="fileNew"><b>Load a resort file</b><span>A resort you saved to a file, into a free slot</span></button>`);
+  else cards.push(`<div class="scard empty full"><b>All ${MAX_MOUNTAINS} slots used</b><span>Delete a mountain to start another, or load a resort file over one: ⋯ on its card.</span></div>`);
   box.innerHTML = cards.join('');
   paintThumbs();
   fitTitle();
@@ -30636,6 +30651,11 @@ function slotCard(r, active) {
       <p>Delete ${esc(r.name)}${r.foreign ? ' from this device' : ''}? This can’t be undone.</p>
       <div class="actions"><button class="btn danger" data-slot="delYes" data-id="${r.id}">Delete</button><button class="link" data-slot="delNo">Keep it</button></div></div></article>`;
   }
+  if (fileAsk === r.id) {
+    return `<article class="panel scard ask"><div class="sc-body"><h2>${esc(r.name)}</h2>
+      <p>Load a resort file in place of ${esc(r.name)}? ${esc(r.name)} as it is now will be gone, on this device and online. Save it to a file first if you might want it back.</p>
+      <div class="actions"><button class="btn" data-slot="fileLoad" data-id="${r.id}">Choose a file</button><button class="link" data-slot="fileSave" data-id="${r.id}">Save it to a file first</button><button class="link" data-slot="fileNo">Keep it</button></div></div></article>`;
+  }
   const dup = r.foreign && ownCopyOf(r);
   const badge = dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.online ? 'Saved online' : r.newer ? 'Newer save online' : r.behind ? 'Newest progress only on this device' : CLOUD.ready && !CLOUD.guest ? 'Saved online' : 'On this device';
   const facts = [
@@ -30658,7 +30678,8 @@ function slotCard(r, active) {
       <p class="sc-when">${esc(r.when || sum.when || 'Not started yet')}${r.savedAt ? ` · <span>played ${ago(r.savedAt)}</span>` : ''}</p>${r.foreign ? '' : socialLine(r.id)}
       ${facts ? `<dl class="sc-facts">${facts}</dl>` : ''}
       <div class="actions">${play}${(live ? state.sandbox : sum.sandbox) ? '<span class="goal-link static">Sandbox · unlimited money</span>' : `${live ? '<button class="link goal-link" data-slot="goals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`}</div>
-      <div class="sc-foot"><span class="sc-badge${r.behind ? ' warn' : ''}">${esc(badge)}</span>${isMapId(r.mt) ? '<span class="sc-badge">Hand-shaped</span>' : isCustomId(r.mt) && parseRecipe(r.mt.slice(2)) ? `<span class="sc-badge">Code ${esc(prettyCode(parseRecipe(r.mt.slice(2))))}</span>` : ''}${slotMore === r.id ? `<button class="link danger-link" data-slot="del" data-id="${r.id}">Delete this mountain</button><button class="link" data-slot="more" data-id="${r.id}">Cancel</button>` : `<button class="link more" data-slot="more" data-id="${r.id}" aria-label="More options for ${esc(r.name)}" title="More">⋯</button>`}</div>
+      <div class="sc-foot"><span class="sc-badge${r.behind ? ' warn' : ''}">${esc(badge)}</span>${isMapId(r.mt) ? '<span class="sc-badge">Hand-shaped</span>' : isCustomId(r.mt) && parseRecipe(r.mt.slice(2)) ? `<span class="sc-badge">Code ${esc(prettyCode(parseRecipe(r.mt.slice(2))))}</span>` : ''}${slotMore === r.id ? `<button class="link" data-slot="more" data-id="${r.id}">Cancel</button>` : `<button class="link more" data-slot="more" data-id="${r.id}" aria-label="More options for ${esc(r.name)}" title="More">⋯</button>`}</div>
+      ${slotMore === r.id ? `<div class="sc-opts">${r.foreign ? '' : `<button class="link" data-slot="fileSave" data-id="${r.id}">Save to a file</button><button class="link" data-slot="fileAsk" data-id="${r.id}">Load a file here</button>`}<button class="link danger-link" data-slot="del" data-id="${r.id}">Delete this mountain</button></div>` : ''}
     </div></article>`;
 }
 // Day, Dusk or Night for your resort's photo (4.25): the one on its card, in Explore resorts and on the leaderboards.
@@ -30705,7 +30726,7 @@ function openMine() { $('mtsBox').hidden = false; renderSlots(); $('mtsBox').que
 function closeMine() {
   if ($('mtsBox').hidden) return;
   $('mtsBox').hidden = true;
-  if (picking || slotAsk || slotMore) { picking = false; slotAsk = slotMore = null; renderSlots(); }
+  if (picking || slotAsk || slotMore || fileAsk) { picking = false; slotAsk = slotMore = fileAsk = null; renderSlots(); }
 }
 $('mtsClose').onclick = closeMine;
 $('mtsBox').addEventListener('click', (e) => { if (e.target.id === 'mtsBox') closeMine(); });
@@ -30730,6 +30751,82 @@ async function deleteMountain(id) {
   } else writeSlots();
   toast(`Deleted ${name}`);
   refreshTitle();
+}
+/* Resort files (4.31): a resort saved as a file on your device, to keep, and to load back later into a free slot or over
+   one of your mountains. A file carries everything a save on this device has, its photo and a hand-shaped mountain's
+   ground. Its check stops files changed by hand from loading: cash typed into one would reach the leaderboards. */
+const FILE_MAX = 20e6;
+function fileCheck(text) {
+  let a = 0x811c9dc5, b = 0x1b873593;
+  const t = 'mm-resort-1|' + text;
+  for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995) + 0x9e3779b9 | 0; }
+  return (a >>> 0).toString(36) + (b >>> 0).toString(36);
+}
+const fileName = (name, when) => `${`${name} ${when || ''}`.replace(/[^\p{L}\p{N} '()&_-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Resort'}.mogul.json`; // plain characters: Chrome names a file "download" over a ·
+async function saveToFile(id) {
+  const s = slotById(id), m = (CLOUD.own || []).find((x) => x.id === id);
+  if (!s && !m) return;
+  if (s && s.owner && CLOUD.uid && s.owner !== CLOUD.uid) return;
+  let text = null;
+  if (id === slots.active && state.started && onThisMountain() && !practice && !visiting) { saveNow(); text = JSON.stringify(saveData(true)); }
+  else if (s && !onlineIsNewer(s)) { try { text = localStorage.getItem(slotKey(id)); } catch (e) { text = null; } }
+  if (!text && m) {
+    if (!CLOUD.ready) { toast('Go online to save this mountain to a file: its newest copy is online.', true); return; }
+    let sv = null; try { sv = await fetchSave(id); } catch (e) { sv = null; }
+    if (sv) text = JSON.stringify(sv);
+  }
+  if (!text) { toast('There’s nothing to save yet: build something first.', true); return; }
+  let sv; try { sv = JSON.parse(text); } catch (e) { toast('That save couldn’t be read.', true); return; }
+  const name = (sv.clock && sv.clock.resortName) || (s && s.name) || (m && m.name) || 'Resort', when = id === slots.active && state.started ? summaryDoc().when : (s && s.when) || (m && m.when) || '';
+  const head = { game: 'Mountain Mogul', kind: 'resort', fv: 1, gv: VERSION, name, mt: sv.mt || 'juniper', when, made: new Date().toISOString(), check: fileCheck(text) };
+  const blob = new Blob([JSON.stringify(head).slice(0, -1) + ',"save":' + text + '}'], { type: 'application/json' });
+  const a = document.createElement('a'), url = URL.createObjectURL(blob);
+  a.href = url; a.download = fileName(name, when); document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`${name} is saved to a file in your downloads. Load it back any time from Your mountains on the title screen.`);
+}
+// What's in a file, or why it can't be loaded (a sentence for the player).
+async function readResortFile(file) {
+  const bad = 'That isn’t a Mountain Mogul resort file. Pick a file saved with Save to a file.';
+  if (!file || file.size > FILE_MAX) throw bad;
+  let f; try { f = JSON.parse(await file.text()); } catch (e) { throw bad; }
+  if (!f || f.game !== 'Mountain Mogul' || f.kind !== 'resort' || !f.save || typeof f.save !== 'object') throw bad;
+  const sv = f.save;
+  if (f.check !== fileCheck(JSON.stringify(sv))) throw 'This file was changed after it was saved, so it can’t be loaded.';
+  if ([sv.gv, f.gv].some((v) => typeof v === 'string' && newerVer(v, VERSION))) throw `This file was saved by a newer version of the game (${sv.gv || f.gv}). Reload the page to update, then try again.`;
+  const mt = sv.mt || 'juniper';
+  const known = isMapId(mt) ? (validMapDoc(sv.map) && mapIdOf(sv.map) === mt) || !!mapDocFor(mt) : isCustomId(mt) ? !!parseRecipe(mt.slice(2)) : !!MOUNTAINS[mt];
+  if (sv.v !== 3 || !sv.clock || !known) throw 'This file’s resort can’t be opened in this version of the game.';
+  return { sv, mt, name: (sv.clock && sv.clock.resortName) || f.name || 'Resort', when: typeof f.when === 'string' ? f.when.slice(0, 40) : '' };
+}
+// into: 'new' for a free slot, or the id of one of your mountains to replace (here and online).
+let fileInto = null;
+function pickResortFile(into) { fileInto = into; const inp = $('resortFile'); inp.value = ''; inp.click(); }
+$('resortFile').onchange = async (e) => { const f = e.target.files && e.target.files[0]; if (f) await loadResortFile(f, fileInto); };
+async function loadResortFile(file, into) {
+  let got; try { got = await readResortFile(file); } catch (e) { toast(typeof e === 'string' ? e : 'That file couldn’t be read.', true); return; }
+  const fresh = into === 'new', id = fresh ? newId() : into;
+  if (fresh && ownIds().size >= MAX_MOUNTAINS) { toast(`You can keep ${MAX_MOUNTAINS} mountains. Delete one, or load the file over one of them (⋯ on its card).`, true); return; }
+  if (!fresh && CLOUD.ready && CLOUD.uid) await refreshMine(); // the online copy's time now: another device may have saved since
+  let s = slotById(id);
+  if (!fresh && !s && !(CLOUD.own || []).some((m) => m.id === id)) return;
+  if (s && s.owner && CLOUD.uid && s.owner !== CLOUD.uid) return;
+  if (state.started && !visiting) saveNow();
+  const sv = { ...got.sv, savedAt: Date.now() }; // the newest copy of this resort now
+  storeKeep = [id, slots.active];
+  try { if (!storeSet(slotKey(id), JSON.stringify(sv))) { toast(STORAGE_FULL_MSG.replace('that mountain couldn’t open', 'that file couldn’t be loaded'), true); return; } }
+  finally { storeKeep = []; }
+  if (!s) slots.list.push(s = { id });
+  const m = (CLOUD.own || []).find((x) => x.id === id);
+  for (const k of ['sum', 'stars', 'upFail', 'thumb', 'thumbAt', 'sandbox']) delete s[k];
+  Object.assign(s, { owner: s.owner || CLOUD.uid || null, mountain: got.mt, name: got.name, when: got.when, savedAt: Date.now(), localAt: Date.now(), baseAt: Date.now(),
+    photo: validResortPhoto(sv.photo) ? sv.photo : undefined, ...(CLOUD.uid && !CLOUD.guest ? { pendSince: Date.now() } : {}) });
+  if (m) s.seenAt = m.updatedAt; // the copy online is the one being replaced: this one goes up over it
+  if (!writeSlots()) { toast(STORAGE_FULL_MSG, true); return; }
+  slotAsk = slotMore = fileAsk = null; picking = false;
+  if (useSlot(id, null, 'title')) { refreshTitle(); if (CLOUD.ready) cloudSaveNow(); }
+  else try { sessionStorage.setItem('mm.fileLoaded', got.name); } catch (e) { /* ignore */ } // the page reloads onto its mountain
+  toast(`${got.name} is loaded from your file${fresh ? '' : ' and replaces the one that was there'}. Press Play to carry on.`);
 }
 // Another account's mountain on this device that you already have: same mountain, name and day. Signing in and out on
 // one device leaves the old account's copy behind, and adding it made a duplicate that took a slot (Phil, Nov 10).
@@ -30918,7 +31015,9 @@ async function titleClick(e) {
   const id = b.dataset.id, act = b.dataset.slot;
   if (act === 'mine') return openMine();
   if (act === 'comments') { const r = slotById(id); return openComments('resort', id, (r && r.name) || state.resortName, CLOUD.uid); }
-  if (!['more', 'del', 'delNo', 'delYes', 'new', 'pickNo', 'look', 'adopt'].includes(act)) closeMine(); // off to play, or another window
+  if (!['more', 'del', 'delNo', 'delYes', 'new', 'pickNo', 'look', 'adopt', 'fileSave', 'fileAsk', 'fileNo', 'fileLoad', 'fileNew'].includes(act)) closeMine(); // off to play, or another window
+  if (act === 'fileSave') return saveToFile(id);
+  if (act === 'fileLoad' || act === 'fileNew') return pickResortFile(act === 'fileNew' ? 'new' : id); // straight from the tap: browsers only open the picker then
   if (act === 'cont') { if (!slots.active) setSandboxNext(false); return startFromTitle(); }
   if (act === 'goals') return openGoals();
   if (act === 'pick') { picking = false; setSandboxNext(!!b.dataset.sandbox); if (newMountain(b.dataset.mt)) startGame(null); return; }
@@ -30933,6 +31032,8 @@ async function titleClick(e) {
   if (act === 'new') { picking = true; if ($('mtsBox').hidden) return openMine(); }
   else if (act === 'pickNo') picking = false;
   else if (act === 'del') { slotAsk = id; slotMore = null; }
+  else if (act === 'fileAsk') { fileAsk = id; slotMore = null; }
+  else if (act === 'fileNo') fileAsk = null;
   else if (act === 'delNo') slotAsk = null;
   else if (act === 'delYes') { slotAsk = null; await deleteMountain(id); return; }
   else if (act === 'adopt') return adoptMountain(id);
@@ -31268,6 +31369,8 @@ function start(hot) {
     updateCamera();
   } else {
     showTitle();
+    { let f = null; try { f = sessionStorage.getItem('mm.fileLoaded'); sessionStorage.removeItem('mm.fileLoaded'); } catch (e) { /* ignore */ }
+      if (f) setTimeout(() => toast(`${f} is loaded from your file. Press Play to carry on.`), 600); }
     if (BOOT.then === 'start' && activeSlot()) {
       startGame();
       let pulled = null; try { pulled = sessionStorage.getItem(SAVE_KEY + '.pulled'); sessionStorage.removeItem(SAVE_KEY + '.pulled'); } catch (e) { /* ignore */ }
