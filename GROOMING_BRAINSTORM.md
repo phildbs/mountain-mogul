@@ -1,8 +1,10 @@
 # Grooming fleet: brainstorm (Dec 2, 2026)
 
 **Phil's decisions (Dec 2):** a hard switch, so grooming needs your own garage and groomers. Current resorts get a one-time
-garage and groomers. Players see the groomers working at night. Grooming affects both money and guests (how happy they
-are, and injuries). A garage goes anywhere its groomers can reach the trail network.
+free garage and groomers, plus a grace week. Players see the groomers: they come out on their own as each trail's lifts
+close, with no extra overnight stretch. Grooming affects both money and guests (how happy they are, and injuries). A
+garage goes anywhere its groomers can reach the trail network. All three sizes in all three styles in the first release
+(nine models). No shifts: the work done is however much the groomers manage in the time left before morning.
 
 Design sketch by Claude after reading the grooming, snow, patrol and day-end code. Nothing is built. Numbers marked
 *first guess* get tuned in a test resort before release.
@@ -24,18 +26,19 @@ ungroomed and turns to moguls and ice, which guests notice.
 
 ## 1. Garage and groomers
 - **Garage** (`BTYPES.garage`, a new building type): three sizes with 2, 4 and 8 bays. *First guess:* $120k, $200k and
-  $340k, upkeep like other service buildings. All three themes, as hotels had (nine models), or classic first: Phil to say.
+  $340k, upkeep like other service buildings. All three sizes in all three themes (nine models, Phil).
 - **Groomers** are bought on the garage's card, one per bay. *First guess:* $180k each. They're saved on the garage
   (`B.cats: n`), so a garage keeps working with any number up to its bays.
 - **Reach:** a garage's door must be within a short distance of a trail (like a ski patrol hut's snow apron). Groomers
   travel the trails both ways (uphill too), plus short hops where trails touch, cross or meet at a lift station. They
   don't use roads or lifts. While placing a garage the card says "Reaches 22 of 26 trails" and the map shows which trails
   it can't reach. A pod cut off by a road or creek needs its own garage.
-- **Crew:** a driver per groomer per night, shown with payroll. A second shift (more hours, more wages) can come later.
+- **Crew:** a driver per groomer, paid for the hours worked, shown with payroll. No shifts (Phil).
 
 ## 2. The night
-- **The work:** each groomer has a shift, *first guess* closing time to 6 am. Its hours go to the trails in order: the
-  drive there and back, then each trail's area (length × `widthFactor`, the same measure as today's cost). *First guess:*
+- **The work:** no shifts (Phil). Each trail can be groomed from when it closes until morning (*first guess* 6 am), and
+  the groomers' time goes to the trails in order: the drive there and back, then each trail's area (length ×
+  `widthFactor`, the same measure as today's cost). More groomers, or trails closing earlier, means more gets done. *First guess:*
   a groomer grooms about 60 units of that an hour, so one covers about the median resort and the top tenth needs 4 to 5.
 - **Order of priority** (Manage › Grooming): beginner first, then busiest yesterday, then the rest. Each trail's switch
   stays: off means never groomed. Learning areas and terrain parks count against capacity too (park shaping already sits
@@ -57,12 +60,11 @@ ungroomed and turns to moguls and ice, which guests notice.
 - Later: corduroy wearing off busy trails through the afternoon.
 
 ## 4. Seeing them at night (Phil: a must)
-- **During night skiing:** groomers drive out onto trails that have closed, with headlights, an amber beacon and a soft
-  light on the snow, while guests ski the lit trails.
-- **After the last guest leaves:** a short overnight stretch plays before the report, *first guess* 10 to 15 seconds: the
-  clock runs on into the night, the light goes dark, groomers drive their routes and trails turn to corduroy as each one is
-  finished. The Skip button skips it, and Auto days skip it, so big resorts don't lose time (players already find long
-  days slow). A setting could turn it off.
+- **As soon as the lifts close** (Phil): groomers leave the garage on their own and work the trails that have closed, with
+  headlights, an amber beacon and a soft light on the snow, while the last guests ski down, head to après or go home.
+  With night skiing they work the day trails while guests ski the lit ones, and the lit trails once they close.
+- **No extra overnight stretch** (Phil): the day ends as now, and the rest of the night's work is worked out when the
+  report comes up. Trails a groomer has finished on screen show corduroy straight away.
 - **In the morning:** groomed trails show fresh corduroy, and ungroomed ones look bumpy (a mogul texture). Between days
   the groomers are back in the garage.
 - **Model:** a classic groomer (red cab, white tracks, front blade, rear tiller with corduroy, beacon, `BM.glow` lights).
@@ -75,9 +77,9 @@ ungroomed and turns to moguls and ice, which guests notice.
   groomers: enough for every trail you have today." N is worked out from the resort's current trails (capped, *first
   guess* at 12). A Place it button starts placing the garage. The free groomers can go in any garage, so a big resort can
   also buy a second one.
-- **Claude's suggestion: a grace week.** Until the free garage is placed, a hired crew grooms as today at today's price,
+- **A grace week (Phil: yes).** Until the free garage is placed, a hired crew grooms as today at today's price,
   for up to 7 game days. Then trails go ungroomed. Many players press Open for the day without reading cards, and a sudden
-  field of moguls and injuries would look like a bug. Phil to decide.
+  field of moguls and injuries would look like a bug. 
 - **Placement isn't automatic:** dropping a garage onto 1,000+ resorts risks slopes, roads and lots. The player places it.
 - **New resorts:** no voucher. A small garage with one groomer is about $300k of a $2M start. What next? asks for a garage
   once there are 3 trails, and a trail no groomer reaches says so on its card.
@@ -87,14 +89,13 @@ ungroomed and turns to moguls and ice, which guests notice.
 ## 6. Releases
 - **First release (big):** the garage in 3 sizes, groomers, reach, nightly capacity and order of priority,
   Manage › Grooming, report lines, a map toggle for groomed trails, guest effects (moguls from skiing, falls,
-  corduroy), groomers seen at night (night skiing plus the overnight stretch), the voucher and grace week, guide,
-  scenarios.
+  corduroy), groomers seen working from lift closing, the voucher and grace week, guide, scenarios.
+- **Build order:** (1) the nine garage models and the groomer, in a preview page like `building-preview.html`, for Phil
+  to see first; (2) the garage as a building, reach and buying groomers; (3) the night's work, costs and report;
+  (4) guest effects; (5) groomers driving on screen; (6) the voucher, grace week and old saves; then the full suite.
 - **Later:** winch groomers for black and double-black trails (normal ones can't), grooming half a trail's width,
-  corduroy wearing off through the day, breakdowns on old groomers, a second shift, and groomer skiing tours on terrain
-  with no lift.
+  corduroy wearing off through the day, breakdowns on old groomers, and groomer skiing tours on terrain with no lift.
 
 ## Open questions for Phil
-1. Grace week: yes or no? Voucher size "enough for every trail you have today": yes?
-2. Overnight stretch: on by default with Skip? How long?
-3. Garage models: all three themes in the first release, or classic first?
-4. Second shift in the first release, or later?
+All four answered Dec 2: grace week yes; groomers come out as the lifts close, no overnight stretch; all nine garage
+models; no shifts (time left decides). Still open: voucher size (assumed "enough for every trail you have today", capped).
