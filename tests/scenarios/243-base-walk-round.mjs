@@ -1,5 +1,6 @@
 // Walking round an L-shaped base (Adum888, Nov 27): a walk across the base whose straight line leaves base ground
-// follows the base ground round the hill, corner to corner; a walk in plain sight still goes straight.
+// follows the base ground round the hill, corner to corner; a walk in plain sight still goes straight. Base ground still
+// in forest is avoided where there's a way round (Echo Crest, Dec 2).
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url);
@@ -26,8 +27,16 @@ export default async function ({ browser, url }) {
     const g2 = { id: -4, x: a.x, z: a.z }; setMove(g2, b, 'walk', { k: 'test' });
     for (let n = 0; n < 5000; n++) if (moveToward(g2, WALK, 1)) { if (g2.then.k === 'bway' && g2.then.path.length) arrive(g2); else break; } // stop before the last step runs
     const label = guestActivity({ id: -5, x: a.x, z: a.z, st: 'walk', then: { k: 'bway', m: 'walk', path: [], next: { k: 'hubCar' } } });
+    // Woods on base ground (Echo Crest, Dec 2): a band of trees across the base with a cleared gap at one end. The walk
+    // goes through the gap; with no gap, straight through the trees as before.
+    M.m.fill(0); M.floods.clear();
+    for (let x = -60; x <= 0; x++) for (let z = 20; z <= 70; z++) M.m[(z + HALF) * NV + x + HALF] = z >= 35 && z <= 55 && x > -55 ? 2 : 1;
+    const wa = { x: -30, z: 25 }, wb = { x: -30, z: 66 }, wq = walk(wa, wb), wpts = wq.then.k === 'bway' ? [wa, { x: wq.tx, z: wq.tz }, ...wq.then.path.map(([x, z]) => ({ x, z }))] : [wa, wb];
+    const woods = { kind: wq.then.k, trees: wpts.slice(1).reduce((t, p, i) => t + maskWood(M.m, wpts[i], p, 1.5), 0), end: wpts.at(-1) };
+    for (let x = -60; x <= -55; x++) for (let z = 35; z <= 55; z++) M.m[(z + HALF) * NV + x + HALF] = 2;
+    M.floods.clear(); woods.noGap = walk(wa, wb).then.k;
     M.m.set(real); M.floods.clear();
-    return { kind: q.then.k, next: q.then.next && q.then.next.k, corners: pts.length, len, direct: distXZ(a, b), onBase, end: pts.at(-1),
+    return { woods, kind: q.then.k, next: q.then.next && q.then.next.k, corners: pts.length, len, direct: distXZ(a, b), onBase, end: pts.at(-1),
       straight: straight.then.k, backR, there: [Math.round(g2.x), Math.round(g2.z), g2.then.next && g2.then.next.k], label };
   })()`);
   eq([r.kind, r.next], ['bway', 'test'], 'a walk across the hill goes round, then carries on as planned');
@@ -40,6 +49,8 @@ export default async function ({ browser, url }) {
   assert(Math.abs(r.backR.len - r.len) < 3, `and is about as long (${r.backR.len.toFixed(1)})`);
   eq(r.there, [-5, 25, 'test'], 'a guest walking it arrives and goes on to their next step');
   eq(r.label, 'Walking back to the car', 'their card still says where they are going');
+  eq([r.woods.kind, r.woods.trees, r.woods.end.x, r.woods.end.z], ['bway', 0, -30, 66], 'through the woods: round by the cleared gap, under no trees');
+  eq(r.woods.noGap, 'test', 'no way round the woods: straight through, as before');
 
   // A real day on the real base: nothing breaks, and a mid-day save keeps a walk round the base.
   const day = await g.ev(`(() => { openDay(); state.speed = 0; let n = 0, ways = 0;

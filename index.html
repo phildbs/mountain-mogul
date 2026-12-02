@@ -3332,7 +3332,9 @@ function buildTerrain() {
   recolorTerrain(0, 0, WN, WN);
 }
 
+let treeRev = 0; // bumped whenever trees are cleared or planted (every change refreshes their shade), so base walks see the new ground
 function refreshTreeShade(i0, j0, i1, j1) {
+  treeRev++;
   for (let j = Math.max(0, j0); j <= Math.min(WN, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(WN, i1); i++) {
     let cnt = 0;
     for (let dj = -1; dj <= 0; dj++) for (let di = -1; di <= 0; di++) {
@@ -12859,32 +12861,49 @@ function setMove(g, p, mode, then) {
    Base ground is the low ground by the lots, and it can wrap round a hill: an L-shaped base. Guests walked straight
    from one arm to the other, over the top (Adum888, Nov 27). A walk across the base whose straight line leaves base
    ground follows the base ground instead: corners only, each in sight of the next. A base with no hill in the way
-   walks straight, as before, and costs only the look along the line. */
+   walks straight, as before, and costs only the look along the line.
+   Base ground still in forest is 2 in the mask and costs BASE_WOOD times as much to cross: guests walked straight
+   through the woods from a village up the valley to the lots, 80 m away (Echo Crest, Dec 2). Now they keep to
+   cleared ground, trails and roads where there's a way round, and only go through trees where there isn't. */
+const BASE_WOOD = 4, BASE_WOODS = 5; // woods: 5 trees or more in the 3 by 3 squares round a spot (a few scattered trees don't count)
 let baseMaskMemo = null;
 function baseMask() {
   const R = baseReach(), M = baseMaskMemo;
-  if (M && M.R === R && M.rev === terrainRev && M.land === landRects) return M;
+  if (M && M.R === R && M.rev === terrainRev && M.land === landRects && M.trees === treeRev) return M;
   const m = new Uint8Array(NV * NV);
-  for (let j = 0; j <= WN; j++) for (let i = 0; i <= WN; i++) if (isBase({ x: i - HALF, z: j - HALF })) m[j * NV + i] = 1;
-  baseMaskMemo = { R, rev: terrainRev, land: landRects, m, floods: new Map() };
+  const woods = (i, j) => { let c = 0; for (let b = Math.max(0, j - 1); b <= Math.min(WN - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(WN - 1, i + 1); a++) c += cellTrees[b * WN + a]; return c >= BASE_WOODS; };
+  for (let j = 0; j <= WN; j++) for (let i = 0; i <= WN; i++) if (isBase({ x: i - HALF, z: j - HALF })) m[j * NV + i] = woods(i, j) ? 2 : 1;
+  baseMaskMemo = { R, rev: terrainRev, land: landRects, trees: treeRev, m, floods: new Map() };
   return baseMaskMemo;
 }
-const maskAt = (m, x, z) => { const i = Math.round(x + HALF), j = Math.round(z + HALF); return i >= 0 && j >= 0 && i <= WN && j <= WN && m[j * NV + i] === 1; };
+// On base ground (wood: in the woods too)
+const maskAt = (m, x, z, wood = true) => { const i = Math.round(x + HALF), j = Math.round(z + HALF), v = i >= 0 && j >= 0 && i <= WN && j <= WN ? m[j * NV + i] : 0; return v === 1 || (wood && v === 2); };
 // The nearest base square to a spot (a door or a parking space can sit just off it), within 3.
 function maskCell(m, p) {
   const ci = Math.round(p.x + HALF), cj = Math.round(p.z + HALF);
   let best = -1, bd = Infinity;
   for (let j = cj - 3; j <= cj + 3; j++) for (let i = ci - 3; i <= ci + 3; i++) {
-    if (i < 0 || j < 0 || i > WN || j > WN || m[j * NV + i] !== 1) continue;
+    if (i < 0 || j < 0 || i > WN || j > WN || !m[j * NV + i]) continue;
     const d = (i - ci) ** 2 + (j - cj) ** 2; if (d < bd) { bd = d; best = j * NV + i; }
   }
   return best;
 }
 // In sight across base ground: every point along the line (bar the first and last unit or so) is base.
-function maskSees(m, a, b, trim = 0) {
+function maskSees(m, a, b, trim = 0, wood = true) {
+  if (typeof wood === 'number') { const w = maskWood(m, a, b, trim); return w >= 0 && w <= wood; }
   const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 0.7);
-  for (let k = 1; k < n; k++) { const f = k / n; if (f * d < trim || (1 - f) * d < trim) continue; if (!maskAt(m, a.x + (b.x - a.x) * f, a.z + (b.z - a.z) * f)) return false; }
+  for (let k = 1; k < n; k++) { const f = k / n; if (f * d < trim || (1 - f) * d < trim) continue; if (!maskAt(m, a.x + (b.x - a.x) * f, a.z + (b.z - a.z) * f, wood)) return false; }
   return true;
+}
+// How far a straight line across base ground goes through the woods, or -1 if it leaves base ground.
+function maskWood(m, a, b, trim = 0) {
+  const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 0.7), step = d / n; let w = 0;
+  for (let k = 1; k < n; k++) {
+    const f = k / n; if (f * d < trim || (1 - f) * d < trim) continue;
+    const i = Math.round(a.x + (b.x - a.x) * f + HALF), j = Math.round(a.z + (b.z - a.z) * f + HALF), v = i >= 0 && j >= 0 && i <= WN && j <= WN ? m[j * NV + i] : 0;
+    if (!v) return -1; if (v === 2) w += step;
+  }
+  return w;
 }
 // Every base square's next step towards one goal square (8 ways, no corner cutting), kept for the goals in use.
 function maskFlood(M, goal) {
@@ -12900,9 +12919,9 @@ function maskFlood(M, goal) {
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
       if (!di && !dj) continue;
       const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni > WN || nj > WN) continue;
-      const n = nj * NV + ni; if (m[n] !== 1) continue;
-      if (di && dj && (m[j * NV + ni] !== 1 || m[nj * NV + i] !== 1)) continue;
-      const nd = d + (di && dj ? 1.414 : 1); if (nd >= dist[n]) continue;
+      const n = nj * NV + ni; if (!m[n]) continue;
+      if (di && dj && (!m[j * NV + ni] || !m[nj * NV + i])) continue;
+      const nd = d + (di && dj ? 1.414 : 1) * (m[n] === 2 ? BASE_WOOD : 1); if (nd >= dist[n]) continue;
       dist[n] = nd; next[n] = k; push([nd, n]);
     }
   }
@@ -12916,22 +12935,24 @@ function baseWay(g, p) {
   if (d < 6) return null;
   const M = baseMask(), m = M.m;
   if (!maskAt(m, g.x, g.z) && maskCell(m, g) < 0) return null; // not on the base: up the mountain, in a guest area
-  if (maskSees(m, g, p, 1.5)) return null;
+  if (maskSees(m, g, p, 1.5, false)) return null; // in sight over open ground
   const a = maskCell(m, g), b = maskCell(m, p);
   if (a < 0 || b < 0) return null;
   // The way between two squares is the same both ways, so a search already done from where they stand (a lift's
   // bottom, say) serves a walk back to each guest's own parking space without a new one.
   const back = M.floods.has(a) && !M.floods.has(b), root = back ? a : b, far = back ? b : a, F = maskFlood(M, root);
-  if (F.next[far] < 0 || F.dist[far] > d * 3 + 10) return null; // no way round on base ground: as before
+  if (F.next[far] < 0 || F.dist[far] > d * BASE_WOOD + 10) return null; // no way round on base ground: as before
   const chain = [];
   for (let k = far, n = 0; k !== root && n < 4000; n++) { k = F.next[k]; chain.push(k); }
   if (back) { chain.reverse(); chain.shift(); chain.push(b); } // a..b read backwards: drop a, end on b
-  const cells = chain.map((k) => ({ x: k % NV - HALF, z: Math.floor(k / NV) - HALF }));
-  cells.push({ x: p.x, z: p.z });
+  const cells = chain.map((k) => ({ x: k % NV - HALF, z: Math.floor(k / NV) - HALF, w: m[k] === 2 }));
+  cells.push({ x: p.x, z: p.z, w: m[b] === 2 });
   const path = []; let at = { x: g.x, z: g.z };
+  // a corner cuts through the woods only about as far as the way itself goes through them
+  const woody = new Float64Array(cells.length + 1); cells.forEach((c, k) => { woody[k + 1] = woody[k] + (c.w ? 1 : 0); });
   for (let i = 0; i < cells.length;) {
     let j = cells.length - 1;
-    while (j > i && !maskSees(m, at, cells[j], j === cells.length - 1 ? 1.5 : 0)) j--;
+    while (j > i && !maskSees(m, at, cells[j], j === cells.length - 1 ? 1.5 : 0, woody[j + 1] - woody[i] + 1)) j--;
     path.push([cells[j].x, cells[j].z]); at = cells[j]; i = j + 1;
   }
   return path.length > 1 ? path : null;
@@ -29572,6 +29593,8 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.32.3', date: 'Dec 2, 2026', title: 'Guests keep out of the woods', small: true, items: [
+    'Guests crossing a long base no longer walk straight through the forest. They keep to cleared ground, trails and roads where there’s a way round, and only go through the trees where there isn’t. Clear a path through the woods and they’ll use it.'] },
   { v: '4.32.2', date: 'Dec 2, 2026', title: 'More groomer garages', small: true, items: [
     'Placing a groomer garage could refuse every spot with “its groomers couldn’t reach any of your trails”, often after the first one or two. Each spot is now checked on its own, so you can build as many garages as you like.'] },
   { v: '4.32.1', date: 'Dec 2, 2026', title: 'Groomers get everywhere they should', small: true, items: [
