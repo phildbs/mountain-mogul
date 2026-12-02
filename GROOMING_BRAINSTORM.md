@@ -124,6 +124,12 @@ ungroomed and turns to moguls and ice, which guests notice.
   (`syncTrailLooks`, every 0.5 s): `CORD`, `POWDER_TEX` or `BUMPS_TEX` by surface, and `CORD` once a groomer has finished
   it (`today.gplan.done`). Garage label: "N out grooming", never Closed; left out of the report's Operations list.
   Scenario 265. Not done: groomers drive straight between trails (through trees), and don't avoid skiers.
+- **Grooming in the day (Phil, Dec 2):** `dayGroomTick()` (from `simStep` once a game minute while open): a closed trail
+  with Groom on that `needsGroom` gets the free groomer that reaches it and can be home before `DAY_CLOSE`; jobs in
+  `today.dayGroom.jobs` ({ t, c: { B, i }, e, passes, from, to, leave, arrive, end, back: home trip }), drawn with
+  `catAt({ jobs: [j, j.back] })`. Done: `t.gn`, bumps 0, no ice, `updateTrailSnow`, a toast with Reopen. Reopened early:
+  called off (`cut`), the groomer turns for home. Paid at `GROOM_HOUR` for the whole trip (`dayCost`), into
+  `today.exp.grooming`. Trail card: `dayGroomText`. Report: `r.dayGroom` note. Scenario 266.
 
 ## 6. Releases
 - **First release (big):** the garage in 3 sizes, groomers, reach, nightly capacity and order of priority,

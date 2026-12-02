@@ -9774,7 +9774,8 @@ function updateLabels() {
         else if (B.type === 'rental' || B.type === 'restroom' || B.type === 'hrest') { const pl = B.type === 'rental' ? 'rent' : 'rr'; cnt = B.q[pl].length ? `<b>${B.q[pl].length * AGENT}</b> in line` : ''; }
         else if (B.type === 'school') cnt = B.used.lesson ? `<b>${B.used.lesson * AGENT}</b> in lessons` : '';
         else if (B.type === 'patrol') { const out = B.crew.filter((c) => c.st !== 'idle').length; cnt = out ? `<b>${out}</b> on calls` : ''; }
-        else if (B.type === 'garage' && today && today.gplan) { const out = today.gplan.cats.filter((c) => c.B === B && c.jobs.length && c.jobs[0].leave <= state.time).length; cnt = out ? `<b>${out}</b> out grooming` : ''; }
+        else if (B.type === 'garage') { const out = today && today.gplan ? today.gplan.cats.filter((c) => c.B === B && c.jobs.length && c.jobs[0].leave <= state.time).length
+          : Array.from({ length: B.cats || 0 }, (_, i) => dayJob(B, i, state.time)).filter(Boolean).length; cnt = out ? `<b>${out}</b> out grooming` : ''; }
       }
       const shut = open && B.type !== 'garage' && !bldOpenNow(B); // a garage has no opening hours
       if (overlay.profit && bldProfit(B) != null && !profitHide.has(B.type)) cnt = `<span class="${bldProfit(B) < 0 ? 'neg' : ''}">${signedMoney(bldProfit(B))}</span> last day`;
@@ -14158,6 +14159,7 @@ function styleLot() {
 function simStep(dt) {
   xBases = null; xRoutes = null; xStep = true; simTick++;
   try { simRun(dt); } finally { xBases = null; xRoutes = null; xStep = false; }
+  if (GROOM_ON && state.phase === 'open') dayGroomTick();
   if (today && today.diaries && state.phase === 'open') diaryTick();
 }
 function simRun(dt) {
@@ -14363,7 +14365,7 @@ function endDay() {
     liftWaits: Object.fromEntries(world.lifts.filter((L) => (today.liftRiders[L.id] || 0) >= 10).map((L) => [L.id, Math.round(today.liftWait[L.id] / today.liftRiders[L.id] * 10) / 10])), // for Upgrade lift
     liftTypes: Object.fromEntries(world.lifts.map((L) => [L.id, L.type])),
     full: !!today.full, day: today.day, guests: today.guests, passGuests: today.passGuests, passesSold: today.passesSold || 0, turnedAway: today.turnedAway, peak: today.peak,
-    rev: { ...today.rev, refunds: today.refunds }, refunded: today.refunded, groom: today.groom || undefined, bumpy: today.bumpy || undefined, pmHolds: today.pmHolds, exp: { lifts: Math.round(today.exp.lifts), grooming: today.exp.grooming, park: today.exp.park || 0, staff: today.exp.staff, upkeep: today.exp.upkeep, parking: today.exp.parking, shuttles: today.exp.shuttles || 0, claims: today.exp.claims, cogs: today.exp.cogs, snowmaking: today.exp.snowmaking || 0, interest: today.exp.interest || 0, overhead: today.exp.overhead || 0, lease: today.exp.lease || 0, investor: today.exp.investor, apres: today.exp.apres || 0, night: today.exp.night || 0 },
+    rev: { ...today.rev, refunds: today.refunds }, refunded: today.refunded, groom: today.groom || undefined, bumpy: today.bumpy || undefined, dayGroom: today.dayGroom && today.dayGroom.cost ? { n: today.dayGroom.n, names: (today.dayGroom.names || []).slice(0, 5), cost: today.dayGroom.cost } : undefined, pmHolds: today.pmHolds, exp: { lifts: Math.round(today.exp.lifts), grooming: today.exp.grooming, park: today.exp.park || 0, staff: today.exp.staff, upkeep: today.exp.upkeep, parking: today.exp.parking, shuttles: today.exp.shuttles || 0, claims: today.exp.claims, cogs: today.exp.cogs, snowmaking: today.exp.snowmaking || 0, interest: today.exp.interest || 0, overhead: today.exp.overhead || 0, lease: today.exp.lease || 0, investor: today.exp.investor, apres: today.exp.apres || 0, night: today.exp.night || 0 },
     payroll: { other: costs.other, patrol: costs.patrol },
     ops: opsReport(ops, claims, repHit), baseBare: !!today.baseBare, baseDepth: today.baseDepth, hubMud: today.hubMud ? Object.entries(today.hubMud).map(([id, n]) => { const A = areaById(+id); return [A ? A.name : 'A guest area', n, A ? A.id : 0]; }) : undefined,
     wx: today.wx, holds: today.holds, trailsOpen: realTrails().filter((t) => t.open && t.snowOk !== false).length, // the day's trails, not just the lit ones still open at night (Adum888) trailsTotal: realTrails().length, base: avgBase(),
@@ -21024,11 +21026,15 @@ function groomTonightHtml() {
 // On a trail's card: will the groomers get to it tonight?
 function groomTrailText(t) {
   if (!t.groomed) return 'Left ungroomed: powder after storms, moguls later';
+  const day = state.phase === 'open' && !t.open && dayGroomText(t);
+  if (day) return day;
   const P = planGrooming(), m = P.miss.find((x) => x.t === t);
   return m ? `Not tonight: ${MISS_WORD[m.why]}` : P.jobs.some((j) => j.t === t) ? `Groomed tonight by your groomers${t.gn === false ? ' (not last night)' : ''}` : 'Groomed when it’s open';
 }
 // The day report: what the groomers did last night.
 function groomNotes(r, note) {
+  const dg = r.dayGroom;
+  if (dg) note(2, dg.n ? `During the day your groomers groomed ${plural(dg.n, 'closed trail')} (${dg.names.map((n) => `<b>${esc(n)}</b>`).join(', ')}), for ${money(dg.cost)}.` : `Your groomers went out in the day, but every trail was reopened before they finished (${money(dg.cost)}).`);
   const g = r.groom; if (!g) return;
   if (!g.cats) { note(4, '<b>No groomers last night</b>, so none of your trails was groomed. Build a groomer garage (Build › Services) and buy groomers on its card.'); return; }
   const bumpy = Object.entries(r.bumpy || {}).sort((a, b) => b[1] - a[1]), names = (ids) => ids.map(([id]) => (realTrails().find((t) => t.id === +id) || {}).name).filter(Boolean);
@@ -21063,7 +21069,8 @@ function catAt(c, T) {
   let job = null;
   for (const j of c.jobs) { if (T < j.leave) break; job = j; if (T < j.end) break; }
   if (!job) return null;
-  const n = job.t ? job.t.samples.length : 0, dest = job.A ? job.at : job.t.samples[job.e ? n - 1 : 0];
+  const n = job.t ? job.t.samples.length : 0, dest = job.home ? job.to : job.A ? job.at : job.t.samples[job.e ? n - 1 : 0];
+  if (T >= job.end && job.home) return null; // back at the garage
   if (T >= job.end) return { x: job.to.x, z: job.to.z, dx: job.to.x - job.from.x, dz: job.to.z - job.from.z, idle: true };
   if (T < job.arrive) { const f = (T - job.leave) / Math.max(1e-6, job.arrive - job.leave); return { x: lerp(job.from.x, dest.x, f), z: lerp(job.from.z, dest.z, f), dx: dest.x - job.from.x, dz: dest.z - job.from.z }; }
   if (job.A) { const a = (T - job.arrive) / 4; return { x: job.at.x + Math.cos(a) * 1.4, z: job.at.z + Math.sin(a) * 1.4, dx: -Math.sin(a), dz: Math.cos(a) }; } // round and round a learning area
@@ -21073,6 +21080,7 @@ function catAt(c, T) {
   const dx = B.x - A.x, dz = B.z - A.z, L = Math.hypot(dx, dz) || 1, off = ((i + 0.5) / job.passes * 2 - 1) * sampleHW(t, A) * 0.6;
   return { x: lerp(A.x, B.x, w) - dz / L * off, z: lerp(A.z, B.z, w) + dx / L * off, dx: fwd ? dx : -dx, dz: fwd ? dz : -dz };
 }
+const dayJob = (B, i, T) => state.phase === 'open' && today && today.dayGroom && today.dayGroom.jobs.find((j) => j.c.B === B && j.c.i === i && T >= j.leave && T < j.back.end);
 function drawGroomers() {
   if (!GROOM_ON) return;
   const live = state.phase === 'open' && today && state.time >= DAY_CLOSE && !visiting;
@@ -21087,7 +21095,8 @@ function drawGroomers() {
   while (catGroup.children.length > spots.length) catGroup.remove(catGroup.children[catGroup.children.length - 1]);
   let moving = false;
   spots.forEach(({ B, i, L }, n) => {
-    const m = catGroup.children[n], c = P && P.cats.find((q) => q.B === B && q.i === i), at = c && catAt(c, T);
+    const m = catGroup.children[n], c = P && P.cats.find((q) => q.B === B && q.i === i), dj = !P && dayJob(B, i, T);
+    const at = c ? catAt(c, T) : dj ? catAt({ jobs: [dj, dj.back] }, T) : null;
     if (P && c) for (const j of c.jobs) if (j.t && j.end <= T) P.done.add(j.t.id);
     m.getObjectByName('pool').visible = !!at && !at.idle;
     if (!at) { // parked in front of its door; past the doors, inside
@@ -21132,6 +21141,67 @@ function trailLook(t) {
 function syncTrailLooks() {
   if (!GROOM_ON) return;
   for (const t of realTrails()) { const m = t.mesh && t.mesh.material, tex = trailLook(t); if (m && m.map !== tex) m.map = tex; }
+}
+/* Grooming in the day (GROOM_ON, Phil's idea): close a trail while the resort is open and a free groomer that reaches it
+   drives out, grooms it and drives home. Only a job it can finish and be home from before the lifts close is started,
+   so the night's work still starts from the garage. Reopen the trail before it's done and the groomer heads home; you
+   pay for its hours either way, at GROOM_HOUR. today.dayGroom = { jobs, min, n, cost }. */
+const needsGroom = (t) => !['groomed', 'packed', 'firm'].includes(t.surface) || (t.bumps || 0) > 0.5 || !!t.icy;
+const dayCost = (j) => Math.round((j.back.end - j.leave) / 60 * GROOM_HOUR / 10) * 10;
+function dayGroomTick() {
+  if (!today || state.phase !== 'open') return;
+  const D = today.dayGroom || (today.dayGroom = { jobs: [], min: -1, n: 0, cost: 0 }), T = state.time;
+  if (Math.floor(T) === D.min) return; // once a game minute
+  D.min = Math.floor(T);
+  for (const j of D.jobs) {
+    if (j.paid) continue;
+    if (j.t.open && T < j.end) { // reopened before it was done: the groomer turns for home from where it is
+      const at = catAt({ jobs: [j] }, T) || j.from, exit = j.back.to;
+      Object.assign(j, { end: T, to: { x: at.x, z: at.z }, cut: true });
+      Object.assign(j.back, { from: j.to, leave: T, arrive: T + Math.hypot(at.x - exit.x, at.z - exit.z) * 1.3 / GROOM_SPEED * 60 }); j.back.end = j.back.arrive;
+    }
+    if (T >= j.end) {
+      j.paid = true;
+      const cost = dayCost(j); state.cash -= cost; today.exp.grooming = (today.exp.grooming || 0) + cost; D.cost += cost;
+      if (!j.cut) {
+        const t = j.t; t.gn = true; t.bumps = 0; t.icy = false; updateTrailSnow(t, todayWx()); D.n++; (D.names || (D.names = [])).push(t.name);
+        toast(`${t.name} is groomed and ready to reopen.`, false, { label: 'Reopen', fn: () => { if (state.phase === 'open' && !t.open) setOpen('trail', t, true); } });
+        labelsDirty = true; if (selected && selected.obj === t) renderSheet();
+      }
+    }
+  }
+  if (T >= DAY_CLOSE) return;
+  const fleet = [];
+  for (const B of world.buildings) if (B.type === 'garage' && B.cats) {
+    const reach = garageReach(B), at = garageExit(B);
+    for (let i = 0; i < Math.min(B.cats, bspec(B).bays); i++) if (!D.jobs.some((j) => j.c.B === B && j.c.i === i && T < j.back.end)) fleet.push({ B, i, reach, at });
+  }
+  if (!fleet.length) return;
+  const want = realTrails().filter((t) => !t.open && t.groomed && t.snowOk !== false && needsGroom(t) && !D.jobs.some((j) => j.t === t && (!j.paid || !j.cut)))
+    .sort((a, b) => groomRank(a) - groomRank(b));
+  for (const t of want) {
+    const ends = [t.samples[0], t.samples[t.samples.length - 1]], passes = clamp(Math.round(widthFactor(t) * 2), 1, 4), work = groomArea(t) / GROOM_RATE * 60;
+    const drive = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) * 1.3 / GROOM_SPEED * 60;
+    let best = null;
+    for (const c of fleet) {
+      if (!c.reach.has(t.id)) continue;
+      const e = drive(c.at, ends[0]) <= drive(c.at, ends[1]) ? 0 : 1, to = ends[passes % 2 ? 1 - e : e], home = T + drive(c.at, ends[e]) + work + drive(to, c.at);
+      if (home <= DAY_CLOSE && (!best || home < best.home)) best = { c, e, to, home };
+    }
+    if (!best) continue;
+    const c = best.c, arrive = T + drive(c.at, ends[best.e]), end = arrive + work;
+    D.jobs.push({ t, c: { B: c.B, i: c.i }, e: best.e, passes, from: c.at, to: best.to, leave: T, arrive, end, back: { home: true, from: best.to, to: c.at, leave: end, arrive: best.home, end: best.home } });
+    fleet.splice(fleet.indexOf(c), 1);
+    if (!fleet.length) break;
+  }
+}
+// A closed trail's grooming today, for its card.
+function dayGroomText(t) {
+  const j = today && today.dayGroom && today.dayGroom.jobs.find((x) => x.t === t && !x.cut);
+  if (j && !j.paid) return state.time < j.arrive ? `Closed: a groomer is on its way, done about ${clockLabel(j.end)}` : `Closed: being groomed, done about ${clockLabel(j.end)}`;
+  if (j) return 'Groomed today: ready to reopen';
+  if (!t.groomed || state.time >= DAY_CLOSE) return null;
+  return needsGroom(t) ? 'Closed: a groomer comes out when one that reaches it is free and can finish before the lifts close' : null;
 }
 function setPatrolStaff(B, delta) {
   if (!B || B.type !== 'patrol' || visiting || !shut() || ![-1, 1].includes(delta)) return;
