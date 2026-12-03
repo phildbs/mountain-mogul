@@ -13198,9 +13198,11 @@ function stranded(g) {
 }
 // Arrived at the other base: on with the plan.
 function crossDone(g) {
-  const n = g.xNext || { k: 'base' }, fin = g.xFinal; g.xNext = null; g.xZone = null; g.xFinal = undefined;
+  const n = g.xNext || { k: 'base' }, fin = g.xFinal ?? g.xZone; g.xNext = null; g.xZone = null; g.xFinal = undefined;
   today.crossings = (today.crossings || 0) + AGENT;
-  if (fin != null && fin !== baseOf(g)) return crossTo(g, fin, n); // on to the next base
+  // on to the next base, or on from a base they didn't mean to end up at (not round and round: a few tries)
+  if (fin != null && fin !== baseOf(g) && (g.xTries = (g.xTries || 0) + 1) <= 4) return crossTo(g, fin, n);
+  g.xTries = 0;
   if (n.k === 'car') return goCar(g);
   if (n.k === 'queue') { const L = liftById(n.lid); if (L && canRide(L, g)) return goQueue(g, L, 'walk'); }
   baseDecision(g);
@@ -13261,15 +13263,23 @@ function loopPath(a, b) {
   }
   return [a.stop, ...(a.bayIn ? [a.bayIn] : []), a.approach, ...road, b.approach, ...(b.bayIn ? [b.bayIn] : []), b.stop];
 }
-// At a stop: riders get off, and whoever is waiting here for the other base gets on.
+// At a stop: riders get off, and whoever is waiting here for the base this bus goes to next gets on. With three bases,
+// everyone got on whichever bus came: guests for the next base along rode to the far one, then walked back over the
+// mountain to their lift (Sunrise Creek, Ridgeback, Dec 3).
 function loopArrive(b) {
   const st = bldById(b.stn);
   for (const id of b.riders) { const g = gById.get(id); if (!g) continue; g.x = st ? st.door.x + (Math.random() - 0.5) * 1.6 : g.x; g.z = st ? st.door.z + (Math.random() - 0.5) * 0.4 : g.z; g.st = 'walk'; g.tx = g.x; g.tz = g.z; g.then = null; crossDone(g); }
   b.riders = [];
+  // On to the base most of the guests waiting here want (the way it came, if as many want that), and only they get on.
+  let next = bldById(b.to), zn = next ? baseOf(next.door) : null;
+  const want = new Map(); for (const g of guests) if (g.st === 'xbq' && g.stn === b.stn) want.set(g.xZone, (want.get(g.xZone) || 0) + 1);
+  let top = want.get(zn) || 0;
+  for (const [z, n] of want) if (n > top && zoneStations(z).length) { top = n; zn = z; }
+  if (st && zn != null && (!next || baseOf(next.door) !== zn)) { next = zoneStations(zn).sort((p, q) => distXZ(p.door, st.door) - distXZ(q.door, st.door))[0]; if (next) b.to = next.id; }
   let seats = LOOP_SEATS / AGENT;
   for (const g of guests) {
     if (!seats) break;
-    if (g.st !== 'xbq' || g.stn !== b.stn) continue;
+    if (g.st !== 'xbq' || g.stn !== b.stn || (zn != null && g.xZone !== zn)) continue;
     const wait = state.time - g.qSince; if (wait > g.pat + 6) { g.sat -= Math.min(12, (wait - g.pat - 6) * 0.5); thought(g, `Waited ${Math.round(wait)} minutes for the base shuttle.`); }
     g.st = 'xbus'; b.riders.push(g.id); seats--;
   }
@@ -20490,7 +20500,7 @@ function busStep(dt) {
           const first = loopNext(b), S = first && bldById(first.stn), T = S && loopDest(first, S);
           if (!S || !T) { b.st = 'gone'; continue; }
           if (S !== here) { b.path = loopPath(here, S); b.len = pathLen(b.path); b.pd = 0; b.st = 'in'; b.stn = S.id; b.to = T.id; b.legs++; continue; }
-          loopArrive(b); b.to = T.id; // they came up to this stop while the bus stood here
+          b.to = T.id; loopArrive(b); // they came up to this stop while the bus stood here
         }
         b.path = loopPath(here, bldById(b.to)); b.len = pathLen(b.path); b.pd = 0; b.st = 'in'; [b.stn, b.to] = [b.to, b.stn]; b.legs++;
       }
