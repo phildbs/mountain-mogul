@@ -3,6 +3,7 @@
 // back. Level 1 uses the learning area's carpet, Level 3 a chairlift with a blue run. Private lessons take one strong
 // skier and an instructor on a tour, lift to lift. Instructors can be hired on the school's card. Classes survive a
 // mid-day reload, the uniform can be changed, and a lesson from an older mid-day save (no class) still draws in the yard.
+// A learning area or carpet can be kept for lessons only; ski school decor makes lessons more fun.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url);
@@ -101,6 +102,37 @@ export default async function ({ browser, url }) {
   eq([hired.n, hired.up - hire.up, hired.slots > hire.slots, hired.text], [10, 400, true, true], 'hiring two more costs $400 a day and takes more students');
   await g.ev(`select(null)`);
 
+  // Lessons only: the learning area kept for classes. Guests on their own stop riding its carpet; classes still do.
+  const lo = await g.ev(`(() => { const A = world.areas[0], C = world.lifts.find((l) => l.type === 'carpet'); select({ kind: 'area', obj: A });
+    return { sw: !!$('sheet').querySelector('[data-action=areaLessons]'), before: lessonsOnly(C) }; })()`);
+  eq(lo, { sw: true, before: false }, 'a learning area has a Lessons only switch, off to start');
+  await g.click('[data-action=areaLessons]');
+  const lo2 = await g.ev(`(() => { const A = world.areas[0], C = world.lifts.find((l) => l.type === 'carpet'), g0 = { ab: 0, first: true };
+    return { on: !!A.lessons, only: lessonsOnly(C), ride: canRide(C, g0), pub: publicLearning(), route: !!classRoute(world.buildings.find((o) => o.type === 'school'), 1) }; })()`);
+  eq(lo2, { on: true, only: true, ride: false, pub: false, route: true }, 'its carpet is then for classes only, and Level 1 classes still use it');
+  const solo = await g.ev(`(() => { const C = world.lifts.find((l) => l.type === 'carpet'), t = state.time + 20; let n = 0, bad = 0;
+    while (state.phase === 'open' && state.time < t && n < 90000) { simStep(1.5); n++; if (state.time > t - 10) bad += C.queue.length + C.riders.reduce((a, r) => a + r.length, 0); }
+    return bad; })()`);
+  eq(solo, 0, 'once those already in line have ridden, nobody on their own lines up for or rides the carpet');
+  await g.click('[data-action=areaLessons]'); await g.ev(`select(null)`);
+  // the Who rides it choice on a carpet
+  await g.ev(`select({ kind: 'lift', obj: world.lifts.find((l) => l.type === 'carpet') })`);
+  await g.click('[data-action=liftWho][data-v=lessons]');
+  eq(await g.ev(`(() => { const C = world.lifts.find((l) => l.type === 'carpet'); return [!!C.lessons, !C.learn, lessonsOnly(C)]; })()`), [true, true, true], 'Lessons only on a carpet');
+  await g.click('[data-action=liftWho][data-v=all]'); await g.ev(`select(null)`);
+
+  // ski school decor: each kind near the school makes lessons more fun, up to 3
+  const fun = await g.ev(`(() => { const S = world.buildings.find((o) => o.type === 'school'), f0 = learnFun(S), keep = state.cash, out = [];
+    for (const type of ['cutout', 'cones', 'pizza', 'meet']) for (let r = 4; r < 20; r += 0.5) { let done = false;
+      for (let a = 0; a < 16 && !done; a++) { const x = S.door.x + Math.cos(a / 16 * 6.283) * r, z = S.door.z + Math.sin(a / 16 * 6.283) * r, b = evalBuilding(type, x, z, 0);
+        if (b && !(b.problems || []).length) { commitBuilding(b, type, x, z, 0); out.push(type); done = true; } }
+      if (done) break; }
+    state.cash = keep; return { f0, f1: learnFun(S), out, card: (() => { select({ kind: 'bld', obj: world.buildings.find((o) => o.type === 'cutout') }); return /Animal/.test($('sheet').textContent); })() }; })()`);
+  eq([fun.f0, fun.f1, fun.out.length, fun.card], [0, 3, 4, true], 'four kinds of ski school decor by the school: lessons more fun, capped at 3; a cutout picks its animal');
+  await g.click('[data-action=bulbHue][data-v="2"]');
+  eq(await g.ev(`world.buildings.find((o) => o.type === 'cutout').hue`), 2, 'the cutout becomes a moose');
+  await g.ev(`select(null)`);
+
   // an older save's lesson (no class) stays in the yard; drawing a frame with classes runs
   const old = await g.ev(`(() => { drawPeople(); const o = guests.find((x) => x.st === 'lesson'); if (!o) return true; const keep = o.cls; o.cls = undefined; const S = bldById(o.bid), p = guestPos(o); o.cls = keep;
     return Math.hypot(p.x - S.x, p.z - S.z) < 6; })()`);
@@ -129,7 +161,9 @@ export default async function ({ browser, url }) {
   await g.ev(`(() => { const b = document.querySelector('#rpNext'); if (b) b.click(); })()`);
   await g.ev(`saveNow()`); await g.page.reload(); await g.reloaded();
   await g.ev(`$('startBtn').click()`); await g.wait(400);
-  eq(await g.ev(`[instructorLook().jc, instructorLook().hc, world.lifts.find((l) => l.type !== 'carpet').lane, instructors(world.buildings.find((o) => o.type === 'school'))]`), [0x2a62c9, 0xf2f2f2, true, 10], 'the uniform, the lane and the instructors survive a reload');
+  eq(await g.ev(`[instructorLook().jc, instructorLook().hc, world.lifts.find((l) => l.type !== 'carpet').lane, instructors(world.buildings.find((o) => o.type === 'school')), world.buildings.find((o) => o.type === 'cutout').hue]`), [0x2a62c9, 0xf2f2f2, true, 10, 2], 'the uniform, the lane, the instructors and the moose survive a reload');
+  // the extra large brush shows only for learning areas
+  eq(await g.ev(`(() => { setTool('clear'); state.landMode = 'area'; syncSizes(); const a = !$('sizeXL').hidden; state.landMode = 'trees'; syncSizes(); const b = $('sizeXL').hidden; setTool('explore'); return [a, b]; })()`), [true, true], 'an extra large brush for learning areas only');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
 

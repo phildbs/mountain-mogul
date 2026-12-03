@@ -13,12 +13,12 @@ export default async function ({ browser, url }) {
   eq(ok, true, 'a learning area and its carpet were built');
   // the switch on the carpet's panel, and none on a chairlift
   await g.ev(`select({ kind: 'lift', obj: world.lifts.find((L) => L.type === 'carpet') })`);
-  eq(await g.ev(`$('sheet').querySelector('[data-action=learnLift]').getAttribute('aria-checked')`), 'false', 'a carpet has a Learners only switch, off to start');
-  await g.click('[data-action=learnLift]');
-  eq(await g.ev(`[world.lifts.find((L) => L.type === 'carpet').learn, $('sheet').querySelector('[data-action=learnLift]').getAttribute('aria-checked'), /learners only/.test($('sheet').textContent)]`),
-    [true, 'true', true], 'switching it on keeps the carpet for learners, and the panel says so');
+  eq(await g.ev(`$('sheet').querySelector('[data-action=liftWho][data-v=all]').getAttribute('aria-pressed')`), 'true', 'a carpet has a Who rides it choice, Everyone to start');
+  await g.click('[data-action=liftWho][data-v=learn]');
+  eq(await g.ev(`[world.lifts.find((L) => L.type === 'carpet').learn, $('sheet').querySelector('[data-action=liftWho][data-v=learn]').getAttribute('aria-pressed'), /Only beginners ride it/.test($('sheet').textContent)]`),
+    [true, 'true', true], 'choosing Beginners keeps the carpet for learners, and the panel says so');
   await g.ev(`select({ kind: 'lift', obj: world.lifts.find((L) => L.type !== 'carpet') })`);
-  eq(await g.ev(`!!$('sheet').querySelector('[data-action=learnLift]')`), false, 'a chairlift has no such switch');
+  eq(await g.ev(`!!$('sheet').querySelector('[data-action=liftWho]')`), false, 'a chairlift has no such choice');
   // it survives a reload
   await g.ev(`select(null); saveNow()`); await g.page.reload(); await g.reloaded();
   await g.ev(`$('startBtn').click()`); await g.wait(400);
