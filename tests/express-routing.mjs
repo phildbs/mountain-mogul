@@ -8,7 +8,7 @@ const types=runInNewContext(src.slice(src.indexOf('const LIFT_TYPES ='),src.inde
 const noop=()=>{};
 const world={lifts:[],trails:[],buildings:[],areas:[]};
 const state={started:false,phase:'open',time:600};
-const ctx={world,state,netGen:0,STATION_R:6,TRANSFER_R:22,PACE:4,SLOW:{speed:0.65},
+const ctx={world,state,netGen:0,hubNear:new WeakMap(),hubNearGen:-1,startHubs:new WeakMap(),startHubsGen:-1,STATION_R:6,TRANSFER_R:22,PACE:4,SLOW:{speed:0.65},
  LIFT_TYPES:types,
  distXZ:(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),trueY:()=>0,inProperty:()=>true,lerp:(a,b,f)=>a+(b-a)*f,
  isVillage:()=>false,isBase:p=>p.z>50,TRAIL_WIDTHS:{medium:{hw:2}},trailHW:t=>2,sampleHW:()=>2,
@@ -18,7 +18,7 @@ const ctx={world,state,netGen:0,STATION_R:6,TRANSFER_R:22,PACE:4,SLOW:{speed:0.6
  liftWait:L=>(L.queue.length+L.incoming)/10,liftMode:L=>L.mode||'normal',
  todayWx:()=>({hi:35}),trailFit:t=>t.fit,lotCount:()=>1,baseCount:()=>1,baseOf:()=>0,crossCost:()=>Infinity,crossSites:()=>({base:world.lifts.filter(L=>L.fromBase).map(L=>({L,z:0}))}),cars:[],stalls:[],
 };
-const funcs=['liftTransferMode','liftTrailMode','trailNear','dryEnd','connAt','flowSets','computeNetwork','vTrail','vRest','vEnd','vLift','vBase','hubStations','cacheHubs','refreshHubEdges','hubFlood','hubDistance','hubChoices','vHub','midParts','exitsV','vkOf'];
+const funcs=['liftTransferMode','liftTrailMode','trailNear','dryEnd','connAt','flowSets','computeNetwork','vTrail','vRest','vEnd','vLift','vBase','vBaseNow','hubFrom','startHub','hubStations','cacheHubs','refreshHubEdges','hubFlood','hubDistance','hubChoices','vHub','midParts','exitsV','vkOf'];
 // Expressions shared with the game (the prior build has no ride-time helper).
 const transfer=src.match(/^const liftTransferCost = .*;$/m)[0];
 const ride=src.match(/^const liftRideMinutes = .*;$/m)?.[0]||'';

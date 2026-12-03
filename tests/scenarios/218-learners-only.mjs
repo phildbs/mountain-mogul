@@ -31,7 +31,7 @@ export default async function ({ browser, url }) {
   eq([d.phase, d.others], ['report', 0], 'no stronger skier lines up for a learners-only carpet');
   assert(d.mine > 0 && d.learners > 0, `beginners still ride it and lap the learning area (${d.mine}, ${d.learners})`);
   // with every other lift stopped, skiers who'd take the carpet anyway are turned away only while the switch is on
-  const pick = await g.ev(`(() => { nextDay(); openDay(); for (let i = 0; i < 2000 && guests.filter((q) => q.ab >= 2).length < 20; i++) simStep(1.5);
+  const pick = await g.ev(`(() => { nextDay(); openDay(); for (let i = 0; i < 5000 && guests.filter((q) => q.ab >= 2).length < 20; i++) simStep(1.5); // a slow morning can bring only a handful in the first hour (3 and 4 on GitHub, Dec 3)
     const C = world.lifts.find((L) => L.type === 'carpet'); for (const L of world.lifts) if (L !== C) L.open = false;
     const strong = guests.filter((q) => q.ab >= 2).slice(0, 20), out = {};
     for (const on of [false, true]) {
