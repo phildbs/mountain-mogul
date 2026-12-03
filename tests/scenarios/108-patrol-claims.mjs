@@ -50,5 +50,10 @@ export default async function({browser,url}) {
     return {newRecords:before,claims:state.lastReport.exp.claims};
   })()`);
   eq(old,{newRecords:0,claims:0},'old towing save never invents a late rescue or second missed-rescue claim');
+  // The report spells out the shortfall (Whistle Pines, Dec 3: 2 patrollers, 139 injured, claims up to $400k).
+  const short=await g.ev(`[patrolShortfall({timely:24,delayed:15,unhelped:100,crew:2,huts:1,clinic:false},139),patrolShortfall({timely:10,delayed:2,unhelped:4,crew:2,huts:1,clinic:true},16),patrolShortfall({timely:1,delayed:0,unhelped:3},4)]`);
+  eq(short[0],'Your 2 patrollers reached 39 of 139 injured guests; 100 got down on their own. That’s about 6 more patrollers, and a hut holds 6: add 4 and build another hut near your busiest trails. A first-aid clinic would halve the chance of a claim.','a big shortfall: how many more, and another hut');
+  eq(short[1],'Your 2 patrollers reached 12 of 16 injured guests; 4 got down on their own. About 1 more patroller would have reached them all: select a patrol hut overnight to add them, at $425 a day each.','a small one: add patrollers to the hut');
+  eq(short[2],'','an older report without a headcount says nothing more');
   eq(g.errors,[],'no page errors');await g.page.close();
 }

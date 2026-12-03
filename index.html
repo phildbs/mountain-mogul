@@ -16010,7 +16010,7 @@ const patrolOverride = (P) => P && Number.isFinite(P.patrolCount) ? clamp(Math.f
 const patrolPlan = () => state.phase === 'open' ? runOps : opsState().plans[planFor(state.day)];
 const patrolTeamSize = (B, P = patrolPlan()) => patrolOverride(P) ?? patrolSize(B);
 const patrolDuty = (B) => bldModeIn(patrolPlan() || blankPlan(), B) === 'closed' ? 0 : patrolTeamSize(B);
-const PATROL_HUT_DAY = 100, PATROLLER_DAY = 425;
+const PATROL_HUT_DAY = 100, PATROLLER_DAY = 425, PATROL_MAX = 6; // a hut holds 1 to 6 patrollers
 const patrolWages = (B, P = patrolPlan()) => B.type === 'patrol' && bldModeIn(P || blankPlan(), B) !== 'closed' ? PATROLLER_DAY * patrolTeamSize(B, P) : 0;
 const patrolDailyCost = (B, P = patrolPlan()) => PATROL_HUT_DAY + patrolWages(B, P);
 const bspec = (b, P) => b.type === 'bike' ? { ...BTYPES.bike, upkeep: b.pts ? bikeCrewCost(b) : 0 } : isChain(b.type) && b.pts ? { ...BTYPES[b.type], upkeep: BTYPES[b.type].upkeep * b.pts.length }
@@ -19948,7 +19948,8 @@ function patrolClaimReview(ops) {
   const rescues = today.rescues || [], review = { timely: 0, delayed: 0, unhelped: Math.max(0, (today.unhelped || 0) - (today.claimExemptMissed || 0)), grace: RESCUE_GRACE, unhelpedClaims: 0, delayedClaims: 0 };
   for (const r of rescues) if (!r.unhelped) review[r.wait > RESCUE_GRACE ? 'delayed' : 'timely']++;
   if (!hasBld('patrol')) return review; // keep existing starter-resort grace before its first hut
-  const open = world.buildings.some(B => B.type === 'patrol' && ops.bld[B.id] !== 'closed');
+  const huts = world.buildings.filter((B) => B.type === 'patrol' && ops.bld[B.id] !== 'closed'), open = huts.length > 0;
+  review.crew = huts.reduce((a, B) => a + patrolTeamSize(B), 0); review.huts = huts.length; review.clinic = hasBld('clinic'); // for the report's shortfall
   const base = (open ? 0.12 : 0.25) * (hasBld('clinic') ? 0.5 : 1);
   // The aggregate includes missed rescues recorded by older mid-day saves.
   for (let i = 0; i < review.unhelped; i++) if (Math.random() < base) review.unhelpedClaims++;
@@ -26177,6 +26178,21 @@ function opsReportHtml(r) {
       ${visiting || rpPast ? '' : `<button class="link" id="rpPlan">Adjust the plan for tomorrow</button>`}
     </div>`;
 }
+// How far the patrol fell short, in plain words: "Your 2 patrollers reached 39 of 139 injured guests…" and roughly
+// how many more would have reached them all, going by how many each reached today (Whistle Pines: 2 patrollers,
+// 140 injured a day, claims up to $400k; the report only said to check the huts). Older reports have no crew count.
+function patrolShortfall(q, inj) {
+  if (!q || !q.crew || !q.unhelped) return '';
+  const reached = (q.timely || 0) + (q.delayed || 0), all = Math.max(inj || 0, reached + q.unhelped);
+  let s = `Your ${plural(q.crew, 'patroller')} reached ${reached} of ${all} injured guests; ${q.unhelped} got down on their own.`;
+  if (reached) {
+    const more = Math.max(1, Math.ceil(all / (reached / q.crew)) - q.crew), room = q.huts * PATROL_MAX - q.crew;
+    s += more <= room ? ` About ${plural(more, 'more patroller')} would have reached them all: select a patrol hut overnight to add them, at ${money(PATROLLER_DAY)} a day each.`
+      : ` That’s about ${plural(more, 'more patroller')}, and ${q.huts === 1 ? 'a hut holds' : 'your huts hold'} ${q.huts * PATROL_MAX}${room > 0 ? `: add ${room} and` : ', so'} build another hut near your busiest trails.`;
+  }
+  if (!q.clinic) s += ' A first-aid clinic would halve the chance of a claim.';
+  return s;
+}
 // Report notes about the plan, most pressing first.
 function opsNotes(r) {
   const o = r.ops, out = [];
@@ -26186,8 +26202,8 @@ function opsNotes(r) {
     if (q && q.unhelpedClaims) why.push(`${q.unhelpedClaims} followed guests getting down without patrol help.`);
     if (q && q.delayedClaims) why.push(`${q.delayedClaims} followed waits longer than ${q.grace} minutes before patrol arrived.`);
     if (!q) why.push('This older report does not include a rescue-outcome breakdown.');
-    out.push(`<b class="neg">${o.claims === 1 ? 'An injured guest has' : `${o.claims} injured guests have`} filed a claim (${money(r.exp.claims)}).</b> ${why.join(' ')} An injury alone does not trigger a claim.`);
-  }
+    out.push(`<b class="neg">${o.claims === 1 ? 'An injured guest has' : `${o.claims} injured guests have`} filed a claim (${money(r.exp.claims)}).</b> ${why.join(' ')} An injury alone does not trigger a claim. ${patrolShortfall(q, r.injuries)}`);
+  } else if (r.rescueClaims && r.rescueClaims.unhelped >= 10) out.push(`<b>${r.rescueClaims.unhelped} injured guests got no patrol help.</b> ${patrolShortfall(r.rescueClaims, r.injuries)}`);
   if (o.lots.away) out.push(`<b>${o.lots.away} guests were turned away</b> with ${o.lots.total - o.lots.open} parking ${o.lots.total - o.lots.open === 1 ? (o.lots.mine ? 'lot' : 'section') : o.lots.mine ? 'lots' : 'sections'} closed. That’s about ${money(o.lots.away * ticketOn(r.day))} in tickets.`);
   if (o.letdown >= 4) out.push(`Guests noticed the cutbacks: satisfaction started ${o.letdown} points lower${o.dayKind === 'weekend' ? ', and weekend crowds expect the full resort' : ''}.`);
   else if (o.letdown < 0) out.push(`Guests loved the extra staff: satisfaction started ${-o.letdown} points higher.`);
@@ -26212,7 +26228,9 @@ function opsTips(r) {
     if (B.mode === 'open' && EATS.includes(B.type) && B.profit < 0 && !busy && B.visits < 60) tips.push([-B.profit, `${B.name} lost ${money(-B.profit)} serving ${B.visits} guests. Opening it for lunch only on ${plan} days would cut that.`]);
   }
   if (busy && o.letdown >= 6) tips.push([o.letdown * r.guests * 3, `Weekend guests were let down by the cutbacks. Run more of the resort in the ${plan} plan; reputation is worth more than the savings.`]);
-  if (o.claims) tips.push([r.exp.claims * 2, `Injury claims cost ${money(r.exp.claims)}. Check open patrol huts, headcounts and locations to reduce missed rescues and long waits.`]);
+  if (o.claims) { const q = r.rescueClaims, short = q && q.crew && q.unhelped && (q.timely || 0) + (q.delayed || 0);
+    tips.push([r.exp.claims * 2, short ? `Injury claims cost ${money(r.exp.claims)}, and ${q.unhelped} injured guests never saw a patroller. More patrollers cost ${money(PATROLLER_DAY)} a day each: select a patrol hut overnight.`
+      : `Injury claims cost ${money(r.exp.claims)}. Check open patrol huts, headcounts and locations to reduce missed rescues and long waits.`]); }
   return tips;
 }
 const VISIT_WORD = { food: 'Having lunch at', warm: 'Warming up at', dine: 'Dining at', apres: 'Enjoying après at', rr: 'Using the restrooms at', rent: 'Getting fitted at' };
@@ -29600,6 +29618,8 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.32.5', date: 'Dec 3, 2026', title: 'Day reports explain injury claims', small: true, items: [
+    'When injury claims are high, the day report now says how many injured guests your ski patrol reached, how many got down on their own, and about how many more patrollers it would take to reach them all, or whether you need another patrol hut.'] },
   { v: '4.32.4', date: 'Dec 3, 2026', title: 'Fewer long walks across the base', small: true, items: [
     'On a long base, guests no longer walk from one end to the other to reach a lift or a lodge when there’s a good one near them. A long walk now counts like time in a lift line, so they only make it when it’s worth it.'] },
   { v: '4.32.3', date: 'Dec 2, 2026', title: 'Guests keep out of the woods', small: true, items: [
