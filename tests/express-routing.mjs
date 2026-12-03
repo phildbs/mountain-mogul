@@ -14,7 +14,7 @@ const ctx={world,state,netGen:0,STATION_R:6,TRANSFER_R:22,PACE:4,SLOW:{speed:0.6
  isVillage:()=>false,isBase:p=>p.z>50,TRAIL_WIDTHS:{medium:{hw:2}},trailHW:t=>2,sampleHW:()=>2,
  syncAreaLines:noop,syncLinks:noop,condoHomes:noop,rebuildPads:noop,surfaceIndex:noop,refreshTrailMesh:noop,rebuildGuns:noop,rebuildLights:noop,drawTrailMap:noop,aimFlood:noop,faceTrail:noop,
  offers:()=>[],liftById:id=>world.lifts.find(L=>L.id===id),
- canLoad:L=>L.open&&!L.windHold,runnable:t=>t.open!==false,
+ canLoad:L=>L.open&&!L.windHold,runnable:t=>t.open!==false,lessonsOnly:L=>!!L.lessons,
  liftWait:L=>(L.queue.length+L.incoming)/10,liftMode:L=>L.mode||'normal',
  todayWx:()=>({hi:35}),trailFit:t=>t.fit,lotCount:()=>1,baseCount:()=>1,baseOf:()=>0,crossCost:()=>Infinity,crossSites:()=>({base:world.lifts.filter(L=>L.fromBase).map(L=>({L,z:0}))}),cars:[],stalls:[],
 };

@@ -110,10 +110,11 @@ export default async function ({ browser, url }) {
   const lo2 = await g.ev(`(() => { const A = world.areas[0], C = world.lifts.find((l) => l.type === 'carpet'), g0 = { ab: 0, first: true };
     return { on: !!A.lessons, only: lessonsOnly(C), ride: canRide(C, g0), pub: publicLearning(), route: !!classRoute(world.buildings.find((o) => o.type === 'school'), 1) }; })()`);
   eq(lo2, { on: true, only: true, ride: false, pub: false, route: true }, 'its carpet is then for classes only, and Level 1 classes still use it');
-  const solo = await g.ev(`(() => { const C = world.lifts.find((l) => l.type === 'carpet'), t = state.time + 20; let n = 0, bad = 0;
-    while (state.phase === 'open' && state.time < t && n < 90000) { simStep(1.5); n++; if (state.time > t - 10) bad += C.queue.length + C.riders.reduce((a, r) => a + r.length, 0); }
-    return bad; })()`);
-  eq(solo, 0, 'once those already in line have ridden, nobody on their own lines up for or rides the carpet');
+  const solo = await g.ev(`(() => { const C = world.lifts.find((l) => l.type === 'carpet'), t = state.time + 20, was = new Set([...C.queue.map((o) => o.id), ...C.riders.flat()]); let n = 0;
+    const late = new Set(); // anyone in its line or on it who wasn't already there when the switch went on
+    while (state.phase === 'open' && state.time < t && n < 90000) { simStep(1.5); n++; for (const id of [...C.queue.map((o) => o.id), ...C.riders.flat()]) if (!was.has(id)) late.add(id); }
+    return late.size; })()`);
+  eq(solo, 0, 'after the switch, nobody on their own joins the carpet’s line (those already in it ride up)');
   await g.click('[data-action=areaLessons]'); await g.ev(`select(null)`);
   // the Who rides it choice on a carpet
   await g.ev(`select({ kind: 'lift', obj: world.lifts.find((l) => l.type === 'carpet') })`);
