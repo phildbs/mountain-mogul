@@ -38,9 +38,9 @@ export default async function ({ browser, url }) {
     g1.svc = 'dine'; g1.bid = rest.id; g1.resume = { k: 'base' }; g1.st = 'bq'; g1.qT = state.time - 8; g1.pat = 14; g1.qLook = 0;
     rest.q.seat.push(g1);
     bldStep(rest);
-    return { left: !rest.q.seat.includes(g1), heading: g1.then && g1.then.k === 'bld' ? bldById(g1.then.bid).type : null, thought: g1.th[0] };
+    return { left: !rest.q.seat.includes(g1), heading: (() => { const t = g1.then && g1.then.k === 'bway' ? g1.then.next : g1.then; return t && t.k === 'bld' ? bldById(t.bid).type : null; })(), via: g1.then && g1.then.k, thought: g1.th[0] };
   })()`);
-  eq([sw.left, sw.heading], [true, 'lodge'], 'stuck guest leaves the slow line for the lodge');
+  eq([sw.left, sw.heading], [true, 'lodge'], 'stuck guest leaves the slow line for the lodge (walking round any building in the way)');
   assert(/Trying/.test(sw.thought), `and says so ("${sw.thought}")`);
   eq(g.errors, [], 'no page errors');
   await g.page.close();
