@@ -2212,7 +2212,10 @@ const LOOK = (() => { const v = new URLSearchParams(location.search).get('look')
 // summer, with buttons to jump to any part of it, change the weather and play a day. ?summerDemo=maple, raven or twin
 // picks another mountain. Nothing is saved.
 const SUMMER_DEMO = (() => { const v = new URLSearchParams(location.search).get('summerDemo'); return !v ? null : ['maple', 'raven', 'twin'].includes(v) ? v : 'juniper'; })();
-const NO_SAVE = REFERRAL_PREVIEW || !!SUMMER_DEMO || EDITOR || !!LOOK;
+// ?schoolDemo=1 is a quick look at ski school classes: a starter resort in midwinter with a learning area, a magic carpet,
+// a ski school and a green and a blue run, opened as the morning's classes head out. Nothing is saved.
+const SCHOOL_DEMO = new URLSearchParams(location.search).has('schoolDemo');
+const NO_SAVE = REFERRAL_PREVIEW || !!SUMMER_DEMO || SCHOOL_DEMO || EDITOR || !!LOOK;
 // Phones show Trails, Lifts and Buildings in the bottom bar; the other lists sit behind More.
 const MORE_LISTS = ['more', 'parking', 'ops', 'prices', 'events', 'evenings', 'reputation', 'snow', 'money', 'plans', 'land'];
 const isPhone = () => matchMedia('(max-width: 640px)').matches;
@@ -2288,6 +2291,7 @@ const BOOT = (() => { try { return JSON.parse(sessionStorage.getItem(BOOT_KEY)) 
 try { sessionStorage.removeItem(BOOT_KEY); } catch (e) { /* ignore */ }
 function bootMountainId() {
   if (SUMMER_DEMO) return SUMMER_DEMO;
+  if (SCHOOL_DEMO) return 'juniper';
   if (BOOT.mt) return BOOT.mt;
   try {
     const s = JSON.parse(localStorage.getItem(SLOTS_KEY));
@@ -25912,6 +25916,97 @@ function summerDemo() {
   draw();
   toast('Summer preview: a starter resort in early summer. Jump to any part of the summer, change the weather, or play a day. Nothing here is saved.');
 }
+/* ---------- Ski school preview (?schoolDemo=1) ----------
+   The starter resort in midwinter, plus a blue run, a learning area with a magic carpet and a ski school, with lesson
+   lanes on. It opens and runs to 9:05, when the first classes are heading out; a small card follows a class of each
+   level. For seeing classes in previews without building it all. Never saves. */
+function schoolDemo() {
+  for (let k = 0; k < NV * NV; k++) NS[k] = 50;
+  state.day = 40; state.cash = 5e6; refreshSnowState(todayWx()); styleSnowVisuals();
+  const L = world.lifts[0], made = [demoBlueRun(L), demoLearningArea(), demoSchool()];
+  for (const M of world.lifts) M.lane = true;
+  state.cash = 5e6; computeNetwork(); syncLabels(); updateCash(false);
+  openDay();
+  while (state.phase === 'open' && state.time < DAY_OPEN + 65) simStep(1.5); // to 9:05, as the first classes set off
+  state.speed = 1; refreshTimebar(true);
+  const A = world.areas[0];
+  if (A) { camTween = null; glide = null; const c = A.cells.reduce((o, k) => ({ x: o.x + keyX(k) / A.cells.length, z: o.z + keyZ(k) / A.cells.length }), { x: 0, z: 0 }); cam.target.set(c.x, heightAt(c.x, c.z), c.z); cam.viewH = 40; cam.viewGoal = null; updateCamera(); }
+  const el = document.createElement('div');
+  el.id = 'schoolDemo'; el.className = 'panel';
+  el.style.cssText = 'position:fixed;left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:30;width:300px;max-width:calc(100vw - 24px);padding:10px 12px;font-size:13px';
+  document.body.appendChild(el);
+  let folded = false, key = '';
+  const out = (lv) => classes.filter((c) => c.lv === lv && c.st !== 'gone');
+  const draw = () => {
+    const lanes = world.lifts.every((M) => M.lane);
+    el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Ski school preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px" aria-label="${folded ? 'Show' : 'Hide'} the preview buttons">${folded ? '+' : '−'}</button></div>`
+      + (folded ? '' : `<div class="field-label" style="margin-top:8px">Follow a class</div><div class="tabs">${[1, 2, 3].map((lv) => `<button data-d="watch" data-v="${lv}" ${out(lv).length ? '' : 'disabled'}>${CLASS_LV[lv].name} (${out(lv).length})</button>`).join('')}</div>
+        <div class="toggle-row" style="margin-top:8px"><div><b>Lesson lanes</b><span>${lanes ? 'On: classes skip the lift lines' : 'Off: classes wait their turn'}</span></div><button class="switch" role="switch" aria-checked="${lanes}" data-d="lanes" aria-label="Lesson lanes"><i></i></button></div>
+        <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="again">Start the morning again</button></div>
+        <p class="help" style="margin:6px 0 0">Level 1 is first-timers on the magic carpet, Level 2 beginners on the chairlift and the green run, Level 3 intermediates on the blue run. Classes form in the school’s yard through the morning. Tap the ski school or a lift for its card. Nothing here is saved.${made.every(Boolean) ? '' : ' (Part of the preview couldn’t be built on this mountain.)'}</p>`);
+  };
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-d]');
+    if (!b) return;
+    const d = b.dataset.d;
+    if (d === 'fold') folded = !folded;
+    else if (d === 'again') { location.reload(); return; }
+    else if (d === 'lanes') { const on = !world.lifts.every((M) => M.lane); for (const M of world.lifts) M.lane = on || undefined; renderSheet(); }
+    else if (d === 'watch') {
+      const list = out(+b.dataset.v).sort((p, q) => (classIn(q) - classIn(p)) || (q.m.length - p.m.length)), c = list[0], g = c && gById.get(c.m[0]);
+      if (!g) toast('No class at that level right now.', true);
+      else { startFollow(g); cam.viewGoal = 14; toast(`Following a ${CLASS_LV[c.lv].name} class of ${c.m.length}${classIn(c) ? '' : ', still in the yard'}. Drag the map to stop.`); }
+    }
+    key = ''; draw();
+  };
+  setInterval(() => { const k = [1, 2, 3].map((lv) => out(lv).length).join() + world.lifts.every((M) => M.lane); if (k !== key) { key = k; draw(); } }, 1000);
+  draw();
+  toast('Ski school preview: classes are heading out. Follow one from the card, or watch the learning area. Nothing here is saved.');
+}
+// A blue run from the top of the lift back to its bottom, on whichever side finds one.
+function demoBlueRun(L) {
+  const ux = L.b.x - L.a.x, uz = L.b.z - L.a.z, h = Math.hypot(ux, uz), nx = -uz / h, nz = ux / h;
+  const at = (f, o) => ({ x: L.a.x + ux * f + nx * o, z: L.a.z + uz * f + nz * o });
+  for (const side of [1, -1]) for (const w of [6, 9, 12, 16, 20]) for (const w2 of [5, 8, 12]) {
+    const pts = [at(0.96, 3 * side), at(0.7, w * side), at(0.35, w2 * side), at(0.03, 4 * side)].map((p) => ({ x: p.x, z: p.z, y: heightAt(p.x, p.z) }));
+    const t = evalTrail(pts, 'wide');
+    if (!t.an.problems.length && t.an.rating === 1) { commitTrail(t, pts, 'wide'); computeNetwork(); if (realTrails().some((r) => r.reachable && trailSign(r) === 1)) return true; }
+  }
+  return false;
+}
+// A learning area by the base with a magic carpet up it: the first spot that takes both.
+function demoLearningArea() {
+  const keep = state.landMode;
+  state.landMode = 'area'; state.brushR = 3.6;
+  for (const [x0, z0] of [[-6, 48], [0, 48], [-10, 50], [6, 50]]) {
+    clearAreaDraft();
+    for (let z = z0 + 8; z >= z0 - 8; z -= 2) for (const x of [x0 - 6, x0 - 2, x0 + 2, x0 + 5]) areaPaintAt({ x, z }, false);
+    const info = areaDraftInfo();
+    if (!info || info.problems.length) continue;
+    commitArea(); computeNetwork();
+    const A = world.areas[world.areas.length - 1];
+    for (const [a, b] of [[{ x: x0, z: z0 + 6 }, { x: x0 - 1, z: z0 - 4 }], [{ x: x0, z: z0 - 6 }, { x: x0 + 1, z: z0 + 4 }]]) {
+      const i = evalLift(a, b, 'carpet');
+      if (!i.problems.length) { commitLift(i, 'carpet'); computeNetwork(); state.landMode = keep; return world.trails.some((t) => t.virtual && t.area === A.id); }
+    }
+  }
+  clearAreaDraft(); state.landMode = keep;
+  return false;
+}
+// A ski and ride school (the middle size) between the carpet and the chairlift, close enough to both.
+function demoSchool() {
+  const C = world.lifts.find((M) => M.type === 'carpet'), L = world.lifts.find((M) => M.type !== 'carpet'), lodge = world.buildings.find((b) => b.type === 'lodge');
+  if (!L) return false;
+  const mid = C ? { x: (C.a.x + L.a.x) / 2, z: (C.a.z + L.a.z) / 2 } : L.a, rot = lodge ? lodge.rot : 0;
+  for (let r = 2; r < 30; r += 1) for (let k = 0; k < 24; k++) {
+    const x = mid.x + Math.cos(k / 24 * Math.PI * 2) * r, z = mid.z + Math.sin(k / 24 * Math.PI * 2) * r, i = evalBuilding('school', x, z, rot, false, null, null, 1);
+    if (!i || (i.problems || []).length) continue;
+    i.tier = 1; const B = commitBuilding(i, 'school', x, z, rot, bTheme()); computeNetwork();
+    if ((!C || distXZ(B.door, C.a) <= CLASS_REACH[1]) && distXZ(B.door, L.a) <= CLASS_REACH[2]) return true;
+    removeBuilding(B); computeNetwork();
+  }
+  return false;
+}
 // The preview's Wedding offer: a free pavilion by the base lift if there's none guests can reach, then an offer.
 function demoWedding() {
   let B = pavilions().find(pavReach);
@@ -33251,6 +33346,13 @@ function start(hot) {
     winterView = false; // the title screen's snowy look
     buildStarter(true); select(null);
     summerDemo();
+  }
+  if (SCHOOL_DEMO) {
+    $('title').hidden = true; $('hud').hidden = false; state.started = true;
+    state.resortName = 'Ski school preview'; state.welcomed = true;
+    $('resortName').textContent = state.resortName;
+    buildStarter(true); select(null);
+    schoolDemo();
   }
   if (REFERRAL_PREVIEW) {
     $('title').hidden = true; $('hud').hidden = false; state.started = true;

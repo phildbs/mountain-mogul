@@ -21,6 +21,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   For summer changes (hidden until 4.0), add `?summerDemo=1`: it opens a starter resort already in summer, with buttons to
   jump to any part of the summer, change the weather and play a day, and never saves. `?summer=1` turns summer on in a
   normal game.
+  For ski school changes, `?schoolDemo=1` opens a starter resort at 9:05 with a learning area, carpet, school and blue run,
+  classes already out at every level, buttons to follow one and to switch lesson lanes; it never saves.
 - **Only merge to `main` when Phil says "Publish".** Then `git merge --ff-only <branch>` and push. Approval
   for one change doesn't cover the next.
 - **Most players are on desktop; Phil tests on his phone.** Design for a mouse and keyboard first, and make sure it also

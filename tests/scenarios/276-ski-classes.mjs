@@ -113,4 +113,16 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`[instructorLook().jc, instructorLook().hc, world.lifts.find((l) => l.type !== 'carpet').lane]`), [0x2a62c9, 0xf2f2f2, true], 'the uniform and the lane survive a reload');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
+
+  // the ?schoolDemo=1 preview: a learning area, carpet, school and blue run, with classes out by 9:05 and nothing saved
+  const d = await openGame(browser, url, { query: '?schoolDemo=1' });
+  const demo = await d.ev(`(() => { const S = world.buildings.find((b) => b.type === 'school');
+    return { save: NO_SAVE, open: state.phase, carpet: world.lifts.some((L) => L.type === 'carpet'), lanes: world.lifts.every((L) => L.lane), areas: world.areas.length,
+      levels: [1, 2, 3].map((lv) => !!(S && classRoute(S, lv))), out: classes.filter(classIn).length, card: !!document.querySelector('#schoolDemo [data-d=watch]') }; })()`);
+  eq([demo.save, demo.open, demo.carpet, demo.lanes, demo.areas, demo.levels, demo.card], [true, 'open', true, true, 1, [true, true, true], true], 'the school preview builds every level of lesson');
+  assert(demo.out > 0, `classes are out on the snow in the preview (${demo.out})`);
+  await d.click('#schoolDemo [data-d=watch][data-v="1"]');
+  eq(await d.ev(`!!follow && follow.st === "lesson"`), true, 'following a class from the preview card');
+  eq(d.errors, [], 'no page errors in the preview');
+  await d.page.close();
 }
