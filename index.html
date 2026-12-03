@@ -6733,7 +6733,9 @@ const hubCellCost = (n) => Math.round(n * HUB_ACRE_COST * 100 / 4046.86 / 100) *
 const hubCellsUsed = (skip) => world.areas.reduce((n, A) => n + (isHub(A) && A !== skip ? A.cells.length : 0), 0);
 const hubSteep = (k) => GR[(keyZ(k) + HALF) * NV + keyX(k) + HALF] > HUB_MAX_GRADE;
 const isHub = (A) => !!A && A.kind === 'hub';
-const hubAt = (p) => world.areas.find((A) => isHub(A) && A.set.has(cellKey(Math.round(p.x), Math.round(p.z))));
+// Which guest area a spot is in. Asked for every trail start in every guest's look-ahead: the key once, a plain loop
+// (40% of a busy morning at Granite Ridge, with 20 areas, went to the old find, Dec 3).
+const hubAt = (p) => { const k = cellKey(Math.round(p.x), Math.round(p.z)); for (const A of world.areas) if (A && A.kind === 'hub' && A.set.has(k)) return A; return undefined; };
 const sameHub = (p, q) => { const A = hubAt(p); return A && hubAt(q) === A ? A : null; };
 const HUB_STEPS = [4096, -4096, 1, -1];
 function hubFlood(cells, target) {
@@ -6974,6 +6976,9 @@ function hubRoute(A, q, from) {
   return get(A.routesAll || (A.routesAll = new Map()), A.set) || route;
 }
 function hubDistance(A, p, q) {
+  // Most asks are from a square the kept route already reaches (every guest's look-ahead, many times a minute): read it.
+  const known = A.routes && A.routes.get(cellKey(Math.round(q.x), Math.round(q.z))), d = known && known.distance.get(cellKey(Math.round(p.x), Math.round(p.z)));
+  if (d !== undefined) return d;
   const route = hubRoute(A, q, p), k = route && hubStart(route, p);
   return k != null ? route.distance.get(k) : Infinity;
 }
@@ -12845,26 +12850,43 @@ function vLift(L, g, depth, memo) {
   return v;
 }
 // The best way on from a lift's top (or a mid-station where riders get off).
+// The guest area a trail starts in, kept until the network changes (like each lift's hubTop).
+let startHubs = new WeakMap(), startHubsGen = -1;
+const startHub = (T) => {
+  if (startHubsGen !== netGen) { startHubs = new WeakMap(); startHubsGen = netGen; }
+  let A = startHubs.get(T); if (A === undefined) startHubs.set(T, A = hubAt(T.samples[0]) || null);
+  return A;
+};
 function exitsV(L, g, depth, memo) {
   let b = -30;
   if (L.hubTop) b = Math.max(b, vHub(L.hubTop, g, depth, memo, L.b));
-  for (const D of L.departing) if (runnable(D) && !(L.hubTop && hubAt(D.samples[0]) === L.hubTop)) b = Math.max(b, vTrail(D, 0, g, depth, memo));
+  for (const D of L.departing) if (runnable(D) && !(L.hubTop && startHub(D) === L.hubTop)) b = Math.max(b, vTrail(D, 0, g, depth, memo));
   for (const M of L.transfers || []) if (canRide(M, g) && !(L.hubTop && M.hubBottom === L.hubTop)) b = Math.max(b, vLift(M, g, depth, memo) - liftTransferCost(L, M));
   return b;
 }
 // Minutes of riding a guest skips by getting off at the mid-station.
 const midSaved = (L) => L.midUp ? liftRideMinutes(L.midUp) : 0;
 // A shared junction is scored like other routes, with a short walk charged for each choice.
+// Walks inside a guest area from a lift top or trail end are the same for every guest until the network changes:
+// they're kept by spot (Granite Ridge asked 12 million times in a morning, a quarter of them the slow way round a building).
+let hubNear = new WeakMap(), hubNearGen = -1;
+function hubFrom(A, here) {
+  if (hubNearGen !== netGen) { hubNear = new WeakMap(); hubNearGen = netGen; }
+  let n = hubNear.get(here);
+  if (!n || n.A !== A) { n = { A, e: undefined, d: new Map() }; hubNear.set(here, n); }
+  return n;
+}
 function hubChoices(A, g, depth, memo, here) {
-  const out = [], cost = (p) => 0.5 + hubDistance(A, here, p) * 0.04;
-  const e = A.basePoint && hubExit(A, here);
+  const out = [], fix = here !== g ? hubFrom(A, here) : null;
+  const cost = fix ? (p) => { let d = fix.d.get(p); if (d === undefined) fix.d.set(p, d = hubDistance(A, here, p)); return 0.5 + d * 0.04; } : (p) => 0.5 + hubDistance(A, here, p) * 0.04;
+  const e = A.basePoint && (!fix ? hubExit(A, here) : fix.e !== undefined ? fix.e : (fix.e = hubExit(A, here)));
   if (e) out.push({ k: 'base', p: e, v: vBase(g, depth + 1, memo, e) - (e.here ? 0.5 : cost(e)) });
   if (depth < 4) {
     for (const T of A.starts) if (runnable(T)) { const p = T.samples[0]; out.push({ k: 'ski', T, p, v: vTrail(T, 0, g, depth + 1, memo) - cost(p) }); }
     for (const L of A.loads) if (canRide(L, g)) out.push({ k: 'lift', L, p: L.a, v: vLift(L, g, depth + 1, memo) - cost(L.a) });
     // Lift tops are exits too: an existing nearby trail/transfer outside the patch still works.
     for (const L of A.tops) {
-      for (const T of L.departing) if (hubAt(T.samples[0]) !== A && runnable(T)) out.push({ k: 'top', L, p: L.b, v: vTrail(T, 0, g, depth + 1, memo) - cost(L.b) });
+      for (const T of L.departing) if (startHub(T) !== A && runnable(T)) out.push({ k: 'top', L, p: L.b, v: vTrail(T, 0, g, depth + 1, memo) - cost(L.b) });
       for (const M of L.transfers || []) if (M.hubBottom !== A && canRide(M, g)) out.push({ k: 'top', L, p: L.b, v: vLift(M, g, depth + 1, memo) - cost(L.b) - liftTransferCost(L, M) });
     }
   }
@@ -12872,10 +12894,11 @@ function hubChoices(A, g, depth, memo, here) {
 }
 function vHub(A, g, depth, memo, here) {
   if (depth >= 4) return A.returns ? 0 : -40;
-  const key = `h${A.id}:${Math.round(here.x)},${Math.round(here.z)}:${depth}`;
+  // a number, not text, like the trail and lift notes; below the base's numbers (vBase)
+  const key = -1e6 - ((vkOf(A) * 16777216 + (Math.round(here.x) + 2048) * 4096 + Math.round(here.z) + 2048) * 8 + depth);
   if (memo.has(key)) return memo.get(key);
   memo.set(key, -99);
-  const v = Math.max(-40, ...hubChoices(A, g, depth, memo, here).map((c) => c.v));
+  let v = -40; for (const c of hubChoices(A, g, depth, memo, here)) v = Math.max(v, c.v);
   memo.set(key, v); return v;
 }
 function hubDecision(g, A, skipVisit = false) {
@@ -12906,8 +12929,17 @@ function hubDecision(g, A, skipVisit = false) {
   return walkHub(g, A, best.p, { k: 'hubQueue', lid: best.L.id, aid: A.id });
 }
 
+// The best way on from the base, by base and depth: it was worked out again for every trail and lift that comes back
+// down, each time weighing every base lift (Granite Ridge has about 70). Nothing it reads is still being worked out
+// higher up (those are shallower), so a kept value is the same one a fresh look would find.
 function vBase(g, depth, memo, here = g) {
-  const zone = baseCount() > 1 ? baseOf(here) : 0;
+  let zone = 0; if (baseCount() > 1) { zone = memo.get(here); if (zone === undefined) memo.set(here, zone = baseOf(here)); } // which base, kept by spot for this look
+  const key = -1 - (zone * 32 + depth);
+  let v = memo.get(key);
+  if (v === undefined) { v = vBaseNow(g, depth, memo, zone); memo.set(key, v); }
+  return v;
+}
+function vBaseNow(g, depth, memo, zone) {
   if (g.leaving) {
     const car = cars.find((c) => c.id === g.car), spot = car && stalls[car.stall];
     const cost = spot && baseCount() > 1 && baseOf(spot) !== zone ? crossCost(zone, baseOf(spot)) : 0;
@@ -12986,9 +13018,10 @@ const BASE_WOOD = 4, BASE_WOODS = 5; // woods: 5 trees or more in the 3 by 3 squ
 // corners as round a hill; where there's no way round at all, they still walk straight, so no one is ever stuck.
 const BASE_BLOCK = 3, BLD_PAD = 0.6; // a building keeps walkers this far off its walls
 const obstacleSig = () => { let h = world.ponds.length; for (const B of world.buildings) if (!isDecor(B)) h = (h * 31 + B.x * 7 + B.z * 13 + (B.rot || 0) * 3 + (B.tier || 0) + B.type.length) % 1e9; for (const P of world.ponds) h = (h * 31 + P.cells.length + P.cells[0]) % 1e9; return h; };
-let baseMaskMemo = null;
+let baseMaskMemo = null, obsTick = -1, obsNow = 0;
 function baseMask() {
-  const R = baseReach(), M = baseMaskMemo, obs = obstacleSig();
+  // nothing is built mid-step, so the buildings' signature is worked out once a step (it walks every building)
+  const R = baseReach(), M = baseMaskMemo, obs = xStep && obsTick === simTick ? obsNow : (obsNow = obstacleSig(), obsTick = xStep ? simTick : -1, obsNow);
   if (M && M.R === R && M.rev === terrainRev && M.land === landRects && M.trees === treeRev && M.obs === obs) return M;
   const m = new Uint8Array(NV * NV);
   const woods = (i, j) => { let c = 0; for (let b = Math.max(0, j - 1); b <= Math.min(WN - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(WN - 1, i + 1); a++) c += cellTrees[b * WN + a]; return c >= BASE_WOODS; };
@@ -31137,6 +31170,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.37.2', date: 'Dec 3, 2026', title: 'Faster resorts with guest areas', small: true, items: [
+    'Resorts with lots of guest areas and base lifts run much faster on busy days: guests now remember the walks across each area and the best way on from the base while they plan, instead of working them out again and again.',
+    'Every big resort is a little quicker too. Guests still make exactly the same choices as before.',
+  ] },
   { v: '4.37.1', date: 'Dec 3, 2026', title: 'Smoother big resorts', small: true, items: [
     'Big resorts no longer freeze for a moment when the lifts open. Hotel and condo guests head out over the first few minutes instead of all at once.',
     'Busy days run faster at big resorts: guests work out their walk across the base more quickly, and on mountains with two bases they decide whether to cross over much faster.',
