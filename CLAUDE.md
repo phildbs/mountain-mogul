@@ -1,7 +1,7 @@
 # Mountain Mogul: working rules
 
 A browser ski-resort tycoon by Phil (MossQuake). Live at mtmogul.com, served by GitHub Pages from `main`.
-These rules apply to every AI assistant working here (Claude and ChatGPT). The long version, with the
+These rules apply to every AI assistant working here (Claude only, since Dec 3, 2026). The long version, with the
 release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of a session.
 
 ## The project
@@ -61,11 +61,11 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   everything a function already returns. Keep experiments on the live database to a minimum.
 - Saves must keep loading: new save fields need defaults for older saves.
 
-## Working with the other AI
-- ChatGPT also works on this repo, and its commits appear under phildbs. Both assistants add dated, signed notes to
-  `AI_HANDOFF.md` and never overwrite each other's work.
-- Review each other's work honestly. Challenge ideas rather than defer, and back findings with numbers or test
-  output.
+## Notes between sessions
+- ChatGPT no longer works on this repo (Phil, Dec 3, 2026); only Claude does. Older commits under phildbs may be
+  ChatGPT's, and older notes in `AI_HANDOFF.md` mention it.
+- Each session adds dated, signed notes to `AI_HANDOFF.md` and never overwrites another session's work in progress.
+- Challenge ideas rather than defer, and back findings with numbers or test output.
 
 ## Code style
 - Match the surrounding code: compact, plain JavaScript, short comments that say why, and wording players will see
