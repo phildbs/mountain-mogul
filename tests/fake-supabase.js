@@ -302,6 +302,14 @@
         return { data: { n: b.length, ahead: b.filter((r) => r.best > (args.best || 0)).length, top: b.sort((x, y) => y.best - x.best).slice(0, 3),
           likes: mineOk ? (d.likes || []).filter((l) => l.mountain_id === args.me).length : 0, visits: mineOk ? (d.visits || []).filter((v) => v.mountain_id === args.me).length : 0 }, error: null };
       }
+      // supabase/events.sql: a day played again keeps its latest result; anything else counts once
+      if (fn === 'record_event') {
+        if (!me || !['book', 'cancel', 'day'].includes(args.pwhat)) return { data: false, error: null };
+        const L = d.eventLog || (d.eventLog = []), old = L.find((r) => r.player === me && r.k === args.pk);
+        const row = { player: me, k: args.pk, at: new Date().toISOString(), mountain: args.pmountain, what: args.pwhat, type: args.ptype, size: args.psize, info: args.pinfo || {} };
+        if (!old) L.push(row); else if (old.what === 'day') Object.assign(old, { info: row.info, at: row.at });
+        put(d); return { data: true, error: null };
+      }
       if (fn === 'record_board_open') {
         if (!me) return { data: false, error: null };
         const o = d.boardOpens || (d.boardOpens = []), day = new Date().toISOString().slice(0, 10);
@@ -398,6 +406,28 @@
       if (fn === 'admin_stats') return { data: { generated: new Date().toISOString(), per_day: [], visitors: 3, started: 2, built_lift: 1, opened: 1, goals3: 0, season2: 0, mountains: 1, mountains_built: 1, by_mountain: [], by_mountain_built: [], top: [], top_built: [], new_24h: 1, new_7d: 2, played_24h: 1, played_7d: 1, signed_in: 1, invited_joined: 0, feedback: [], feedback_count: 0 }, error: null };
       if (fn === 'admin_rotd') return { data: { eligible: 1, days: (d.rotd || []).slice().reverse().map((x) => ({ ...x, creator: ((d.rows.find((r) => r.id === x.mountain_id) || {}).summary || {}).creator || null, public: d.rows.some((r) => r.id === x.mountain_id && r.public) })) }, error: null };
       if (fn === 'admin_rotd_skip') { const day = new Date().toISOString().slice(0, 10); for (const x of d.rotd || []) if (x.day === day) x.skipped = true; const r = rotdToday(); put(d); return { data: r ? r.mountain_id : null, error: null }; }
+      if (fn === 'admin_events') {
+        if (d.noEvents) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.admin_events' } };
+        const l = d.eventLog || [], dd = l.filter((r) => r.what === 'day'), by = (w) => l.filter((r) => r.what === w), uniq = (a) => new Set(a.map((r) => r.player)).size;
+        const avg = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null), gr = (k) => dd.filter((r) => r.info.grade === k).length;
+        const types = [...new Set(l.map((r) => r.type))].map((type) => { const L = l.filter((r) => r.type === type), b = L.filter((r) => r.what === 'book'), D = L.filter((r) => r.what === 'day');
+          return { type, bookings: b.length, cancels: L.filter((r) => r.what === 'cancel').length, local: b.filter((r) => r.size === 0).length, regional: b.filter((r) => r.size === 1).length, big: b.filter((r) => r.size === 2).length,
+            days: D.length, score: avg(D.map((r) => r.info.score)), poor: D.filter((r) => r.info.grade === 'Poor').length, guests: avg(D.map((r) => r.info.guests)), notice: avg(b.map((r) => r.info.notice)), cover: D.filter((r) => r.info.cover).length }; });
+        const keys = [...new Set(dd.flatMap((r) => Object.keys(r.info.pen || {})))];
+        const checks = keys.map((key) => { const f = dd.filter((r) => (r.info.pen || {})[key] >= 3); return { key, failed: f.length, pts: avg(f.map((r) => r.info.pen[key])) }; }).sort((a, b) => b.failed - a.failed);
+        const today = new Date().toISOString().slice(0, 10), nameOf = (id) => ((d.rows.find((r) => r.id === id) || {}).summary || {}).name;
+        const clocks = d.rows.map((r) => (r.save || {}).clock).filter((c) => c && !c.sandbox), held = clocks.flatMap((c) => (c.eventsHeld || {}).types || []);
+        const ahead = clocks.flatMap((c) => c.events || (c.event ? [c.event] : [])), aheadBy = {};
+        for (const e of ahead) { const k = e.type + ':' + (e.size ?? 1); aheadBy[k] = (aheadBy[k] || 0) + 1; }
+        return { data: { days: args.days, since: l.length ? l[0].at : null, played: 3,
+          totals: { bookings: by('book').length, bookers: uniq(by('book')), cancels: by('cancel').length, days: dd.length, hosts: uniq(dd) },
+          grades: { great: gr('Great'), good: gr('Good'), poor: gr('Poor'), score: avg(dd.map((r) => r.info.score)) }, by_type: types, checks,
+          per_day: [{ day: today, bookings: by('book').length, held: dd.length, players: uniq(l) }],
+          recent: dd.slice().reverse().slice(0, 40).map((r) => ({ at: r.at, mountain: r.mountain, name: nameOf(r.mountain) || null, public: !!(d.rows.find((m) => m.id === r.mountain) || {}).public, type: r.type, size: r.size, grade: r.info.grade, score: r.info.score, guests: r.info.guests, miss: r.info.miss })),
+          saves: { resorts: clocks.length, held: clocks.filter((c) => ((c.eventsHeld || {}).types || []).length).length, types: Object.fromEntries([...new Set(held)].map((t) => [t, held.filter((x) => x === t).length])),
+            ahead: Object.entries(aheadBy).map(([k, n]) => ({ type: k.split(':')[0], size: +k.split(':')[1], n })),
+            traditions: [] } }, error: null };
+      }
       if (fn === 'admin_comments') {
         if (d.noComments) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.admin_comments' } };
         const up = (d.comments || []).filter((c) => !c.hidden), reps = d.commentReports || [];
