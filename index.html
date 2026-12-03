@@ -9159,6 +9159,7 @@ function liftSheet(L) {
     ${liftMidSection(L)}
     ${liftUpgradeSection(L)}
     ${learnerSection(L)}
+    ${laneSection(L)}
     ${bikeCarrierSection(L)}
     ${!overnightOk() || visiting ? '' : `<button class="btn secondary" data-action="moveLift">Move a station · from ${money(liftMoveFee(L))}</button>${state.cash < liftMoveFee(L) ? `<p class="help">Moving costs at least ${money(liftMoveFee(L))} and you have ${money(state.cash)}. Short of cash? Draw a short trail from the station to the trail instead.</p>` : ''}`}
     ${state.phase !== 'closed' ? '' : removeBlock('lift', `Removing this lift returns ${money((L.cost || 0) * 0.25)} in salvage. Cleared trees stay cleared.`)}`;
@@ -9182,6 +9183,7 @@ function sheetAct(b) {
   else if (a === 'gradeTrail') { draft.grade = !draft.grade; draft.dirty = true; renderSheet(); }
   else if (a === 'bikeCrew' && obj && isBike(obj)) { obj.crewOff = !obj.crewOff || undefined; renderSheet(); scheduleSave(); }
   else if (a === 'bikeFit' && obj && obj.chairCount != null) bikeFit(obj);
+  else if (a === 'laneLift' && obj && obj.chairCount != null && !visiting) { obj.lane = !obj.lane || undefined; renderSheet(); scheduleSave(); }
   else if (a === 'learnLift' && obj && obj.chairCount != null && LIFT_TYPES[obj.type].surface) { obj.learn = !obj.learn || undefined; renderSheet(); scheduleSave(); }
   else if (a === 'undo') draftUndo();
   else if (a === 'cancel') { resetDraft(); renderSheet(); }
@@ -10148,7 +10150,7 @@ function serializeWorld() {
   return {
     nextId: world.nextId,
     trails: realTrails().map((t) => ({ id: t.id, name: t.name, pts: t.pts, width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn == null ? undefined : t.gn, bumps: t.bumps ? Math.round(t.bumps * 100) / 100 : undefined, machine: t.machine, sm: t.sm, lit: t.lit, litCost: t.litCost, icy: t.icy, sinceSnow: t.sinceSnow, ws: t.ws || undefined, snowClosed: t.snowClosed || undefined, feats: t.feats && t.feats.length ? t.feats.map((f) => ({ id: f.id, type: f.type, at: f.at, off: f.off, rm: f.rm || undefined })) : undefined })),
-    lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, learn: L.learn || undefined })),
+    lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, learn: L.learn || undefined, lane: L.lane || undefined })),
     buildings: world.buildings.filter((B) => !B.temp).map((B) => ({ ...bldCore(B), bare: B.bare || undefined, hue: B.hue || undefined, pts: B.pts || undefined, cats: B.cats || undefined, free: B.free || undefined, patrollers: B.type === 'patrol' ? patrolSize(B) : undefined, style: B.style || undefined, sold: B.sold || undefined, sales: B.sales || undefined, road: B.road || undefined, keep: B.keep || undefined, wear: B.wear ? Math.round(B.wear * 1000) / 1000 : undefined, crewOff: B.crewOff || undefined })),
     areas: world.areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind, cells: a.cells, cost: a.cost, sm: a.sm, fenced: a.fenced || undefined, noFence: a.noFence && a.noFence.length ? a.noFence : undefined, thin: a.thin, trees0: a.trees0, signs: a.signs, closed: a.closed || undefined, snowClosed: a.snowClosed || undefined })),
     ponds: world.ponds.length ? world.ponds.map((P) => ({ id: P.id, name: P.name, cells: P.cells, cost: P.cost, water: P.water, orig: P.orig, pump: P.pump, free: P.free || undefined })) : undefined,
@@ -13695,7 +13697,7 @@ function makeGuest(car, x, z) {
     leaving: false, onSkis: false, T: null, L: null, s: 0, nb: 0, ns: 0, chair: -1, seat: 0, qStart: 0,
     spend: 0.7 + Math.random() * 0.6, fancy: Math.random() < 0.25, apres: Math.random() < 0.3, apresDone: false,
     lunchAt: clamp(735 + gaussian() * 35, 670, 830), arrT: state.time, ate: false, skipped: false, bl: Math.random() * 0.4, blRate: 150 + Math.random() * 110,
-    warmed: false, needsRental: Math.random() < [0.75, 0.3, 0.1, 0.04][ab], wantsLesson: ab === 0 && Math.random() < (evTypeToday('learn') ? 0.7 : 0.45), lessoned: false,
+    warmed: false, needsRental: Math.random() < [0.75, 0.3, 0.1, 0.04][ab], wantsLesson: ab === 0 ? Math.random() < (evTypeToday('learn') ? 0.7 : 0.45) : ab === 1 && Math.random() < 0.1 && blueLessons(), lessoned: false, // intermediates book blue-run classes where a school teaches them
     bus: false, bid: null, svc: null, resume: null, deck: -1,
     // Fields set later in the day, declared up front (undefined reads exactly as a missing field and is not saved)
     // so every guest keeps one object shape; dozens of shapes made each guest update much slower in browsers.
@@ -13766,8 +13768,8 @@ function initLiftSim(L) {
   L.riders = Array.from({ length: L.chairCount }, () => []);
 }
 function stepLift(L, dt, crew = patrolCrew()) {
-  const staff = crew.filter((c) => c.lift === L.id), staffWaiting = staff.some((c) => c.st === 'returnqueue');
-  const riding = L.riders.some((r) => r.length) || staff.some((c) => c.st === 'returnride');
+  const staff = crew.filter((c) => c.lift === L.id), staffWaiting = staff.some((c) => c.st === 'returnqueue') || (classes.length > 0 && classWaiting(L));
+  const riding = L.riders.some((r) => r.length) || staff.some((c) => c.st === 'returnride') || (classes.length > 0 && classRiding(L));
   // After closing, a lift that isn't running for night skiing sends its line away instead of keeping it waiting all
   // evening (RowdyBreaker, Nov 8: upper lifts with no lit trail ran with a line that never loaded).
   if (state.phase === 'open' && state.time >= closeTime() && !L.windHold && !isVillage(L)) {
@@ -13807,6 +13809,7 @@ function stepLift(L, dt, crew = patrolCrew()) {
   }
 }
 function unloadTop(L, i, staff = patrolCrew()) {
+  if (classes.length) classOff(L, i);
   for (const c of staff) if (c.st === 'returnride' && c.lift === L.id && c.chair === i) {
     c.x = L.b.x; c.z = L.b.z; c.st = 'back'; c.lift = null; c.chair = -1;
   }
@@ -13857,6 +13860,7 @@ function midStop(L, i, staff) {
   L.riders[i] = keep;
   const used = new Set(keep.map((id) => (gById.get(id) || {}).seat));
   for (const c of staff) if (c.st === 'returnride' && c.chair === i) used.add(c.seat);
+  if (classes.length) classSeats(L, i, used);
   const seats = LIFT_TYPES[L.type].seats, free = seats - used.size;
   L.midFree = (L.midFree ?? 0.6) * 0.95 + free / seats * 0.05;
   if (!canLoad(U) || !U.queue.length) return;
@@ -13894,6 +13898,8 @@ function loadBottom(L, i, staff = patrolCrew()) {
   for (const c of staff) if (n < seats && c.st === 'returnqueue' && c.lift === L.id) {
     c.st = 'returnride'; c.chair = i; c.seat = n++;
   }
+  if (classes.length) n = classBoard(L, i, n, seats);
+  const n0 = n;
   while (L.queue.length && n < seats) {
     const g = L.queue.shift();
     const wait = state.time - g.qStart;
@@ -13910,6 +13916,7 @@ function loadBottom(L, i, staff = patrolCrew()) {
     L.riders[i].push(g.id);
     n++;
   }
+  if (classes.length) classMoveUp(L, n - n0);
 }
 
 /* ---------- Guests ---------- */
@@ -14319,6 +14326,7 @@ function simRun(dt) {
   if (!today.pmDone && state.time >= 720) { today.pmDone = true; middayWind(); }
   const crew = patrolCrew(); // gathered once a step, not for every lift and chair
   for (const L of world.lifts) stepLift(L, dt, crew);
+  stepClasses(dt);
   for (const B of world.buildings) { bldStep(B, dt); if (B.rq) rideStep(B); }
   patrolStep(dt);
   busStep(dt);
@@ -14428,7 +14436,7 @@ function openDay() {
   if (ops.night) schedule.push(...nightSchedule(Math.ceil(nightDemand(n) / AGENT)));
   if (!sm) schedule.push(...eveningSchedule(n));
   schedule.sort((a, b) => b.t - a.t);
-  guests = []; cars = []; gById.clear(); buses = []; busPending = 0; nextBusAt = DAY_OPEN; nextParkAt = DAY_OPEN; offQueue = []; offCars = [];
+  guests = []; cars = []; gById.clear(); resetClasses(); buses = []; busPending = 0; nextBusAt = DAY_OPEN; nextParkAt = DAY_OPEN; offQueue = []; offCars = [];
   for (const L of world.lifts) initLiftSim(L);
   for (const s of stalls) s.car = null;
   refreshTimebar(true); renderSheet(); scheduleSave();
@@ -14536,7 +14544,7 @@ function endDay() {
     priceBy: today.priceBy ? JSON.parse(JSON.stringify(today.priceBy)) : null,
     diaries: today.diaries ? today.diaries.map(({ last, qAt, ...d }) => d) : null,
   };
-  guests = []; cars = []; gById.clear(); schedule = []; buses = []; busPending = 0; rackMin = -1; offQueue = []; offCars = []; // everyone has gone home, off-site parkers too
+  guests = []; cars = []; gById.clear(); resetClasses(); schedule = []; buses = []; busPending = 0; rackMin = -1; offQueue = []; offCars = []; // everyone has gone home, off-site parkers too
   endOps();
   for (const L of world.lifts) initLiftSim(L);
   for (const B of world.buildings) { const y = B.yday; initBldSim(B); B.yday = y; }
@@ -15721,7 +15729,7 @@ function drawPeople() {
   figScale = clamp(cam.viewH / 55, 1, 1.4);
   const showFigs = cam.viewH <= FIG_LOD;
   let n = 0, nb = 0;
-  onMountain = 0; liveClasses.clear(); oldLessons.clear();
+  onMountain = 0; oldLessons.clear();
   for (const t of world.trails) t.count = 0;
   for (const g of guests) {
     if (g.st === 'incar' || g.gone) continue;
@@ -15829,7 +15837,7 @@ function serializeSim() {
     today, schedule, nextGid, nextCid, buses, busPending, nextBusAt, nextParkAt, offCars,
     buildingToday: world.buildings.map((B) => ({ id: B.id, today: { ...B.today, services: { ...B.today.services } } })),
     offQueue: offQueue.map((q) => ({ car: q.car.id, since: q.since })),
-    guests: [], gp: packGuests(guests.map(saveGuest)), // guests: [] so an older page loading this save just has no guests
+    guests: [], gp: packGuests(guests.map(saveGuest)), classes: classes.length ? classes.map(({ _leg, ...c }) => c) : undefined, // guests: [] so an older page loading this save just has no guests
     // A parked car finds its road again when it leaves (carLeave), so only moving cars keep a path.
     cars: cars.map((c) => { const { path, ...rest } = c; return c.st === 'parked' ? rest : { ...rest, path }; }),
     lifts: world.lifts.map((L) => ({ id: L.id, phase: L.phase, queue: L.queue.map((g) => g.id), topQ: L.topQ.length ? L.topQ.map((g) => g.id) : undefined, incoming: L.incoming, riders: L.riders, midQ: L.midUp ? L.midUp.queue.map((g) => g.id) : undefined, midIn: L.midUp ? L.midUp.incoming : undefined })),
@@ -15837,7 +15845,7 @@ function serializeSim() {
 }
 function restoreSim(sim) {
   rackMin = -1;
-  guests = []; cars = []; schedule = []; gById.clear(); today = null; buses = []; busPending = 0; runOps = null; offQueue = []; offCars = [];
+  guests = []; cars = []; schedule = []; gById.clear(); resetClasses(); today = null; buses = []; busPending = 0; runOps = null; offQueue = []; offCars = [];
   for (const L of world.lifts) initLiftSim(L);
   for (const B of world.buildings) initBldSim(B);
   if (state.phase !== 'open' || !sim) { if (state.phase === 'open') state.phase = 'closed'; return; }
@@ -15863,6 +15871,8 @@ function restoreSim(sim) {
     if (g.evSeat >= 0) { const P = bldById(g.evB); if (P && P.seatsW[g.evSeat]) { P.evUse = P.evUse || new Array(P.seatsW.length).fill(0); P.evUse[g.evSeat] = g.id; } else g.evSeat = -1; } // a chair at a wedding
     guests.push(g); gById.set(g.id, g);
   }
+  for (const c of sim.classes || []) { c.m = c.m.filter((id) => gById.has(id)); if (c.m.length && bldById(c.bid)) { classes.push(c); classById.set(c.id, c); } }
+  for (const g of guests) if (g.cls != null && !classById.has(g.cls)) { g.cls = undefined; if (g.st === 'lesson') g.until = Math.min(g.until, state.time + 30); } // a class that didn't come back
   for (const r of sim.buildingToday || []) {
     const B = bldById(r.id);
     if (B && r.today) B.today = { ...B.today, ...r.today, services: { ...r.today.services } };
@@ -20050,8 +20060,9 @@ function finishVisit(g) {
   else if (svc === 'rent') { g.needsRental = false; g.onSkis = true; thought(g, 'All geared up!'); }
   else if (svc === 'lesson') {
     g.lessoned = true; g.sat += 8; g.learnLaps = Math.max(g.learnLaps || 0, 3);
-    if (Math.random() < (learningOpen() ? 0.5 : 0.35)) { g.ab = 1; thought(g, 'My lesson was great. I’m ready for blue runs!'); }
-    else thought(g, 'My lesson was great. I’m getting the hang of it!');
+    if (g.ab >= 1) { if (g.ab === 1 && Math.random() < 0.3) { g.ab = 2; thought(g, 'My lesson was great. I’m ready for black runs!'); } else thought(g, 'My lesson was great. Blue runs feel easy now.'); }
+    else if (Math.random() < (g.clv === 2 ? 0.6 : learningOpen() ? 0.5 : 0.35)) { g.ab = 1; thought(g, g.clv === 2 ? 'I rode a chairlift in my lesson today! I’m ready for blue runs.' : 'My lesson was great. I’m ready for blue runs!'); }
+    else thought(g, g.clv === 2 ? 'I rode a chairlift in my lesson today!' : 'My lesson was great. I’m getting the hang of it!');
   }
   // Lodges and restaurants have restrooms, so a meal or warm-up covers that too.
   if (svc === 'food' || svc === 'warm' || svc === 'dine' || svc === 'finedine' || svc === 'apres') g.bl = 0;
@@ -21838,7 +21849,7 @@ function bldLive(B) {
     }
     case 'store': case 'gift': return `<b>${Math.min(s.seats, B.used.seat * AGENT)}</b> shopping · <b>${B.q.seat.length * AGENT}</b> in line`;
     case 'rental': case 'tuning': return `<b>${B.used.rent * AGENT}</b> being fitted · <b>${B.q.rent.length * AGENT}</b> in line · ${Math.max(0, s.inventory - B.rented * AGENT)} pairs left`;
-    case 'school': { const c = schoolClasses(B).length; return `<b>${B.used.lesson * AGENT}</b> in lessons${c ? ` · <b>${c}</b> ${c === 1 ? 'class' : 'classes'}` : ''} · <b>${B.q.lesson.length * AGENT}</b> waiting`; }
+    case 'school': { const c = classes.filter((o) => o.bid === B.id && o.st !== 'gone').length; return `<b>${B.used.lesson * AGENT}</b> in lessons${c ? ` · <b>${c}</b> ${c === 1 ? 'class' : 'classes'}` : ''} · <b>${B.q.lesson.length * AGENT}</b> waiting`; }
     case 'clinic': return `<b>${B.today.visits}</b> patients today · <b>${today ? today.patched : 0}</b> back on the snow`;
     case 'kids': return `<b>${B.today.visits}</b> of ${s.campers} kids at camp`;
     case 'condo': return `<b>${guests.reduce((a, g) => a + (g.hotel === B.id && g.owner && !g.gone ? AGENT : 0), 0)}</b> owners and <b>${guests.reduce((a, g) => a + (g.hotel === B.id && !g.owner && !g.gone ? AGENT : 0), 0)}</b> renters out on the mountain · <b>${guests.reduce((a, g) => a + (g.hotel === B.id && g.st === 'room' ? AGENT : 0), 0)}</b> resting at home`;
@@ -21930,151 +21941,307 @@ function bldSheet(B) {
 }
 
 /* ---------- Ski school classes ----------
-   A lesson is taught to a class. A student who starts one joins a class at their school: it meets in the yard for up to
-   CLASS_MEET minutes (or until it's full), warms up, then its instructor leads it in a line to the closest learning area
-   with a magic carpet or T-bar: up the lift, down a weaving line, a stop at the bottom for tips, and again, then back to
-   the yard to finish together. Only where they're drawn follows the class: what a lesson costs and teaches is as before.
-   Classes are kept on the students (cls, cT, cS, cI, cJ), so they survive a mid-day save. */
-const CLASS_MEET = 12, CLASS_LEN = 88, CLASS_WARM = 8, CLASS_END = 5, CLASS_GAP = 0.4, CLASS_REACH = 25;
-const CLASS_WALK = 3, CLASS_SKI = 2.4; // units a game minute: gliding out in a line, a careful snowplough
-const classSize = () => (learningOpen() ? 9 : 6); // as poolSlots: 6 students an instructor, 9 with a learning area
-function schoolClasses(B, skip) {
-  const cs = new Map();
-  for (const o of guests) if (o !== skip && o.st === 'lesson' && o.bid === B.id && o.cls != null) {
-    let c = cs.get(o.cls); if (!c) cs.set(o.cls, c = { id: o.cls, t: o.cT, s: o.cS, n: 0, who: [] });
-    c.n++; c.who.push(o);
+   Lessons are taught to classes, by level:
+     Level 1  first-timers: the closest magic carpet or T-bar up a learning area
+     Level 2  beginners: a chairlift by the school with a green run back to it
+     Level 3  intermediates: the same with a blue run
+   A student who starts a lesson joins a class of their level at their school. It meets in the yard for up to
+   CLASS_MEET minutes (or until it's full) and warms up, then its instructor leads it in a line to its lift. There it
+   waits its turn (the people already in line board first) or, on a lift with a lesson lane, boards on every few chairs.
+   Students and instructor take real seats on real chairs. At the top they gather, ski down in a line behind the
+   instructor, stop at the bottom for tips, and go again while the lesson has time, then walk back to the yard together
+   and finish. With no lift for their level in reach, a class practises in the yard. Classes live in `classes` (saved
+   with a mid-day save); their students stay in the 'lesson' state throughout, so nothing else in the day changes. */
+const CLASS_MEET = 12, CLASS_LEN = 88, CLASS_WARM = 8, CLASS_FORM = 0.6, CLASS_WALK = 3;
+const CLASS_REACH = [0, 25, 40, 40]; // how far from the school a class goes for its lift (25 is 250 m)
+const CLASS_LV = [null,
+  { name: 'Level 1', who: 'first-timers', ski: 2.4, gap: 0.9, stop: 2.5, amp: 0.3, f: 1.6 },
+  { name: 'Level 2', who: 'beginners', ski: 4.5, gap: 1.1, stop: 2, amp: 0.45, f: 1, sign: 0 },
+  { name: 'Level 3', who: 'intermediates', ski: 6, gap: 1.3, stop: 1.5, amp: 0.55, f: 0.8, sign: 1 }];
+let classes = [];
+const classById = new Map();
+const resetClasses = () => { classes = []; classById.clear(); };
+const classSize = (lv) => (lv === 1 && learningOpen() ? 9 : 6); // as poolSlots: 6 students an instructor, 9 on a learning area
+const classIn = (c) => c.st !== 'meet' && c.st !== 'warm' && c.st !== 'yard'; // out of the yard
+
+/* Where each level laps from a school: a lift and the runs back down to it. A run is a list of [trail id, from sample]:
+   a trail from the lift's top, then any trails it runs into, ending at the lift or the base beside it. */
+let routeMemo = new Map(), routeSig = '', routeAt = -1;
+function classRoute(B, lv) {
+  if (routeAt !== state.time) {
+    routeAt = state.time;
+    const sig = `${areaSig}|${world.lifts.map((L) => `${L.id}${canLoad(L) ? 'o' : ''}`).join(',')}|${world.trails.map((t) => (runnable(t) ? trailSign(t) : 'x')).join('')}|${world.buildings.length}`;
+    if (sig !== routeSig) { routeSig = sig; routeMemo.clear(); }
   }
-  return [...cs.values()];
+  const key = `${B.id}:${B.x},${B.z}:${lv}`;
+  if (!routeMemo.has(key)) routeMemo.set(key, findRoute(B, lv));
+  return routeMemo.get(key);
 }
-function joinClass(g, B) {
-  const size = classSize(), now = state.time, list = schoolClasses(B, g);
-  let c = list.filter((c) => c.t > now && c.n < size).sort((p, q) => p.t - q.t)[0]; // a class still meeting, with room
-  // Every instructor already out: catch up with the class that left last, if it has most of its lesson ahead.
-  if (!c && list.length >= bspec(B).classes) c = list.filter((c) => c.t + CLASS_LEN - now >= 45 && c.n < size).sort((p, q) => q.t - p.t)[0];
-  if (c) {
-    g.cls = c.id; g.cT = c.t; g.cS = c.s; g.cI = Math.max(c.n, ...c.who.map((o) => o.cI + 1)); g.cJ = c.t < now ? now : undefined;
-    if (c.t > now && c.n + 1 >= size) for (const o of [...c.who, g]) { o.cT = now; o.until = now + CLASS_LEN; } // full: off they go
-  } else {
-    const used = new Set(list.map((o) => o.s)); let s = 0; while (used.has(s)) s++;
-    g.cls = g.id; g.cT = now + CLASS_MEET; g.cS = s; g.cI = 0; g.cJ = undefined;
-  }
-  g.until = g.cT + CLASS_LEN;
-}
-// The surface lift a school's classes use: the closest one up a learning area, open, with ski lines that have snow.
-function classLift(B) {
-  let best = null, bd = CLASS_REACH;
+function findRoute(B, lv) {
+  const P = CLASS_LV[lv];
+  let best = null;
   for (const L of world.lifts) {
-    if (!LIFT_TYPES[L.type].surface || !L.open) continue;
-    const d = distXZ(B.door, L.a);
-    if (d < bd && world.trails.some((t) => t.virtual && !t.glade && !t.link && t.lift === L.id && runnable(t))) { best = L; bd = d; }
+    if (!canLoad(L) || isVillage(L) || distXZ(B.door, L.a) > CLASS_REACH[lv]) continue;
+    const runs = [];
+    if (lv === 1) {
+      if (!LIFT_TYPES[L.type].surface) continue;
+      for (const t of world.trails) if (t.virtual && !t.glade && !t.link && t.lift === L.id && runnable(t)) runs.push([[t.id, 0]]);
+    } else {
+      if (LIFT_TYPES[L.type].surface) continue;
+      for (const T of L.departing || []) {
+        if (T.virtual || T.link || !runnable(T)) continue;
+        const segs = [[T.id, 0]]; let t = T, top = trailSign(T);
+        for (let k = 0; k < 4 && t.to && t.to.kind === 'trail' && runnable(t.to.obj); k++) { const at = t.joinIdx; t = t.to.obj; segs.push([t.id, at]); top = Math.max(top, trailSign(t)); }
+        const end = t.samples[t.samples.length - 1];
+        if (top !== P.sign || !((t.to && t.to.kind === 'lift' && t.to.obj === L) || distXZ(end, L.a) < 15)) continue; // or ends close enough to walk over
+        runs.push(segs);
+      }
+    }
+    if (!runs.length) continue;
+    const ski = runs.map((r) => runPts(r, L).len).reduce((a, b) => a + b, 0) / runs.length;
+    const est = liftRideMinutes(L) + ski / P.ski + P.stop + 3 + distXZ(B.door, L.a) / CLASS_WALK * 2;
+    if (lv > 1 && est > 60) continue; // a lap wouldn't fit a lesson
+    if (!best || est < best.est) best = { lid: L.id, runs, est };
   }
   return best;
 }
-// Where a class's instructor stands in the school's yard (the spots drawStaff has always used).
+// The line a class skis down: from the gathering spot at the top, along the run, every other sample.
+function runPts(run, L, from) {
+  const pts = [from || L.b];
+  for (const [id, at] of run) {
+    const T = trailById(id); if (!T) continue;
+    const n = T.samples.length - 1;
+    for (let i = at; i <= n; i = i < n && i + 2 > n ? n : i + 2) pts.push({ x: T.samples[i].x, z: T.samples[i].z });
+  }
+  return mkLeg(pts);
+}
+function mkLeg(pts) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
+  return { pts, cum, len: cum[cum.length - 1] };
+}
+// The level a student's class is: what they are, or the nearest one this school can teach below it.
+function classLevel(g, B) {
+  let lv = g.ab >= 1 ? 3 : g.first && !g.lessoned ? 1 : 2;
+  if (lv === 3 && !classRoute(B, 3)) lv = 2;
+  if (lv === 2 && !classRoute(B, 2)) lv = 1;
+  return lv;
+}
+// Whether any school teaches blue-run classes today: only then do intermediates book lessons.
+let lv3At = -1, lv3 = false;
+const blueLessons = () => { if (lv3At !== state.time) { lv3At = state.time; lv3 = world.buildings.some((B) => B.type === 'school' && bldOpenNow(B) && classRoute(B, 3)); } return lv3; };
+function joinClass(g, B) {
+  const lv = classLevel(g, B), size = classSize(lv), now = state.time, mine = classes.filter((c) => c.bid === B.id);
+  const open = mine.filter((c) => c.lv === lv && (c.st === 'meet' || c.st === 'warm')); // still in the yard: no catching up out on the hill
+  let c = open.filter((o) => o.st === 'meet' && o.m.length < size).sort((p, q) => p.t - q.t)[0]
+    || (mine.length >= bspec(B).classes ? open.filter((o) => o.m.length < size + 3).sort((p, q) => q.t - p.t)[0] : null); // every instructor busy: squeeze in
+  if (!c) {
+    const used = new Set(mine.map((o) => o.s)); let s = 0; while (used.has(s)) s++;
+    c = { id: g.id, bid: B.id, lv, s, t: now + CLASS_MEET, end: now + CLASS_MEET + CLASS_LEN, m: [], st: 'meet', rides: [], laps: 0 };
+    classes.push(c); classById.set(c.id, c);
+  }
+  c.m.push(g.id); g.cls = c.id; g.clv = lv;
+  if (c.st === 'meet' && c.m.length >= size) { c.t = now; c.end = now + CLASS_LEN; } // full: off they go
+  for (const id of c.m) { const o = gById.get(id); if (o) o.until = c.end + 120; } // the class ends the lesson; this is only a backstop
+}
+
+/* Spots: where a class gathers (x, z, face: the way the instructor looks, at the class). Students stand in rows of five in
+   front of the instructor, facing them. { yard: 1 } is the school's yard. */
+function formSpot(a, k) {
+  if (k < 0) return { x: a.x, z: a.z, yaw: a.face };
+  const r = Math.floor(k / 5), c = (k % 5) - 2, fx = Math.sin(a.face), fz = Math.cos(a.face);
+  return { x: a.x + fx * (0.75 + r * 0.4) + fz * c * 0.38, z: a.z + fz * (0.75 + r * 0.4) - fx * c * 0.38, yaw: a.face + Math.PI };
+}
+function liftSpot(L, top) { // beside the loading point at the bottom, or past the station at the top
+  const s = top ? L.b : L.a, hx = L.lay.dx / L.lay.hlen, hz = L.lay.dz / L.lay.hlen, f = top ? 1.2 : -1.4, side = 1.6;
+  const x = s.x + hx * f + hz * side, z = s.z + hz * f - hx * side;
+  return { x, z, face: Math.atan2(x - s.x, z - s.z) };
+}
 function classYard(B, s) {
   const [x0, dx, per, z0, dz] = bspec(B).yard || [-1.1, 0.6, 4, 0.15, 0.9], k = s % Math.max(1, bspec(B).classes);
   const p = toWorld(B, x0 + (k % per) * dx, z0 + Math.floor(k / per) * dz);
-  return { x: p.x, z: p.z, yaw: B.rot * Math.PI / 2 + Math.PI };
+  return { x: p.x, z: p.z, face: B.rot * Math.PI / 2 + Math.PI };
 }
-// A class's route as timed keyframes from the start of its lesson: out of the yard (`out`), laps of the lift and a line,
-// back in the yard (`back`). Each key says how the class got there (m): w walk or glide, r ride, k ski, p stop.
-// Null when there's no learning area within reach, or the laps wouldn't fit: the class stays in the yard.
-let classPlans = new Map(), classSig = '', classAt = -1;
-function classPlan(B, cls, s) {
-  if (classAt !== state.time) {
-    classAt = state.time;
-    const sig = `${areaSig}|${world.lifts.map((L) => `${L.id}${L.open ? 'o' : ''}`).join(',')}|${world.buildings.length}|${world.trails.filter((t) => t.virtual && !t.glade && !runnable(t)).length}`;
-    if (sig !== classSig) { classSig = sig; classPlans.clear(); }
-  }
-  const key = `${B.id}:${B.x},${B.z},${B.rot}:${cls % 8}:${s}`; // a moved school walks out from its new yard
-  if (!classPlans.has(key)) classPlans.set(key, buildClassPlan(B, cls, s));
-  return classPlans.get(key);
+const spotOf = (c, a) => (a.yard ? classYard(bldById(c.bid), c.s) : a);
+
+/* Legs: a class walks (w) or skis (k) along a line of points. legS is how far along the instructor is; each student is
+   their place in line times the level's gap behind. A leg is done once the last student is in the spot at its end. */
+function setLeg(c, k, from, to, pts) {
+  c.leg = { k, pts: pts ? pts.map((p) => ({ x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 })) : null, to };
+  c.from = from; c.legS = 0; c.st = 'go'; c._leg = null;
 }
-function buildClassPlan(B, cls, s) {
-  const L = classLift(B); if (!L) return null;
-  const lines = world.trails.filter((t) => t.virtual && !t.glade && !t.link && t.lift === L.id && runnable(t));
-  const T = lines[cls % lines.length], Y = classYard(B, s), K = [], carpet = L.type === 'carpet';
-  const ride = LIFT_TYPES[L.type].speed / 10 / PACE * 60, bot = liftPoint(L, 0, new THREE.Vector3()).clone();
-  let t = 0, d = 0, prev = null;
-  const key = (x, z, y, m, sp) => {
-    if (prev) { const h = Math.hypot(x - prev.x, z - prev.z); t += m === 'p' ? 0 : h / sp; d += h; }
-    K.push(prev = { t, x, z, y, m, d });
-  };
-  const stop = (dur) => { const a = K[K.length - 2]; key(prev.x, prev.z, NaN, 'p', 1); prev.t = t += dur; prev.face = Math.atan2(a.x - prev.x, a.z - prev.z); }; // facing back up the line
-  const way = (a, b) => { for (const [x, z] of baseWay({ x: a.x, z: a.z }, b) || []) key(x, z, NaN, 'w', CLASS_WALK); key(b.x, b.z, NaN, 'w', CLASS_WALK); }; // round buildings, like any guest
-  key(Y.x, Y.z, NaN, 'w', 1);
-  way(Y, bot);
-  const atBot = t, lap0 = K.length;
-  const lap = () => {
-    for (let j = 1; j <= 8; j++) { const p = liftPoint(L, L.upLen * j / 8 - (j === 8 ? 0.01 : 0), _cp); key(p.x, p.z, carpet ? p.y + 0.02 : NaN, 'r', ride); }
-    const n = T.samples.length - 1;
-    for (let i = 0; i <= n; i = i < n && i + 2 > n ? n : i + 2) key(T.samples[i].x, T.samples[i].z, NaN, i ? 'k' : 'w', i ? CLASS_SKI : CLASS_WALK); // every other sample, and the last
-  };
-  lap();
-  const lapMove = t - atBot + Math.hypot(prev.x - bot.x, prev.z - bot.z) / CLASS_WALK;
-  const back = atBot, room = CLASS_LEN - CLASS_END - CLASS_WARM - atBot - back; // the walk back is about as long as the walk out
-  const n = Math.floor(room / (lapMove + 1.5));
-  if (n < 1) return null; // too far, or too long a lift for one lap
-  const pause = (room - n * lapMove) / n;
-  K.length = lap0; t = atBot; prev = K[lap0 - 1]; d = prev.d;
-  for (let i = 0; i < n; i++) { lap(); stop(pause); key(bot.x, bot.z, NaN, 'w', CLASS_WALK); }
-  way(bot, Y);
-  for (const k of K) k.t += CLASS_WARM;
-  return { K, out: CLASS_WARM, back: t + CLASS_WARM, head: L.lay.heading, L: L.id, name: T.name };
+function walkLeg(c, k, from, to) {
+  const a = spotOf(c, from), b = spotOf(c, to), pts = [a];
+  for (const [x, z] of baseWay({ x: a.x, z: a.z }, b) || []) pts.push({ x, z }); // round buildings, like any guest
+  pts.push(b);
+  setLeg(c, k, from, to, pts);
 }
-// Where on its route a class member is at time t (minutes into the lesson). The instructor (lead) skis backwards in
-// front of the class and faces it at stops; students (i, their place in line) fan out in rows in front of the instructor.
-function planPose(P, t, lead, i) {
-  const K = P.K; let lo = 0, hi = K.length - 1;
-  while (lo < hi - 1) { const m = (lo + hi) >> 1; if (K[m].t <= t) lo = m; else hi = m; }
-  const a = K[lo], b = K[hi], f = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0, 1) : 1, dx = b.x - a.x, dz = b.z - a.z;
-  let x = lerp(a.x, b.x, f), z = lerp(a.z, b.z, f), yaw = Math.atan2(dx, dz);
-  if (b.m === 'p') {
-    yaw = b.face;
-    if (!lead) {
-      const w = clamp(Math.min(t - a.t, b.t - t) / 0.4, 0, 1), r = Math.floor(i / 5), c = (i % 5) - 2, fx = Math.sin(yaw), fz = Math.cos(yaw);
-      x += w * (fx * (0.75 + r * 0.4) + fz * c * 0.38); z += w * (fz * (0.75 + r * 0.4) - fx * c * 0.38); yaw += Math.PI;
+function classLeg(c) {
+  if (c._leg) return c._leg;
+  const P = CLASS_LV[c.lv], L = liftById(c.lid);
+  let leg;
+  if (c.leg.k === 'ski') {
+    leg = L && c.run ? runPts(c.run, L, c.from) : mkLeg([c.from, L ? L.a : c.from]);
+    const e = leg.pts[leg.pts.length - 1], p = leg.pts[Math.max(0, leg.pts.length - 3)];
+    leg.to = c.leg.to = { x: e.x, z: e.z, face: Math.atan2(p.x - e.x, p.z - e.z) }; // the stop: the instructor looks back up the run
+    leg.sp = P.ski; leg.gap = P.gap; leg.ski = true;
+  } else { leg = mkLeg(c.leg.pts); leg.to = c.leg.to; leg.sp = CLASS_WALK; leg.gap = 0.7; }
+  return (c._leg = leg);
+}
+function legAt(leg, s) {
+  const { pts, cum } = leg; let lo = 0, hi = pts.length - 1;
+  while (lo < hi - 1) { const m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m; }
+  const a = pts[lo], b = pts[hi], f = clamp((s - cum[lo]) / ((cum[hi] - cum[lo]) || 1), 0, 1);
+  return { x: lerp(a.x, b.x, f), z: lerp(a.z, b.z, f), dx: b.x - a.x, dz: b.z - a.z };
+}
+
+/* ---- The day of a class ---- */
+function stepClasses(dt) {
+  if (!classes.length) return;
+  for (const c of classes) classStep(c, dt);
+  if (classes.some((c) => c.st === 'gone')) { classes = classes.filter((c) => c.st !== 'gone'); classById.clear(); for (const c of classes) classById.set(c.id, c); }
+}
+function classStep(c, dt) {
+  const B = bldById(c.bid), now = state.time;
+  if (!B || now > c.end + 60 || !c.m.length) return classDone(c); // held up far too long: everyone's back
+  const L = c.lid != null ? liftById(c.lid) : null;
+  switch (c.st) {
+    case 'meet': if (now >= c.t) c.st = 'warm'; break;
+    case 'warm': if (now >= c.t + CLASS_WARM) setOff(c, B); break;
+    case 'yard': if (now >= c.end) classDone(c); break;
+    case 'go': {
+      const leg = classLeg(c);
+      c.legS += leg.sp * dt / 60;
+      if (c.legS >= leg.len + c.m.length * leg.gap + CLASS_FORM) legDone(c, B, L);
+      break;
     }
-  } else if (b.m === 'r') {
-    if (!Number.isNaN(a.y) && !Number.isNaN(b.y)) return { x, y: lerp(a.y, b.y, f), z, yaw: P.head, sy: 1 };
-    yaw = P.head;
-  } else if (b.m === 'k') { // pizza turns: the whole line weaves through the same arcs
-    const dd = lerp(a.d, b.d, f), h = Math.hypot(dx, dz) || 1, o = Math.sin(dd * 1.6) * 0.3;
-    x -= dz / h * o; z += dx / h * o; yaw -= Math.cos(dd * 1.6) * 0.45;
-    if (lead) yaw += Math.PI;
+    case 'line': // boarding happens as chairs come round (classBoard); a lift that stops for long sends them back
+      if (!L) return classDone(c);
+      if (!canLoad(L) && !c.rides.length && (c.stuck = (c.stuck || 0) + dt / 60) > 10) walkLeg(c, 'back', c.from, { yard: 1 });
+      break;
+    case 'stop':
+      if (now >= c.wait) {
+        const here = c.from, back = distXZ(here, classYard(B, c.s)) / CLASS_WALK;
+        if (L && canLoad(L) && now + c.lapEst + back <= c.end + 5) walkLeg(c, 'lift', here, liftSpot(L));
+        else walkLeg(c, 'back', here, { yard: 1 });
+      }
+      break;
   }
-  return { x, y: heightAt(x, z) + 0.14, z, yaw, sy: 1 };
+  if (c.lid != null && classIn(c) && c.st !== 'gone' && !liftById(c.lid)) classDone(c); // its lift was taken down
 }
-// A student: in the yard before the class leaves and after it's back, out on the route in between.
+function setOff(c, B) {
+  const R = classRoute(B, c.lv);
+  if (!R) { c.st = 'yard'; return; } // nowhere to go: the yard it is
+  const L = liftById(R.lid);
+  c.lid = R.lid; c.run = R.runs[c.id % R.runs.length]; c.lapEst = R.est - distXZ(B.door, L.a) / CLASS_WALK * 2;
+  walkLeg(c, 'lift', { yard: 1 }, liftSpot(L));
+}
+function legDone(c, B, L) {
+  const k = c.leg.k, to = c.leg.to;
+  if (k === 'back') return classDone(c);
+  if (k === 'ski') { c.st = 'stop'; c.wait = state.time + CLASS_LV[c.lv].stop; c.from = to; c.laps++; if (c.lapT != null) c.lapEst = state.time + CLASS_LV[c.lv].stop - c.lapT; return; }
+  if (!L) return classDone(c);
+  c.st = 'line'; c.from = to; c.rides = []; c.stuck = 0; c.lapT = state.time;
+  c.ahead = L.lane ? 0 : L.queue.length; // without a lane they join the back of the line
+}
+function classDone(c) {
+  for (const id of c.m) { const g = gById.get(id); if (g && g.st === 'lesson' && g.cls === c.id) g.until = state.time; }
+  c.st = 'gone'; c.rides = [];
+}
+/* ---- On the lift ---- */
+// A chair at the bottom: a class whose turn it is takes its seats, the instructor first. With a lesson lane, a class
+// takes one chair in three (one belt slat in two on a carpet) while others are in line, and every chair when not.
+function classBoard(L, i, n, seats) {
+  for (const c of classes) {
+    if (c.st !== 'line' || c.lid !== L.id || n >= seats) continue;
+    if (L.lane) {
+      if (L.queue.length && (L.laneK = (L.laneK || 0) + 1) % (L.type === 'carpet' ? 2 : 3)) continue;
+      if (L.queue.length > 4 && Math.random() < 0.35) { // the head of a long line watches a class go ahead of them
+        const q = L.queue[0]; q.sat = clamp(q.sat - 1.5, 0, 100); today.complaints.lane = (today.complaints.lane || 0) + 1;
+        if (!q.laneSaid) { q.laneSaid = true; thought(q, `A ski school class got on ${L.name} ahead of us.`); }
+      }
+    } else if (c.ahead > 0) continue;
+    const on = new Set(c.rides.map((r) => r[0]));
+    for (const who of [0, ...c.m]) { if (n >= seats) break; if (!on.has(who)) c.rides.push([who, i, n++, 0]); }
+    if (c.rides.length > c.m.length) c.st = 'ride';
+    break; // one class a chair
+  }
+  return n;
+}
+// Guests from the line boarded a chair: classes behind them move up.
+function classMoveUp(L, k) { if (k) for (const c of classes) if (c.st === 'line' && c.lid === L.id && !L.lane) c.ahead -= k; }
+// A chair at the top: class members on it get off and gather; once they're all off, down they go.
+function classOff(L, i) {
+  for (const c of classes) {
+    if (c.lid !== L.id || (c.st !== 'ride' && c.st !== 'line')) continue;
+    for (const r of c.rides) if (r[1] === i && !r[3]) r[3] = 1;
+    if (c.st === 'ride' && c.rides.every((r) => r[3])) { setLeg(c, 'ski', liftSpot(L, true), null); c.rides = []; }
+  }
+}
+const classSeats = (L, i, used) => { for (const c of classes) if (c.lid === L.id) for (const r of c.rides) if (r[1] === i && !r[3]) used.add(r[2]); };
+const classRiding = (L) => classes.some((c) => c.lid === L.id && c.rides.some((r) => !r[3]));
+const classWaiting = (L) => classes.some((c) => c.lid === L.id && c.st === 'line');
+
+/* ---- Drawing ---- */
+function classPose(c, k, home) { // k: place in line, -1 for the instructor; home: their spot in the yard
+  const L = c.lid != null ? liftById(c.lid) : null, who = k < 0 ? 0 : c.m[k];
+  if (!classIn(c) || c.st === 'gone') return home;
+  if ((c.st === 'line' || c.st === 'ride') && L) {
+    const r = c.rides.find((o) => o[0] === who);
+    if (r && !r[3]) return guestPos({ st: 'ride', L, chair: r[1], seat: r[2] });
+    const f = formSpot(r ? liftSpot(L, true) : c.from, k);
+    return { x: f.x, y: heightAt(f.x, f.z) + 0.14, z: f.z, yaw: f.yaw, sy: 1 };
+  }
+  const leg = classLeg(c), P = CLASS_LV[c.lv], s = k < 0 ? c.legS : c.legS - (k + 1) * leg.gap, gy = (x, z) => heightAt(x, z) + 0.14;
+  const place = (a) => { // where they stand at the start or end of the leg
+    if (!a.yard) { const f = formSpot(a, k); return { x: f.x, y: gy(f.x, f.z), z: f.z, yaw: f.yaw }; }
+    if (k >= 0) return home;
+    const B = bldById(c.bid), Y = classYard(B, c.s); return { x: Y.x, y: B.baseY + 0.06, z: Y.z, yaw: Y.face };
+  };
+  const onLeg = (d) => {
+    const q = legAt(leg, d); let { x, z } = q, yaw = Math.atan2(q.dx, q.dz);
+    if (leg.ski) { // snowplough turns: the whole line weaves through the same arcs
+      const h = Math.hypot(q.dx, q.dz) || 1, o = Math.sin(d * P.f) * P.amp; x -= q.dz / h * o; z += q.dx / h * o; yaw -= Math.cos(d * P.f) * 0.45;
+      if (k < 0 && c.lv === 1) yaw += Math.PI; // a Level 1 instructor skis backwards, watching the class
+    }
+    return { x, y: gy(x, z), z, yaw };
+  };
+  let p;
+  if (s <= 0) p = place(c.from);
+  else if (s < leg.len) {
+    p = onLeg(s);
+    if (s < CLASS_FORM) { const q = place(c.from), w = s / CLASS_FORM; p = { x: lerp(q.x, p.x, w), y: lerp(q.y, p.y, w), z: lerp(q.z, p.z, w), yaw: w > 0.5 ? p.yaw : q.yaw }; }
+  } else if (k < 0) p = place(leg.to);
+  else { const q = onLeg(leg.len), e = place(leg.to), w = clamp((s - leg.len) / CLASS_FORM, 0, 1); p = { x: lerp(q.x, e.x, w), y: lerp(q.y, e.y, w), z: lerp(q.z, e.z, w), yaw: w > 0.5 ? e.yaw : q.yaw }; }
+  return { x: p.x, y: p.y, z: p.z, yaw: p.yaw, sy: 1 };
+}
 function studentPose(g, B, home) {
-  const P = classPlan(B, g.cls, g.cS);
-  if (!P) return home;
-  const now = state.time, tau = now - g.cT - (g.cI + 1) * CLASS_GAP;
-  if (tau <= P.out || tau >= P.back + 1) return home;
-  const q = planPose(P, tau, false, g.cI);
-  let w = tau < P.out + 1 ? tau - P.out : tau > P.back ? 1 - (tau - P.back) : 1; // from and back to their spot in the yard
-  if (g.cJ != null && now - g.cJ < 3) w = Math.min(w, (now - g.cJ) / 3); // a late joiner catches up
-  if (w >= 1) return q;
-  return { x: lerp(home.x, q.x, w), y: lerp(home.y, q.y, w), z: lerp(home.z, q.z, w), yaw: w > 0.5 ? q.yaw : home.yaw, sy: 1 };
+  const c = classById.get(g.cls);
+  return c ? classPose(c, c.m.indexOf(g.id), home) : home;
 }
-// Classes seen while drawing this frame (one entry each), for their instructors.
-const liveClasses = new Map(), oldLessons = new Map();
-function noteLesson(g) {
-  if (g.cls == null) { oldLessons.set(g.bid, (oldLessons.get(g.bid) || 0) + 1); return; }
-  if (!liveClasses.has(g.cls)) liveClasses.set(g.cls, { bid: g.bid, t: g.cT, s: g.cS });
+// The instructors: one a class, drawn with the guests each frame.
+function drawClasses(n) {
+  for (const c of classes) {
+    if (n >= MAX_G || c.st === 'gone') continue;
+    const B = bldById(c.bid); if (!B) continue;
+    const Y = classYard(B, c.s), home = { x: Y.x, y: B.baseY + 0.06, z: Y.z, yaw: Y.face + Math.sin(state.time * 0.5 + c.s) * 0.4, sy: 1 };
+    const p = classPose(c, -1, home);
+    writeFig(n++, p.x, p.y, p.z, p.yaw, p.sy, instructorLook(), 0);
+  }
+  return n;
 }
-function instructorPose(c, B) {
-  const P = classPlan(B, c.id, c.s), tau = state.time - c.t;
-  if (P && tau > P.out && tau < P.back) return planPose(P, tau, true, 0);
-  const Y = classYard(B, c.s);
-  return { x: Y.x, y: B.baseY + 0.06, z: Y.z, yaw: Y.yaw + Math.sin(state.time * 0.5 + c.s) * 0.4, sy: 1 };
-}
+// Lessons from a mid-day save made before classes: the old yard instructors, one for every six.
+const oldLessons = new Map();
+function noteLesson(g) { if (g.cls == null || !classById.has(g.cls)) oldLessons.set(g.bid, (oldLessons.get(g.bid) || 0) + 1); }
 // What the school's card says about where its classes ski.
 function classWhere(B) {
-  const L = classLift(B), P = L && classPlan(B, 0, 0), far = units.metric ? '250 m' : '820 ft';
-  if (P) return `Classes ski <b>${esc(P.name)}</b>, up and down ${esc(L.name)}.`;
-  if (L) return `${esc(L.name)} is too long for classes to fit laps into a lesson, so they practise in the yard.`;
-  return `Classes practise in the yard. Build a learning area with a magic carpet within ${far} and they’ll ski it.`;
+  return [1, 2, 3].map((lv) => {
+    const R = classRoute(B, lv), L = R && liftById(R.lid), T = R && trailById(R.runs[0][0][0]), P = CLASS_LV[lv];
+    const where = R ? (lv === 1 ? `${esc(T.name)}, on ${esc(L.name)}` : `${esc(L.name)}, then ${R.runs.length === 1 ? esc(T.name) : `${R.runs.length} ${lv === 2 ? 'green' : 'blue'} runs`}`)
+      : lv === 1 ? 'the yard. A learning area with a magic carpet close by gets them out on the snow.'
+      : `none yet. It needs a chairlift close to the school with a ${lv === 2 ? 'green' : 'blue'} run back to it${lv === 2 ? ', so beginners join Level 1' : ''}.`;
+    return `<b>${P.name}</b> · ${P.who}: ${where}`;
+  }).join('<br>');
 }
 // Instructor jackets and helmets: one uniform for the whole resort, picked on any ski school's card.
 const SCHOOL_JACKETS = [[0x2f8f5e, 'Green'], [0x2a62c9, 'Blue'], [0x1f3a68, 'Navy'], [0x24272e, 'Black'], [0xe0702a, 'Orange'], [0xe8b923, 'Yellow'], [0x7a4bc4, 'Purple'], [0x1b8fa6, 'Teal']];
@@ -22111,13 +22278,7 @@ function drawStaff(n) {
       }
     }
   }
-  for (const [id, c] of liveClasses) { // one instructor a class, leading it
-    const B = bldById(c.bid);
-    if (!B || n >= MAX_G) continue;
-    const p = instructorPose({ id, t: c.t, s: c.s }, B);
-    writeFig(n++, p.x, p.y, p.z, p.yaw, p.sy, instructorLook(), 0);
-  }
-  return n;
+  return drawClasses(n); // one instructor a class, leading it
 }
 const busMeshes = [];
 function drawBuses() {
@@ -25661,6 +25822,14 @@ function learnerSection(L) {
       <button class="switch" role="switch" aria-checked="${!!L.learn}" data-action="learnLift" aria-label="Learners only" ${visiting ? 'disabled' : ''}><i></i></button></div>
     ${L.learn && also.length ? `<p class="help warn">Other skiers used this lift to get to ${esc(also.join(', '))}. Make sure they have another way there.</p>` : ''}`;
 }
+// The lesson lane: ski school classes board this lift on every few chairs instead of waiting at the back of the line.
+function laneSection(L) {
+  if (isVillage(L) || !world.buildings.some((B) => B.type === 'school')) return '';
+  const using = classes.filter((c) => c.lid === L.id && classIn(c)).length;
+  return `<div class="toggle-row"><div><b>Lesson lane</b><span>${L.lane ? `Ski school classes skip the line, taking one chair in ${L.type === 'carpet' ? 'two' : 'three'} while others wait.` : 'Let ski school classes skip the line. Faster lessons, but people in line may grumble.'}</span></div>
+      <button class="switch" role="switch" aria-checked="${!!L.lane}" data-action="laneLift" aria-label="Lesson lane" ${visiting ? 'disabled' : ''}><i></i></button></div>
+    ${using ? `<p class="help">${using === 1 ? 'A class is' : `${using} classes are`} using it right now.</p>` : ''}`;
+}
 function bikeCarrierSection(L) {
   if (!SUMMER_ON || !L.fromBase || LIFT_TYPES[L.type].surface || isVillage(L)) return '';
   if (L.type === 'gondola') return '<p class="help">Summer: the gondola takes mountain bikes in its cabins.</p>';
@@ -26028,6 +26197,7 @@ function showReport(r = state.lastReport, past = false) {
   if (c.noPark >= 10 && !r.park) note(2, `${c.noPark} park fans found no terrain park. Trail › Terrain park adds jumps, rails and a halfpipe.`);
   if (c.noLearn) note(3, `${c.noLearn} first-timers had nowhere gentle to learn and went straight onto the trails.${past || world.areas.length ? '' : ' <button class="link" data-rp="area">Paint a learning area tonight</button>'}`);
   if (c.lineBreak) note(1, `${c.lineBreak} guests skipped a long lift line for a break indoors.`);
+  if (c.lane) note(1, `Ski school classes went ahead of a long line in a lesson lane ${c.lane} ${c.lane === 1 ? 'time' : 'times'}. A few guests grumbled.`);
   if (c.wait) note(2, `${c.wait} lift rides came after a longer wait than the guest wanted.`);
   if (c.steep) note(c.misSign ? 3 : 2, `${c.steep} runs were too steep for the skier taking them.${c.misSign ? ` ${c.misSign} of those were on trails signed easier than they ski.` : ''}`);
   if (r.meals && r.meals.onTime + r.meals.delayed + r.meals.missed) note(r.meals.missed || r.meals.delayed ? 3 : 1, hungryNote(r));
@@ -30513,9 +30683,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
   { v: '4.37', date: 'Dec 3, 2026', title: 'Ski school classes on the snow', items: [
-    'Lessons are now taught in classes. Students meet their instructor in the ski school’s yard, warm up, then follow the instructor in a line out to the closest learning area: up the magic carpet, down the slope in snowplough turns, and a stop at the bottom for tips. After a few laps they head back to the school together.',
-    'The instructor skis backwards in front of the class so they can watch their students.',
-    'Classes use a learning area with a magic carpet or T-bar within about 250 m of the school. Without one, they practise in the yard as before. The ski school’s card tells you where its classes ski.',
+    'Lessons are now taught in classes, and the classes go out on the mountain. Students meet their instructor in the ski school’s yard and warm up, then follow the instructor in a line to their lift. They ride up together, ski down in a line behind the instructor, stop at the bottom for tips, and go again while the lesson has time. Then they head back to the school together.',
+    'Three levels. Level 1 is for first-timers, on a magic carpet or T-bar up a learning area. Level 2 is for beginners, on a chairlift by the school with a green run back to it. Level 3 is for intermediates, on a chairlift with a blue run back to it. Intermediates now book lessons too, wherever a school teaches Level 3.',
+    'Classes take real seats on the lift and wait their turn in line. Switch on a Lesson lane on any lift and classes skip the line instead, taking one chair in three (every other slat on a magic carpet). Faster lessons, but people waiting may grumble.',
+    'The ski school’s card tells you where each level skis, or what it needs. With nowhere to go, a class practises in the yard as before.',
     'Pick your instructors’ jacket and helmet colours on any ski school’s card. Every instructor at your resort wears the same uniform.',
   ] },
   { v: '4.36.2', date: 'Dec 3, 2026', title: 'Shuttles go the right way', small: true, items: [
