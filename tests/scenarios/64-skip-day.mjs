@@ -24,7 +24,7 @@ export default async function ({ browser, url }) {
   // a parade night stops at dusk
   await g.ev(`(() => { closeEarly(); })()`);
   await waitFor(g, `state.phase === 'report'`, 20000);
-  await g.ev(`(() => { $('report').hidden = true; nextDay(); state.event = { type: 'torch', days: [state.day] }; openDay(); })()`);
+  await g.ev(`(() => { $('report').hidden = true; nextDay(); state.events = [{ id: 1, type: 'torch', days: [state.day], size: 1, cost: 20000, items: [] }]; openDay(); })()`);
   await g.click('#tbSkip');
   assert(await waitFor(g, `!skipRun`), 'the skip ends');
   eq(await g.ev(`[state.phase, Math.round(state.time) >= TORCH.parade[0] - 6 && state.time < TORCH.parade[0]]`), ['open', true], 'it stops just before the torchlight parade');

@@ -42,7 +42,7 @@ export default async function ({ browser, url }) {
   // a holiday weekend coming up with nothing booked
   const d = await g.ev(`(() => { for (let d = 30; d < 120; d++) { state.day = d; state.nudges = null; const sat = nextSaturday(); if (sat != null && sat - d <= 6 && [sat - 1, sat, sat + 1, sat + 2].some((x) => holidayOf(dateOf(x))) && Object.keys(EVENTS).some((k) => eventSlot(k).days)) return d; } return null; })()`);
   assert(d != null, 'found a day before a holiday weekend');
-  await g.ev(`(() => { state.day = ${d}; state.event = null; state.nudges = null; eventNudge(); })()`); await g.wait(3600);
+  await g.ev(`(() => { state.day = ${d}; state.events = []; state.nudges = null; eventNudge(); })()`); await g.wait(3600);
   assert(/holiday weekend/.test(await g.ev(`$('toast').textContent`)), 'a holiday weekend suggests an event');
   await g.click('#toast button'); await g.wait(200);
   eq(await g.ev(`selected && selected.obj`), 'events', 'and opens Events');

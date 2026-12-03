@@ -18,7 +18,7 @@ export default async function ({ browser, url }) {
     return ok;
   })()`);
   // Race weekend needs a black diamond: mark one trail as black
-  await g.ev(`(() => { world.trails[0].sign = 2; state.passPrice = 0; bookEvent('race'); while (state.day < state.event.days[0]) waitDay(); for (let k = 0; k < NV*NV; k++) NS[k] = 50; refreshSnowState(todayWx()); refreshTimebar(true); })()`);
+  await g.ev(`(() => { world.trails[0].sign = 2; state.passPrice = 0; bookEvent('race'); while (state.day < state.events[0].days[0]) waitDay(); for (let k = 0; k < NV*NV; k++) NS[k] = 50; refreshSnowState(todayWx()); refreshTimebar(true); })()`);
   assert(/Race day/.test(await g.ev(`$('tbSub').innerText`)), 'top bar shows race day');
   await g.ev(`openDay()`); await runTo(700);
   eq(await g.ev(`raceTrail() && raceTrail().id`), await g.ev(`world.trails[0].id`), 'race on the black run');
@@ -34,8 +34,8 @@ export default async function ({ browser, url }) {
   await g.ev(`syncRaceCourse()`);
   eq(await g.ev(`raceCourse`), null, 'course comes down after the race');
   // Pond skim in March
-  await g.ev(`(() => { state.event = null; state.day = 94; refreshSnowState(todayWx()); bookEvent('pond'); while (state.day < state.event.days[0]) waitDay(); for (let k = 0; k < NV*NV; k++) NS[k] = 50; refreshSnowState(todayWx()); refreshTimebar(true); })()`);
-  eq(await g.ev(`state.event.type`), 'pond', 'pond skim booked');
+  await g.ev(`(() => { state.events = []; state.day = 94; refreshSnowState(todayWx()); bookEvent('pond'); while (state.day < state.events[0].days[0]) waitDay(); for (let k = 0; k < NV*NV; k++) NS[k] = 50; refreshSnowState(todayWx()); refreshTimebar(true); })()`);
+  eq(await g.ev(`state.events[0].type`), 'pond', 'pond skim booked');
   assert(/Pond skim today/.test(await g.ev(`$('tbSub').innerText`)), 'top bar shows pond skim');
   await g.ev(`openDay()`); await runTo(700);
   await g.ev(`syncPond()`);

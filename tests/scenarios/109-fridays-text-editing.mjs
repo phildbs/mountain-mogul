@@ -20,9 +20,9 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`planFor(${fri})`), 'weekday', 'one-day choice overrides Friday default');
   await g.click('[data-action=opsDay][data-v=weekend]');
   eq(await g.ev(`state.ops.override`), null, 'choosing default clears the override');
-  await g.ev(`state.event = { days: [${fri}] }; state.ops.override = { day: ${fri}, plan: 'quiet' }`);
+  await g.ev(`state.events = [{ id: 1, type: 'race', days: [${fri}], items: [] }]; state.ops.override = { day: ${fri}, plan: 'quiet' }`);
   eq(await g.ev(`planFor(${fri})`), 'weekend', 'event takes priority over override');
-  await g.ev(`state.event = null; state.ops.override = null; saveNow()`);
+  await g.ev(`state.events = []; state.ops.override = null; saveNow()`);
   await g.page.reload(); await g.reloaded(); await g.click('#startBtn'); await g.wait(300);
   eq(await g.ev(`[state.ops.fridayWeekend, planFor(${fri}), planFor(${quiet})]`), [true, 'weekend', 'weekend'], 'Friday setting survives reload');
   await g.ev(`openManage('ops')`); await g.click('[data-action=opsFriday]');

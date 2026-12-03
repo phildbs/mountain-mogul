@@ -20,7 +20,7 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`seasonOver()`), true, 'June 1 is summer');
   // May is warmer than April, and a pond skim can be booked for a May weekend
   assert(await g.ev(`climate(175).hi > climate(150).hi + 4`), 'late May is warmer than late April');
-  await g.ev(`(() => { state.day = 156; state.event = null; ${deep} })()`);
+  await g.ev(`(() => { state.day = 156; state.events = []; ${deep} })()`);
   eq(await g.ev(`eventSlot('pond').days`), [158], 'pond skim on Sat May 8');
   // snow guns run through April and are off from May 1
   const guns = (day) => g.ev(`(() => { state.day = ${day}; for (const t of world.trails) t.sm = { on: true, mode: 'always', target: 99 }; return runSnowmaking(0).trails; })()`);
