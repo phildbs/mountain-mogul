@@ -1058,6 +1058,27 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
 
 ## AI collaboration notes
 
+### 2026-12-03 · Claude · Ski school on the mountain (plan, nothing built yet; branch `ccr-f98894ba-zgbxkr`)
+Phil's idea: lesson groups led out onto the mountain by instructors, a lesson lane at lifts, much bigger beginner areas
+that can be kept for lessons, decor for them, and small touches like instructor jacket colour.
+Today: a lesson is ~90 min standing in the school's yard (`g.st === 'lesson'`, `guestPos`); instructors are drawn standing
+there in `INSTRUCTOR_LOOK` (`drawStaff`); learning areas are painted cells (`AREA_MAX_GRADE` 0.24) served by a carpet or
+T-bar; lifts have a Learners only switch (`L.learn`, `canRide`).
+**Phil's decisions (Dec 3):** the lesson lane is a **switch on each lift**. Who may use a lift or learning area is a
+setting: everyone, or lessons only (lifts keep Beginners only as a third choice). Snowboard lessons: later.
+Plan, in order:
+1. Groups on the snow: one instructor leads 3–6 students in a line (students follow the leader's track, cheap to draw);
+   day shape: meet at numbered signs ~9:45, yard warm-up, carpet laps, lunch together, back ~15:30. Jacket and helmet
+   colour picker on the school panel, one uniform for the resort (block patrol red with a white cross). Kids smaller, bibs.
+2. Lesson lane switch per lift: groups board 1 chair in every 3–4, ride together; guests in the main line may grumble.
+   Levels: 1 carpet, 2 a green chair, 3 a first blue with the instructor.
+3. Lessons only setting on learning areas and lifts (self-taught first-timers turned away, some complain); bigger zones with
+   several carpets and a green graduation run; a decor pack (animal cutouts, slalom gates and cones, arch with the
+   school name, small rollers and banked turn, Pizza / French fries signs, class meeting signs, coloured fence) with a
+   small, capped lift to lesson satisfaction.
+4. Private lessons (one guest, premium price, anywhere), then instructor staffing and wages.
+Saves: new fields need defaults (lane off, everyone allowed, default green jacket). (Claude, Dec 3)
+
 ### 2026-11-16 · Claude · 4.12 Dev blog (branch `ccr-ce55944a-6frri6`, published Nov 16 on Phil's "Publish"; GitHub run 694 green on 987de5a)
 Phil: a dev blog with a button from the title screen; players with names comment, anyone reacts with emoji; first post "Hello players!" (his words, as written). Subtitled "The only part of this game written by a human." Phil: his name appears **only** where he signs a post (the page says "the developer" elsewhere).
 - `blog.html`: a standalone page like the roadmap (same look, same Supabase client, so the game's sign-in carries over). Posts are written into the page, newest first, as `<article class="post" data-post="id">`. **Never change a `data-post` id once published**: comments, reactions and the game's tag are keyed by it. To add a post, put a new article above the others.
