@@ -13043,15 +13043,31 @@ function maskWood(m, a, b, trim = 0) {
   return w;
 }
 // Every base square's next step towards one goal square (8 ways, no corner cutting), kept for the goals in use.
+// Kept only for squares a guest can walk on (`M.at` numbers them), so 160 fit where 48 whole-map ones did: Bluebird
+// Point's 385 goals were each searched 11 times a morning (Dec 3). The heap is two number arrays shared by every search,
+// with the same order as before, so guests take the same ways.
+let floodHeapD = new Float64Array(1 << 16), floodHeapK = new Int32Array(1 << 16), floodNext = null, floodDist = null;
 function maskFlood(M, goal) {
   let F = M.floods.get(goal);
   if (F) { M.floods.delete(goal); M.floods.set(goal, F); return F; } // most recently used last
-  const m = M.m, next = new Int32Array(NV * NV).fill(-1), dist = new Float64Array(NV * NV).fill(Infinity), heap = [[0, goal]];
+  const m = M.m;
+  if (!M.at) { M.at = new Int32Array(NV * NV).fill(-1); let n = 0; for (let k = 0; k < m.length; k++) if (m[k] && m[k] !== BASE_BLOCK) M.at[k] = n++; M.atN = n; }
+  if (!floodNext) { floodNext = new Int32Array(NV * NV); floodDist = new Float64Array(NV * NV); }
+  const next = floodNext.fill(-1), dist = floodDist.fill(Infinity);
+  let HD = floodHeapD, HK = floodHeapK, len = 1; HD[0] = 0; HK[0] = goal;
   dist[goal] = 0; next[goal] = goal;
-  const push = (e) => { heap.push(e); let c = heap.length - 1; while (c) { const p = (c - 1) >> 1; if (heap[p][0] <= heap[c][0]) break; [heap[p], heap[c]] = [heap[c], heap[p]]; c = p; } };
-  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let s = c; if (l < heap.length && heap[l][0] < heap[s][0]) s = l; if (r < heap.length && heap[r][0] < heap[s][0]) s = r; if (s === c) break; [heap[s], heap[c]] = [heap[c], heap[s]]; c = s; } } return top; };
-  while (heap.length) {
-    const [d, k] = pop(); if (d > dist[k]) continue;
+  const push = (d, k) => {
+    if (len === HD.length) { const d2 = new Float64Array(len * 2), k2 = new Int32Array(len * 2); d2.set(HD); k2.set(HK); HD = floodHeapD = d2; HK = floodHeapK = k2; }
+    let c = len++; HD[c] = d; HK[c] = k;
+    while (c) { const p = (c - 1) >> 1; if (HD[p] <= HD[c]) break; const td = HD[p], tk = HK[p]; HD[p] = HD[c]; HK[p] = HK[c]; HD[c] = td; HK[c] = tk; c = p; }
+  };
+  while (len) {
+    const d = HD[0], k = HK[0];
+    if (--len) { // the last entry to the top, then down
+      HD[0] = HD[len]; HK[0] = HK[len]; let c = 0;
+      for (;;) { const l = 2 * c + 1, r = l + 1; let s = c; if (l < len && HD[l] < HD[s]) s = l; if (r < len && HD[r] < HD[s]) s = r; if (s === c) break; const td = HD[s], tk = HK[s]; HD[s] = HD[c]; HK[s] = HK[c]; HD[c] = td; HK[c] = tk; c = s; }
+    }
+    if (d > dist[k]) continue;
     const i = k % NV, j = (k - i) / NV;
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
       if (!di && !dj) continue;
@@ -13059,11 +13075,13 @@ function maskFlood(M, goal) {
       const n = nj * NV + ni; if (!m[n] || m[n] === BASE_BLOCK) continue;
       if (di && dj && (!m[j * NV + ni] || !m[nj * NV + i] || m[j * NV + ni] === BASE_BLOCK || m[nj * NV + i] === BASE_BLOCK)) continue;
       const nd = d + (di && dj ? 1.414 : 1) * (m[n] === 2 ? BASE_WOOD : 1); if (nd >= dist[n]) continue;
-      dist[n] = nd; next[n] = k; push([nd, n]);
+      dist[n] = nd; next[n] = k; push(nd, n);
     }
   }
-  F = { next, dist };
-  M.floods.set(goal, F); if (M.floods.size > 48) M.floods.delete(M.floods.keys().next().value);
+  const at = M.at, cn = new Int32Array(M.atN), cd = new Float64Array(M.atN);
+  for (let k = 0; k < at.length; k++) if (at[k] >= 0) { cn[at[k]] = next[k]; cd[at[k]] = dist[k]; }
+  F = { next: cn, dist: cd };
+  M.floods.set(goal, F); if (M.floods.size > 160) M.floods.delete(M.floods.keys().next().value);
   return F;
 }
 // The corners of a walk across the base round a hill, or null to walk straight.
@@ -13079,9 +13097,10 @@ function baseWay(g, p) {
   // The way between two squares is the same both ways, so a search already done from where they stand (a lift's
   // bottom, say) serves a walk back to each guest's own parking space without a new one.
   const back = M.floods.has(a) && !M.floods.has(b), root = back ? a : b, far = back ? b : a, F = maskFlood(M, root);
-  if (F.next[far] < 0 || F.dist[far] > d * BASE_WOOD + 10) return null; // no way round on base ground: as before
+  const ix = M.at; // the flood keeps walkable squares only, by their number
+  if (F.next[ix[far]] < 0 || F.dist[ix[far]] > d * BASE_WOOD + 10) return null; // no way round on base ground: as before
   const chain = [];
-  for (let k = far, n = 0; k !== root && n < 4000; n++) { k = F.next[k]; chain.push(k); }
+  for (let k = far, n = 0; k !== root && n < 4000; n++) { k = F.next[ix[k]]; chain.push(k); }
   if (back) { chain.reverse(); chain.shift(); chain.push(b); } // a..b read backwards: drop a, end on b
   const cells = chain.map((k) => ({ x: k % NV - HALF, z: Math.floor(k / NV) - HALF, w: m[k] === 2 }));
   cells.push({ x: p.x, z: p.z, w: m[b] === 2 });
@@ -13155,17 +13174,21 @@ const baseOf = (p) => {
 let xBases = null, xStep = false;
 function crossSites() {
   if (xBases) return xBases;
-  const r = { lifts: [], stns: [], base: [] };
+  const r = { lifts: [], stns: [], base: [], pair: new Map() };
   for (const L of world.lifts) {
     if (L.fromBase && !isVillage(L)) r.base.push({ L, z: baseOf(L.a) });
-    if (isVillage(L)) { const a = baseOf(L.a), b = baseOf(L.b); if (a !== b) r.lifts.push({ L, a, b }); }
+    if (isVillage(L)) { const a = baseOf(L.a), b = baseOf(L.b); if (a !== b) { const e = { L, a, b }; r.lifts.push(e); for (const k of [a * 64 + b, b * 64 + a]) { if (!r.pair.has(k)) r.pair.set(k, []); r.pair.get(k).push(e); } } }
   }
   for (const B of world.buildings) if (isStation(B)) { const z = baseOf(B.door); (r.stns[z] = r.stns[z] || []).push(B); }
   if (xStep) xBases = r;
   return r;
 }
-const villageLifts = (za, zb) => { const out = []; for (const e of crossSites().lifts) if (e.L.open && !e.L.windHold && (e.a === za || e.b === za) && (e.a === zb || e.b === zb)) out.push(e.L); return out; };
-const zoneStations = (z) => (crossSites().stns[z] || []).filter(bldOpenNow);
+// The village gondolas open between two bases, with the base each end is at (`a`, `b`): looked up by the pair, as
+// guests weigh crossing thousands of times a step (a third of a busy morning at Mosiland, Dec 3).
+const villageLinks = (za, zb) => { const out = []; for (const e of (za === zb ? crossSites().lifts.filter((x) => x.a === za || x.b === za) : crossSites().pair.get(za * 64 + zb) || [])) if (e.L.open && !e.L.windHold) out.push(e); return out; };
+const villageLifts = (za, zb) => villageLinks(za, zb).map((e) => e.L);
+// Open shuttle stations at a base, worked out once with the sites (time doesn't move within a step). Don't sort it in place.
+const zoneStations = (z) => { const r = crossSites(), o = r.open || (r.open = []); return o[z] || (o[z] = (r.stns[z] || []).filter(bldOpenNow)); };
 const baseShuttle = (za, zb) => zoneStations(za).length > 0 && zoneStations(zb).length > 0;
 const LOOP_SEATS = 40, LOOP_WAIT = 8, LOOP_MAX = 6; // a base shuttle bus, about how long a wait for one feels, and the most on the road
 let loopWait = {}; // guests waiting for the base shuttle at each base, counted each step
@@ -13190,7 +13213,7 @@ const baseWalk = (za, zb) => (baseCount() > mapBaseCount() && basesMemo.walk[za]
 function linkCost(za, zb) {
   const w = baseWalk(za, zb);
   let c = w ? 1 + w.d / 40 : Infinity; // a walk over low ground to a base of yours
-  for (const L of villageLifts(za, zb)) c = Math.min(c, 1 + (L.xq ? L.xq[baseOf(L.a) === za ? 'a' : 'b'].length : 0) * AGENT / Math.max(1, liftCapacity(LIFT_TYPES[L.type]) / 60) * 0.05);
+  for (const { L, a } of villageLinks(za, zb)) c = Math.min(c, 1 + (L.xq ? L.xq[a === za ? 'a' : 'b'].length : 0) * AGENT / Math.max(1, liftCapacity(LIFT_TYPES[L.type]) / 60) * 0.05);
   if (baseShuttle(za, zb)) c = Math.min(c, 1.6 * (1 + (loopWait[za] || 0) / LOOP_SEATS / LOOP_MAX)); // a long line at the stops puts guests off crossing
   return c;
 }
@@ -13209,7 +13232,7 @@ function onFoot(p, q) {
 function walkOver(g, p, zone) {
   const zg = baseOf(g), d = Math.hypot(p.x - g.x, p.z - g.z);
   let via = Infinity;
-  for (const L of villageLifts(zg, zone)) { const e = baseOf(L.a) === zg ? 'a' : 'b', f = e === 'a' ? 'b' : 'a'; via = Math.min(via, distXZ(L[e], g) + distXZ(L[f], p)); }
+  for (const { L, a } of villageLinks(zg, zone)) { const e = a === zg ? 'a' : 'b', f = e === 'a' ? 'b' : 'a'; via = Math.min(via, distXZ(L[e], g) + distXZ(L[f], p)); }
   if (baseShuttle(zg, zone)) for (const A of zoneStations(zg)) for (const B of zoneStations(zone)) via = Math.min(via, distXZ(A.door, g) + distXZ(B.door, p));
   if (!(d < via)) return false;
   const top = baseTop2(zg, zone); // as low as base ground (the ends of a big lot can be off it)
@@ -13221,7 +13244,7 @@ function crossTo(g, zone, next) {
   const zg = baseOf(g), hop = zone === zg ? zone : crossRoute(zg, zone).hop; // by way of another base, if that's the way
   g.xNext = next; g.xFinal = hop !== zone ? zone : undefined; zone = hop; g.xZone = zone;
   let best = null, bd = Infinity;
-  for (const L of villageLifts(zg, zone)) { const end = baseOf(L.a) === zg ? 'a' : 'b', d = distXZ(L[end], g); if (d < bd) { bd = d; best = { kind: 'lift', L, end }; } }
+  for (const { L, a } of villageLinks(zg, zone)) { const end = a === zg ? 'a' : 'b', d = distXZ(L[end], g); if (d < bd) { bd = d; best = { kind: 'lift', L, end }; } }
   if (baseShuttle(zg, zone)) for (const B of zoneStations(zg)) { const d = distXZ(B.door, g) + 12; if (d < bd) { bd = d; best = { kind: 'bus', B }; } }
   const w = baseWalk(zg, zone);
   if (w && (!best || 1 + w.d / 40 < crossCost(zg, zone) + 0.01) && !villageLifts(zg, zone).length) best = { kind: 'walk', p: w.to };
@@ -13294,7 +13317,7 @@ function loopNext(b) {
   for (const g of guests) if (g.st === 'xbq' && (!first || g.qSince < first.qSince) && !buses.some((o) => o !== b && o.kind === 'loop' && o.stn === g.stn)) first = g;
   return first;
 }
-const loopDest = (g, from) => zoneStations(g.xZone).sort((p, q) => distXZ(p.door, from.door) - distXZ(q.door, from.door))[0];
+const loopDest = (g, from) => zoneStations(g.xZone).slice().sort((p, q) => distXZ(p.door, from.door) - distXZ(q.door, from.door))[0];
 function loopPath(a, b) {
   let road;
   if (!a.road && !b.road) road = roadBetween(a.approach, b.approach);
@@ -13317,7 +13340,7 @@ function loopArrive(b) {
   const want = new Map(); for (const g of guests) if (g.st === 'xbq' && g.stn === b.stn) want.set(g.xZone, (want.get(g.xZone) || 0) + 1);
   let top = want.get(zn) || 0;
   for (const [z, n] of want) if (n > top && zoneStations(z).length) { top = n; zn = z; }
-  if (st && zn != null && (!next || baseOf(next.door) !== zn)) { next = zoneStations(zn).sort((p, q) => distXZ(p.door, st.door) - distXZ(q.door, st.door))[0]; if (next) b.to = next.id; }
+  if (st && zn != null && (!next || baseOf(next.door) !== zn)) { next = zoneStations(zn).slice().sort((p, q) => distXZ(p.door, st.door) - distXZ(q.door, st.door))[0]; if (next) b.to = next.id; }
   let seats = LOOP_SEATS / AGENT;
   for (const g of guests) {
     if (!seats) break;
@@ -14472,6 +14495,10 @@ function openDay() {
   schedule.push(...(today.hotelOut || [])); today.hotelOut = null;
   if (sm) for (const e of schedule) e.t = Math.min(e.t + 75, 850); // nobody chases first chair in summer
   if (short) for (const e of schedule) if (e.t < SHORT_OPEN - 5) e.t = SHORT_OPEN - 5 + Math.random() * 40;
+  // Everyone due before the lifts open used to come out in the first moment together: about 900 guests at a big hotel
+  // resort, a freeze of up to a second every morning (Dec 3). They come out over the first three minutes, in the same order.
+  { const o = state.time; let t0 = o; for (const e of schedule) if (e.t < t0) t0 = e.t;
+    if (t0 < o) for (const e of schedule) if (e.t < o) e.t = o + (e.t - t0) / (o - t0) * 3; }
   schedule.sort((a, b) => b.t - a.t);
   // Town buses bring a share of the day's guests: half if any station is a transit center.
   const S = stations(), share = ops.townBus === 'off' || !S.length ? 0 : Math.max(...S.map((B) => BUS_RUN[B.type].share));
@@ -15770,9 +15797,14 @@ function guestPos(g) {
 const walkLane = new WeakMap(); // drawn sideways step of each walker (guestPos)
 let figScale = 1, onMountain = 0;
 const FIG_LOD = 80, CHAIR_LOD = 110; // zoomed out past these, skiers and chairs aren't drawn
+// What the camera sees, for leaving out figures off the screen: zoomed in on a big resort, most of its thousands of guests
+// are out of view, and placing them all cost 8 to 13 ms a frame (Granite Ridge, Glacier Hollow, Dec 3).
+const figView = new THREE.Frustum(), figViewM = new THREE.Matrix4(), figBall = new THREE.Sphere(new THREE.Vector3(), 2.5);
+let figAll = false; // a photo: every figure, whatever the player's view
 function drawPeople() {
   figScale = clamp(cam.viewH / 55, 1, 1.4);
   const showFigs = cam.viewH <= FIG_LOD;
+  if (showFigs) { camera.updateMatrixWorld(); figViewM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); figView.setFromProjectionMatrix(figViewM); }
   let n = 0, nb = 0;
   onMountain = 0; oldLessons.clear();
   for (const t of world.trails) t.count = 0;
@@ -15784,6 +15816,7 @@ function drawPeople() {
     if (!showFigs || n >= MAX_G || (g.st === 'inside' && g.deck < 0) || g.st === 'room' || g.st === 'xride' || g.st === 'xbus') { g.px = null; continue; }
     const p = guestPos(g);
     g.px = p.x; g.py = p.y; g.pz = p.z;
+    figBall.center.set(p.x, p.y, p.z); if (!figAll && !figView.intersectsSphere(figBall)) continue; // off the screen: not drawn
     writeFig(n++, p.x, p.y, p.z, p.yaw, p.sy, g, p.pitch || 0);
     const bp = g.bike && nb < 1500 ? bikeAt(g, p) : null; // a rider's mountain bike: under them, beside them, or on the chair
     if (bp) {
@@ -15798,10 +15831,10 @@ function drawPeople() {
   updateGlowSticks();
   drawBuses();
   drawRacks(showFigs);
-  for (const k of ['jacket', 'pants', 'head', 'skis']) {
-    figMeshes[k].count = n;
-    figMeshes[k].instanceMatrix.needsUpdate = true;
-    figMeshes[k].instanceColor.needsUpdate = true;
+  for (const k of ['jacket', 'pants', 'head', 'skis']) { // send only the figures in use, not room for the whole cap (1.7 MB a frame)
+    const M = figMeshes[k]; M.count = n;
+    M.instanceMatrix.updateRange.count = n * 16; M.instanceMatrix.needsUpdate = true;
+    M.instanceColor.updateRange.count = n * 3; M.instanceColor.needsUpdate = true;
   }
   for (const t of world.trails) t.crowd = t.count * AGENT / Math.max(4, t.an.len * (t.hwAvg || trailHW(t)) * 0.06);
   let c = 0;
@@ -15833,7 +15866,7 @@ function drawPeople() {
       c++;
     }
   }
-  for (const k of ['body', 'cabin']) { carMeshes[k].count = c; carMeshes[k].instanceMatrix.needsUpdate = true; carMeshes[k].instanceColor.needsUpdate = true; }
+  for (const k of ['body', 'cabin']) { const M = carMeshes[k]; M.count = c; M.instanceMatrix.updateRange.count = c * 16; M.instanceMatrix.needsUpdate = true; M.instanceColor.updateRange.count = c * 3; M.instanceColor.needsUpdate = true; } // the cars in use only
 }
 function pickGuest(x, y) {
   let best = null, bd = isCoarse ? 22 : 14;
@@ -31103,6 +31136,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.37.1', date: 'Dec 3, 2026', title: 'Smoother big resorts', small: true, items: [
+    'Big resorts no longer freeze for a moment when the lifts open. Hotel and condo guests head out over the first few minutes instead of all at once.',
+    'Busy days run faster at big resorts: guests work out their walk across the base more quickly, and on mountains with two bases they decide whether to cross over much faster.',
+    'Zoomed in, only the guests near your screen are drawn, so busy resorts stay smoother, especially on phones. Photos of your resort still show everyone.',
+  ] },
   { v: '4.37', date: 'Dec 3, 2026', title: 'Ski school on the whole mountain', items: [
     'Lessons are taught in classes that go out on the mountain. Students meet in the school’s yard, follow their instructor to a lift, ride up together, ski down in a line and stop for tips.',
     'Three levels: first-timers on a carpet or T-bar up a learning area, beginners on a chairlift with a green run, intermediates on a blue. The school’s card shows where each goes.',
@@ -32626,6 +32664,7 @@ function captureSceneCanvas(shot, width, height) {
   const transient = [brushMesh, draftGroup, band, ...treeMeshes.map((m) => m.userData.view)].filter(Boolean).map(obj => [obj, obj.visible]);
   try {
     for (const [obj] of transient) obj.visible = false;
+    figAll = true; drawPeople(); // guests out of the player's view are left out of it, but belong in the photo
     renderer.setRenderTarget(target); renderer.render(scene, shot);
     const pixels = new Uint8Array(width * height * 4);
     renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
@@ -32637,6 +32676,7 @@ function captureSceneCanvas(shot, width, height) {
   } finally {
     renderer.setRenderTarget(previous); target.dispose();
     for (const [obj, visible] of transient) obj.visible = visible;
+    if (figAll) { figAll = false; drawPeople(); }
   }
 }
 function validResortPhoto(photo) {
