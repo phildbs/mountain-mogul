@@ -1,7 +1,8 @@
 // Ski school classes: students join classes by level at their school; an instructor leads each class to its lift, where
 // they take real chair seats (waiting their turn, or skipping the line in a lesson lane), ski down together and come
-// back. Level 1 uses the learning area's carpet, Level 3 a chairlift with a blue run. Classes survive a mid-day reload,
-// the uniform can be changed, and a lesson from an older mid-day save (no class) still draws in the yard.
+// back. Level 1 uses the learning area's carpet, Level 3 a chairlift with a blue run. Private lessons take one strong
+// skier and an instructor on a tour, lift to lift. Instructors can be hired on the school's card. Classes survive a
+// mid-day reload, the uniform can be changed, and a lesson from an older mid-day save (no class) still draws in the yard.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url);
@@ -21,7 +22,8 @@ export default async function ({ browser, url }) {
     return 'no school spot'; })()`);
   eq(built, 'ok', 'built the area, carpet and school');
 
-  await g.ev(`state.day = 40; openDay()`);
+  // more private lessons than usual today, so the test sees some
+  await g.ev(`window.keepPrivWant = privWant; privWant = (ab) => (ab >= 1 ? 0.25 : 0); state.day = 40; openDay()`);
   const routes = await g.ev(`(() => { const S = world.buildings.find((o) => o.type === 'school'), r = [1, 2, 3].map((lv) => classRoute(S, lv));
     return { r1: r[0] && liftById(r[0].lid).type, r2: !!r[1], r3: r[2] && liftById(r[2].lid).type, where: classWhere(S), area: world.areas[0].name,
       blues: realTrails().every((t) => trailSign(t) === 1) }; })()`);
@@ -32,7 +34,7 @@ export default async function ({ browser, url }) {
   // a busy morning
   const at = (t) => g.ev(`(() => { let n = 0; while (state.phase === 'open' && state.time < ${t} && n < 90000) { simStep(1.5); n++; } return state.time; })()`);
   const seen = { ride: 0, go: 0, line: 0, stop: 0 };
-  let lv3 = 0, chairOk = true, onSnow = true, maxOver = 0;
+  let lv3 = 0, chairOk = true, onSnow = true, maxOver = 0, privs = new Map();
   for (let t = 520; t <= 640; t += 4) {
     await at(t);
     const s = await g.ev(`(() => { const A = world.areas[0], out = { st: {}, lv3: 0, chairOk: true, onSnow: true, over: 0, missing: guests.filter((o) => o.st === 'lesson' && !classById.has(o.cls)).length };
@@ -46,7 +48,9 @@ export default async function ({ browser, url }) {
         }
         if (c.lv === 1 && c.st === 'go' && c.leg.k === 'ski') for (const id of c.m) { const p = guestPos(gById.get(id)); if (!nearArea(p) || !Number.isFinite(p.y)) out.onSnow = false; }
       }
+      out.priv = classes.filter((c) => c.lv > 3).map((c) => [c.id, c.m.length, c.tour ? c.tour.length : 0, c.lid, c.st]);
       return out; })()`);
+    for (const [id, n, steps, lid, st] of s.priv) { const p = privs.get(id) || { n, steps, lifts: new Set(), sts: new Set() }; p.lifts.add(lid); p.sts.add(st); p.steps = Math.max(p.steps, steps); p.n = Math.max(p.n, n); privs.set(id, p); }
     for (const k in seen) seen[k] += s.st[k] || 0;
     lv3 += s.lv3; chairOk &&= s.chairOk; onSnow &&= s.onSnow; maxOver = Math.max(maxOver, s.over);
     eq(s.missing, 0, `every student is in a class (${t})`);
@@ -56,6 +60,11 @@ export default async function ({ browser, url }) {
   assert(onSnow, 'Level 1 classes ski down the learning area');
   assert(maxOver <= 3, `classes stay about their size (${maxOver} over)`);
   if (routes.blues) assert(lv3 > 0, 'intermediates take Level 3 classes on the chairlift');
+  const P = [...privs.values()];
+  assert(P.length > 0, `strong skiers book private lessons (${P.length})`);
+  assert(P.every((p) => p.n === 1 && (p.steps >= 1 || [...p.sts].every((x) => x === 'meet' || x === 'warm'))), 'a private lesson is one student and an instructor, on a tour');
+  assert(P.some((p) => p.sts.has('ride')) && P.some((p) => p.sts.has('go')), 'private lessons ride and ski');
+  await g.ev(`privWant = window.keepPrivWant`);
 
   // a green run makes Level 2 classes: beginners who aren't first-timers ride the chairlift with an instructor
   const lv2 = await g.ev(`(() => { const S = world.buildings.find((o) => o.type === 'school'), T = realTrails()[0], keep = T.sign; T.sign = 0; routeAt = -1;
@@ -67,11 +76,11 @@ export default async function ({ browser, url }) {
   const lane = await g.ev(`(() => { const L = world.lifts.find((l) => l.type === 'carpet'), keepQ = L.queue, S = world.buildings.find((o) => o.type === 'school');
     L.queue = guests.filter((o) => o.st === 'ski').slice(0, 8);
     const c = { id: -99, bid: S.id, lv: 1, s: 0, t: state.time, end: state.time + 80, m: [-1, -2, -3], st: 'line', rides: [], lid: L.id, ahead: 0, laps: 0, from: liftSpot(L) };
-    classes.push(c); classById.set(c.id, c);
+    const keepC = classes; classes = [c]; classById.set(c.id, c); // only this class at the carpet
     L.lane = true; L.laneK = 0; const withLane = []; for (let i = 0; i < 6; i++) withLane.push(classBoard(L, i, 0, 1));
     c.rides = []; c.st = 'line'; L.lane = undefined; c.ahead = 3; const noLane = [];
     for (let i = 0; i < 6; i++) { const n = classBoard(L, i, 0, 1); noLane.push(n); if (!n) classMoveUp(L, 1); }
-    classes.splice(classes.indexOf(c), 1); classById.delete(c.id); L.queue = keepQ;
+    classes = keepC; classById.delete(c.id); L.queue = keepQ;
     return { withLane, noLane }; })()`);
   eq(lane.withLane, [0, 1, 0, 1, 0, 1], 'with a lesson lane and a line, a class boards every other carpet slat');
   eq(lane.noLane, [0, 0, 0, 1, 1, 1], 'without one, it waits for the three ahead of it');
@@ -83,12 +92,22 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`world.lifts.find((l) => l.type !== 'carpet').lane`), true, 'the switch turns the lane on');
   await g.ev(`select(null)`);
 
+  // hiring instructors on the school's card: more lesson places, and $200 a day each
+  const hire = await g.ev(`(() => { const S = world.buildings.find((o) => o.type === 'school'); select({ kind: 'bld', obj: S });
+    return { n: instructors(S), max: instrMax(S), up: bldUpkeep(S, 'open'), slots: poolSlots(S, 'lesson'), card: /Instructors/.test($('sheet').textContent) }; })()`);
+  eq([hire.n, hire.max, hire.card], [8, 16, true], 'a small school comes with 8 instructors, and can hire up to 16');
+  await g.click('[data-action=schoolInstr][data-d="1"]'); await g.click('[data-action=schoolInstr][data-d="1"]');
+  const hired = await g.ev(`(() => { const S = world.buildings.find((o) => o.type === 'school'); return { n: instructors(S), up: bldUpkeep(S, 'open'), slots: poolSlots(S, 'lesson'), text: /2 more than the 8/.test($('sheet').textContent) }; })()`);
+  eq([hired.n, hired.up - hire.up, hired.slots > hire.slots, hired.text], [10, 400, true, true], 'hiring two more costs $400 a day and takes more students');
+  await g.ev(`select(null)`);
+
   // an older save's lesson (no class) stays in the yard; drawing a frame with classes runs
   const old = await g.ev(`(() => { drawPeople(); const o = guests.find((x) => x.st === 'lesson'); if (!o) return true; const keep = o.cls; o.cls = undefined; const S = bldById(o.bid), p = guestPos(o); o.cls = keep;
     return Math.hypot(p.x - S.x, p.z - S.z) < 6; })()`);
   eq(old, true, 'a lesson without a class is drawn in the yard');
 
   // a mid-day reload keeps the classes
+  await g.ev(`state.speed = 0`); // paused, so no class finishes between the snapshot and the save
   const before = await g.ev(`JSON.stringify(classes.map((c) => [c.id, c.lv, c.m.join()]))`);
   await g.ev(`saveNow()`); await g.page.reload(); await g.reloaded();
   await g.ev(`$('startBtn').click()`); await g.wait(400);
@@ -110,7 +129,7 @@ export default async function ({ browser, url }) {
   await g.ev(`(() => { const b = document.querySelector('#rpNext'); if (b) b.click(); })()`);
   await g.ev(`saveNow()`); await g.page.reload(); await g.reloaded();
   await g.ev(`$('startBtn').click()`); await g.wait(400);
-  eq(await g.ev(`[instructorLook().jc, instructorLook().hc, world.lifts.find((l) => l.type !== 'carpet').lane]`), [0x2a62c9, 0xf2f2f2, true], 'the uniform and the lane survive a reload');
+  eq(await g.ev(`[instructorLook().jc, instructorLook().hc, world.lifts.find((l) => l.type !== 'carpet').lane, instructors(world.buildings.find((o) => o.type === 'school'))]`), [0x2a62c9, 0xf2f2f2, true, 10], 'the uniform, the lane and the instructors survive a reload');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
 
@@ -118,8 +137,9 @@ export default async function ({ browser, url }) {
   const d = await openGame(browser, url, { query: '?schoolDemo=1' });
   const demo = await d.ev(`(() => { const S = world.buildings.find((b) => b.type === 'school');
     return { save: NO_SAVE, open: state.phase, carpet: world.lifts.some((L) => L.type === 'carpet'), lanes: world.lifts.every((L) => L.lane), areas: world.areas.length,
-      levels: [1, 2, 3].map((lv) => !!(S && classRoute(S, lv))), out: classes.filter(classIn).length, card: !!document.querySelector('#schoolDemo [data-d=watch]') }; })()`);
-  eq([demo.save, demo.open, demo.carpet, demo.lanes, demo.areas, demo.levels, demo.card], [true, 'open', true, true, 1, [true, true, true], true], 'the school preview builds every level of lesson');
+      levels: [1, 2, 3].map((lv) => !!(S && classRoute(S, lv))), out: classes.filter(classIn).length, card: !!document.querySelector('#schoolDemo [data-d=watch]'),
+      tour: new Set(((S && classRoute(S, 4)) || { tour: [] }).tour.map((t) => t[0])).size }; })()`);
+  eq([demo.save, demo.open, demo.carpet, demo.lanes, demo.areas, demo.levels, demo.card, demo.tour], [true, 'open', true, true, 1, [true, true, true], true, 2], 'the school preview builds every level of lesson, and a private tour of two lifts');
   assert(demo.out > 0, `classes are out on the snow in the preview (${demo.out})`);
   await d.click('#schoolDemo [data-d=watch][data-v="1"]');
   eq(await d.ev(`!!follow && follow.st === "lesson"`), true, 'following a class from the preview card');
