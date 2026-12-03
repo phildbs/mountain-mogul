@@ -51,6 +51,8 @@ export default async function ({ browser, url }) {
   eq(r.label, 'Walking back to the car', 'their card still says where they are going');
   eq([r.woods.kind, r.woods.trees, r.woods.end.x, r.woods.end.z], ['bway', 0, -30, 66], 'through the woods: round by the cleared gap, under no trees');
   eq(r.woods.noGap, 'test', 'no way round the woods: straight through, as before');
+  // a long walk across the base costs like time in line, past the first LONG_WALK units (Echo Crest, Dec 3)
+  eq(await g.ev(`(() => { const q = { qh: 0.5, onSkis: true }; return [walkFar(q, 25), Math.round(walkFar(q, 30 + GLIDE * 60 * 10) * 10) / 10, Math.round(walkFar({ qh: 0.5 }, 30 + WALK * 60 * 10) * 10) / 10]; })()`), [0, 5, 5], 'a short walk is free; ten minutes past it, gliding or walking, count like five in line for a guest who half minds lines');
 
   // A real day on the real base: nothing breaks, and a mid-day save keeps a walk round the base.
   const day = await g.ev(`(() => { openDay(); state.speed = 0; let n = 0, ways = 0;
