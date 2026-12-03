@@ -6707,7 +6707,7 @@ function hubFlood(cells, target) {
     if (!cells.has(k) || parent.has(k)) continue;
     parent.set(k, todo[i]); distance.set(k, distance.get(todo[i]) + 1); todo.push(k);
   }
-  return { parent, distance };
+  return { parent, distance, cells };
 }
 function hubBlocks(skip) {
   const m = new Map();
@@ -6885,15 +6885,20 @@ function cacheHubs() {
       const bb = boxOf(B, 1.2);
       for (let z = Math.ceil(bb.z0); z <= Math.floor(bb.z1); z++) for (let x = Math.ceil(bb.x0); x <= Math.floor(bb.x1); x++) if (inProperty(x, z) && (!bb.r || !boxDist({ x, z }, bb))) A.walk.add(cellKey(x, z));
     }
-    for (const B of world.buildings) {
-      if (isDecor(B)) continue;
-      const bb = boxOf(B, 0.15);
-      for (let z = Math.ceil(bb.z0); z <= Math.floor(bb.z1); z++) for (let x = Math.ceil(bb.x0); x <= Math.floor(bb.x1); x++) if (!bb.r || !boxDist({ x, z }, bb)) A.walk.delete(cellKey(x, z));
-    }
-    for (const B of world.buildings) {
-      if (isDecor(B)) continue;
-      const dx = B.door.x - B.x, dz = B.door.z - B.z, d = Math.hypot(dx, dz) || 1; // the step in front of the door
-      for (const f of [0, 0.7]) { const k = cellKey(Math.round(B.door.x + dx / d * f), Math.round(B.door.z + dz / d * f)); if (A.set.has(k)) A.walk.add(k); }
+    // Two versions: one kept a little clear of the walls (straight lines between squares would cut the corners), and a
+    // tighter one used only where the clear one closes a narrow gap between buildings.
+    A.walkTight = new Set(A.walk);
+    for (const [W, pad] of [[A.walk, 0.45], [A.walkTight, 0.15]]) {
+      for (const B of world.buildings) {
+        if (isDecor(B)) continue;
+        const bb = boxOf(B, pad);
+        for (let z = Math.ceil(bb.z0); z <= Math.floor(bb.z1); z++) for (let x = Math.ceil(bb.x0); x <= Math.floor(bb.x1); x++) if (!bb.r || !boxDist({ x, z }, bb)) W.delete(cellKey(x, z));
+      }
+      for (const B of world.buildings) {
+        if (isDecor(B)) continue;
+        const dx = B.door.x - B.x, dz = B.door.z - B.z, d = Math.hypot(dx, dz) || 1; // the step in front of the door
+        for (const f of [0, 0.7]) { const k = cellKey(Math.round(B.door.x + dx / d * f), Math.round(B.door.z + dz / d * f)); if (A.set.has(k)) W.add(k); }
+      }
     }
     const open = A.baseCells.find((k) => A.walk.has(k)) ?? A.baseCells[0]; // not under a building
     A.basePoint = open != null ? { x: keyX(open), z: keyZ(open) } : null;
@@ -6902,34 +6907,43 @@ function cacheHubs() {
     const ex = new Map(); for (const k of A.baseCells) { const b = `${Math.floor(keyX(k) / 6)},${Math.floor(keyZ(k) / 6)}`; if (A.walk.has(k) && !ex.has(b)) ex.set(b, { x: keyX(k), z: keyZ(k) }); }
     A.exits = ex.size ? [...ex.values()] : A.basePoint ? [A.basePoint] : [];
     const pts = [...A.loads.map((L) => L.a), ...A.tops.map((L) => L.b), ...A.starts.map((T) => T.samples[0]), ...A.buildings.map((B) => B.door), ...(A.basePoint ? [A.basePoint] : [])];
-    A.routes = new Map(); A.routesAll = new Map();
+    A.routes = new Map(); A.routesTight = new Map(); A.routesAll = new Map();
     for (const p of pts) { const k = cellKey(Math.round(p.x), Math.round(p.z)); if (!A.routes.has(k)) A.routes.set(k, hubFlood(A.walk, k)); }
   }
   for (const L of world.lifts) { L.hubBottom = hubAt(L.a); L.hubTop = hubAt(L.b); if (L.midUp) { L.midLo.hubTop = L.midUp.hubBottom = hubAt(L.midUp.a); } }
   for (const B of world.buildings) B.isBase = isBase(B.door) || !!(hubAt(B.door)?.basePoint);
 }
 // Walking routes to the usual spots are cached with the network; any other painted spot is worked out when first needed.
-// Routes go around buildings. Where buildings close off the only way through (or a guest stands under one),
-// the route over all painted ground is used instead, so nobody is ever stuck.
+// Routes go around buildings. A guest standing by a wall starts from the nearest open square beside them. Where the
+// buildings close off the way through, a route hugging the walls is tried, and only then the one over all painted ground,
+// so nobody is ever stuck.
+function hubStart(route, p) {
+  const x = Math.round(p.x), z = Math.round(p.z), k = cellKey(x, z);
+  if (route.parent.has(k)) return k;
+  let best = null, bd = Infinity;
+  for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+    const j = cellKey(x + dx, z + dz), d = (x + dx - p.x) ** 2 + (z + dz - p.z) ** 2;
+    if (d < bd && route.parent.has(j)) { bd = d; best = j; }
+  }
+  return best;
+}
 function hubRoute(A, q, from) {
   const k = cellKey(Math.round(q.x), Math.round(q.z));
+  const get = (m, cells) => { let r = m.get(k); if (!r && cells.has(k)) { r = hubFlood(cells, k); m.set(k, r); } return r; };
   let route = A.routes.get(k);
   if (!route && A.set.has(k)) { route = hubFlood(A.walk || A.set, k); A.routes.set(k, route); }
-  if (route && from && !route.parent.has(cellKey(Math.round(from.x), Math.round(from.z)))) {
-    const all = A.routesAll || (A.routesAll = new Map());
-    let r2 = all.get(k);
-    if (!r2) { r2 = hubFlood(A.set, k); all.set(k, r2); }
-    return r2;
-  }
-  return route;
+  if (!route || !from || !A.walk || hubStart(route, from) != null) return route;
+  const tight = A.walkTight && get(A.routesTight || (A.routesTight = new Map()), A.walkTight);
+  if (tight && hubStart(tight, from) != null) return tight;
+  return get(A.routesAll || (A.routesAll = new Map()), A.set) || route;
 }
 function hubDistance(A, p, q) {
-  const route = hubRoute(A, q, p);
-  return route ? route.distance.get(cellKey(Math.round(p.x), Math.round(p.z))) ?? Infinity : Infinity;
+  const route = hubRoute(A, q, p), k = route && hubStart(route, p);
+  return k != null ? route.distance.get(k) : Infinity;
 }
 // Can a guest walk straight from a to b without leaving the painted cells or crossing a building?
-function hubSees(A, a, b) {
-  const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 0.4), cells = A.walk || A.set;
+function hubSees(A, a, b, cells = A.walk || A.set) {
+  const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 0.4);
   for (let i = 1; i < n; i++) { const f = i / n; if (!cells.has(cellKey(Math.round(a.x + (b.x - a.x) * f), Math.round(a.z + (b.z - a.z) * f)))) return false; }
   return true;
 }
@@ -6960,15 +6974,16 @@ function viaHub(g, p, then) {
 }
 function walkHub(g, A, p, then) {
   const route = hubRoute(A, p, g), cells = [];
-  let k = cellKey(Math.round(g.x), Math.round(g.z));
-  if (!route || !route.parent.has(k)) return false;
+  let k = route && hubStart(route, g);
+  if (k == null) return false;
+  if (k !== cellKey(Math.round(g.x), Math.round(g.z))) cells.push({ x: keyX(k), z: keyZ(k) }); // out from beside the wall first
   while (route.parent.get(k) != null) { k = route.parent.get(k); cells.push({ x: keyX(k), z: keyZ(k) }); }
   cells.push({ x: p.x, z: p.z });
   // Keep only the corners: jump to the farthest point in a straight, fully painted line.
   const corners = []; let at = { x: g.x, z: g.z };
   for (let i = 0; i < cells.length;) {
     let j = cells.length - 1;
-    while (j > i && !hubSees(A, at, cells[j])) j--;
+    while (j > i && !hubSees(A, at, cells[j], route.cells)) j--;
     corners.push(cells[j]); at = cells[j]; i = j + 1;
   }
   const lane = (Math.random() - 0.5) * 2.4, path = [];
@@ -12884,15 +12899,37 @@ function setMove(g, p, mode, then) {
    through the woods from a village up the valley to the lots, 80 m away (Echo Crest, Dec 2). Now they keep to
    cleared ground, trails and roads where there's a way round, and only go through trees where there isn't. */
 const BASE_WOOD = 4, BASE_WOODS = 5; // woods: 5 trees or more in the 3 by 3 squares round a spot (a few scattered trees don't count)
+// Buildings and snowmaking ponds are 3 in the mask: no way through. Guests walked straight through lodges and rental
+// shops (a fifth of the longer walks at Echo Crest) and under ponds (Phil, Dec 3). Now they go round, by the same
+// corners as round a hill; where there's no way round at all, they still walk straight, so no one is ever stuck.
+const BASE_BLOCK = 3, BLD_PAD = 0.6; // a building keeps walkers this far off its walls
+const obstacleSig = () => { let h = world.ponds.length; for (const B of world.buildings) if (!isDecor(B)) h = (h * 31 + B.x * 7 + B.z * 13 + (B.rot || 0) * 3 + (B.tier || 0) + B.type.length) % 1e9; for (const P of world.ponds) h = (h * 31 + P.cells.length + P.cells[0]) % 1e9; return h; };
 let baseMaskMemo = null;
 function baseMask() {
-  const R = baseReach(), M = baseMaskMemo;
-  if (M && M.R === R && M.rev === terrainRev && M.land === landRects && M.trees === treeRev) return M;
+  const R = baseReach(), M = baseMaskMemo, obs = obstacleSig();
+  if (M && M.R === R && M.rev === terrainRev && M.land === landRects && M.trees === treeRev && M.obs === obs) return M;
   const m = new Uint8Array(NV * NV);
   const woods = (i, j) => { let c = 0; for (let b = Math.max(0, j - 1); b <= Math.min(WN - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(WN - 1, i + 1); a++) c += cellTrees[b * WN + a]; return c >= BASE_WOODS; };
   for (let j = 0; j <= WN; j++) for (let i = 0; i <= WN; i++) if (isBase({ x: i - HALF, z: j - HALF })) m[j * NV + i] = woods(i, j) ? 2 : 1;
-  baseMaskMemo = { R, rev: terrainRev, land: landRects, trees: treeRev, m, floods: new Map() };
+  const block = (x, z) => { const i = Math.round(x + HALF), j = Math.round(z + HALF); if (i >= 0 && j >= 0 && i <= WN && j <= WN && m[j * NV + i]) m[j * NV + i] = BASE_BLOCK; };
+  for (const B of world.buildings) {
+    if (isDecor(B)) continue;
+    const b = boxOf(B, BLD_PAD);
+    for (let z = Math.floor(b.z0); z <= Math.ceil(b.z1); z++) for (let x = Math.floor(b.x0); x <= Math.ceil(b.x1); x++) if (!boxDist({ x, z }, b)) block(x, z);
+  }
+  for (const P of world.ponds) for (const k of P.cells) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) block(keyX(k) + dx, keyZ(k) + dz); // the water and its bank
+  baseMaskMemo = { R, rev: terrainRev, land: landRects, trees: treeRev, obs, m, floods: new Map() };
   return baseMaskMemo;
+}
+// A straight line that runs into a building or pond (bar the first and last unit or so, at a door)
+function maskBlocked(m, a, b, trim = 0) {
+  const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 0.5);
+  for (let k = 1; k < n; k++) {
+    const f = k / n; if (f * d < trim || (1 - f) * d < trim) continue;
+    const i = Math.round(a.x + (b.x - a.x) * f + HALF), j = Math.round(a.z + (b.z - a.z) * f + HALF);
+    if (i >= 0 && j >= 0 && i <= WN && j <= WN && m[j * NV + i] === BASE_BLOCK) return true;
+  }
+  return false;
 }
 // On base ground (wood: in the woods too)
 const maskAt = (m, x, z, wood = true) => { const i = Math.round(x + HALF), j = Math.round(z + HALF), v = i >= 0 && j >= 0 && i <= WN && j <= WN ? m[j * NV + i] : 0; return v === 1 || (wood && v === 2); };
@@ -12901,7 +12938,7 @@ function maskCell(m, p) {
   const ci = Math.round(p.x + HALF), cj = Math.round(p.z + HALF);
   let best = -1, bd = Infinity;
   for (let j = cj - 3; j <= cj + 3; j++) for (let i = ci - 3; i <= ci + 3; i++) {
-    if (i < 0 || j < 0 || i > WN || j > WN || !m[j * NV + i]) continue;
+    if (i < 0 || j < 0 || i > WN || j > WN || !m[j * NV + i] || m[j * NV + i] === BASE_BLOCK) continue;
     const d = (i - ci) ** 2 + (j - cj) ** 2; if (d < bd) { bd = d; best = j * NV + i; }
   }
   return best;
@@ -12919,7 +12956,7 @@ function maskWood(m, a, b, trim = 0) {
   for (let k = 1; k < n; k++) {
     const f = k / n; if (f * d < trim || (1 - f) * d < trim) continue;
     const i = Math.round(a.x + (b.x - a.x) * f + HALF), j = Math.round(a.z + (b.z - a.z) * f + HALF), v = i >= 0 && j >= 0 && i <= WN && j <= WN ? m[j * NV + i] : 0;
-    if (!v) return -1; if (v === 2) w += step;
+    if (!v || v === BASE_BLOCK) return -1; if (v === 2) w += step;
   }
   return w;
 }
@@ -12937,8 +12974,8 @@ function maskFlood(M, goal) {
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
       if (!di && !dj) continue;
       const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni > WN || nj > WN) continue;
-      const n = nj * NV + ni; if (!m[n]) continue;
-      if (di && dj && (!m[j * NV + ni] || !m[nj * NV + i])) continue;
+      const n = nj * NV + ni; if (!m[n] || m[n] === BASE_BLOCK) continue;
+      if (di && dj && (!m[j * NV + ni] || !m[nj * NV + i] || m[j * NV + ni] === BASE_BLOCK || m[nj * NV + i] === BASE_BLOCK)) continue;
       const nd = d + (di && dj ? 1.414 : 1) * (m[n] === 2 ? BASE_WOOD : 1); if (nd >= dist[n]) continue;
       dist[n] = nd; next[n] = k; push([nd, n]);
     }
@@ -12950,8 +12987,9 @@ function maskFlood(M, goal) {
 // The corners of a walk across the base round a hill, or null to walk straight.
 function baseWay(g, p) {
   const d = Math.hypot(p.x - g.x, p.z - g.z);
-  if (d < 6) return null;
+  if (d < 2.5) return null;
   const M = baseMask(), m = M.m;
+  if (d < 6 && !maskBlocked(m, g, p, 1.2)) return null; // a few steps, nothing in the way
   if (!maskAt(m, g.x, g.z) && maskCell(m, g) < 0) return null; // not on the base: up the mountain, in a guest area
   if (maskSees(m, g, p, 1.5, false)) return null; // in sight over open ground
   const a = maskCell(m, g), b = maskCell(m, p);
@@ -15512,8 +15550,18 @@ function guestPos(g) {
     const off = (g.seat - (seats - 1) / 2) * SEAT_W * (up ? 1 : -1);
     return { x: _cp.x - dz * off, y: _cp.y - 0.47 - 0.13 * figScale, z: _cp.z + dx * off, yaw: L.lay.heading + (up ? 0 : Math.PI), sy: 0.72 };
   }
+  if ((g.st === 'walk' || g.st === 'glide') && !(g.then && g.then.k === 'hubWalk')) { // guest areas keep lanes of their own
+    // Across the base everyone took the very same line, single file. In the picture only, each walker keeps a little to
+    // one side (their own lane), easing in as they set off and out as they arrive at a door or a lift line.
+    const dx = g.tx - g.x, dz = g.tz - g.z, d = Math.hypot(dx, dz) || 1, want = d > 1.5 ? g.lane * 1.1 : 0;
+    const o = walkLane.get(g) ?? 0, cur = o + (want - o) * 0.12; walkLane.set(g, cur);
+    const x = g.x - dz / d * cur, z = g.z + dx / d * cur;
+    return { x, y: heightAt(x, z) + (g.onSkis ? 0.14 : 0.1), z, yaw: g.yaw, sy: 1 };
+  }
+  if (walkLane.has(g)) walkLane.delete(g);
   return { x: g.x, y: heightAt(g.x, g.z) + (g.onSkis ? 0.14 : 0.1), z: g.z, yaw: g.yaw, sy: 1 };
 }
+const walkLane = new WeakMap(); // drawn sideways step of each walker (guestPos)
 let figScale = 1, onMountain = 0;
 const FIG_LOD = 80, CHAIR_LOD = 110; // zoomed out past these, skiers and chairs aren't drawn
 function drawPeople() {
@@ -29655,6 +29703,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.34.0', date: 'Dec 3, 2026', title: 'Guests walk round buildings', items: [
+    'Guests walking across the base now go round lodges, shops and other buildings instead of straight through them, and round snowmaking ponds too. Where there’s no way round at all, they still cut straight through, so nobody gets stuck.',
+    'In guest areas, someone standing right beside a wall steps away from it first, instead of taking a shortcut through the building.',
+    'Crowds no longer march across the base in one single-file line: each guest keeps a little to their own side of the path.'] },
   { v: '4.33.0', date: 'Dec 3, 2026', title: '8× speed', items: [
     'A new 8× speed button, the one you’ve asked for most. The day plays out exactly as it would at 1×, just faster.',
     'On a very busy resort a slower computer or phone may not keep up with 8×. The picture stays smooth, the day runs as fast as your device allows, and the game tells you once how fast that is. Skip (K) still jumps straight to the day report.',
