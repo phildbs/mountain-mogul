@@ -1769,7 +1769,7 @@ body.visiting #tbAuto, body.visiting .rp-auto { display: none; }
       <div class="tb-when"><span class="tb-date" id="tbDate"></span><span class="tb-sub" id="tbSub"></span></div>
       <div class="tb-clock num" id="tbClock"></div>
       <div class="tb-speed" id="tbSpeed" role="group" aria-label="Game speed">
-        <button data-s="0" aria-label="Pause" title="Pause (P)">❚❚</button><button data-s="1" title="Normal speed">1×</button><button data-s="2">2×</button><button data-s="4">4×</button><button id="tbSkip" class="skip" title="Skip to the day report (K)" aria-label="Skip to the day report"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M1.5 3v10l6-5zM7.5 3v10l6-5z" fill="currentColor"/><rect x="13" y="3" width="1.8" height="10" rx=".5" fill="currentColor"/></svg></button><button id="tbAuto" class="auto" aria-pressed="false" title="Start the next day automatically, up to 7 days in a row">Auto</button>
+        <button data-s="0" aria-label="Pause" title="Pause (P)">❚❚</button><button data-s="1" title="Normal speed">1×</button><button data-s="2">2×</button><button data-s="4">4×</button><button data-s="8">8×</button><button id="tbSkip" class="skip" title="Skip to the day report (K)" aria-label="Skip to the day report"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M1.5 3v10l6-5zM7.5 3v10l6-5z" fill="currentColor"/><rect x="13" y="3" width="1.8" height="10" rx=".5" fill="currentColor"/></svg></button><button id="tbAuto" class="auto" aria-pressed="false" title="Start the next day automatically, up to 7 days in a row">Auto</button>
       </div>
       <button class="tb-wx" id="tbWx" title="Weather and snow report"></button>
       <button class="btn secondary tb-wait" id="tbWait" title="Stay closed today and skip to tomorrow">Wait a day</button>
@@ -4314,7 +4314,7 @@ function applySave(sv) {
   if (state.records && !state.records.ob && !visiting) fixBestDayRecord(state.records);
   if (state.summer && !state.sum && state.phase === 'closed') startSummer(); // a summer saved before summer days existed starts at its first day
   state.prices = { ...PRICE_DEFAULTS, ...(ok && sv.clock && sv.clock.prices ? sv.clock.prices : {}) };
-  if (state.speed > 4) state.speed = 4;
+  if (state.speed > 8) state.speed = 8;
   if (newLots() && !Array.isArray(state.parks)) state.parks = convertLegacyLots(); // saves from before: the same lots, as lots of any shape
   netChanged(); // roads and lots: routes, the ground roads keep clear, their meshes
   buildLot();
@@ -10138,6 +10138,22 @@ const DAY_OPEN = 480, DAY_CLOSE = 960, DAY_HARD_END = 1035;
 // Lifts close at 4 PM, or earlier on a day you close early.
 const closeTime = () => (state.phase === 'open' && today && today.closeAt) || DAY_CLOSE;
 const GS_PER_REAL = 60;
+const SIM_BUDGET = 25; // ms of simulating per frame at most
+// How fast the day really ran over the last few seconds. When the computer can't keep up with the speed picked, say so
+// once a session, so 8× running like 5× doesn't look broken.
+const speedSeen = { want: 0, game: 0, real: 0, told: false };
+function speedCheck(want, gameMin, dt) {
+  const S = speedSeen;
+  if (want !== S.want) { S.want = want; S.game = S.real = 0; return; }
+  S.game += gameMin; S.real += dt;
+  if (S.real < 4) return;
+  const got = S.game / S.real; // game minutes a second: 1 at 1×
+  S.game = S.real = 0;
+  if (want > 1 && got < want * 0.8 && !S.told && !document.hidden) {
+    S.told = true;
+    toast(`Your resort is busy enough that ${want}× runs at about ${Math.max(1, Math.round(got))}× on this device. Skip (K) jumps to the day report as fast as it can.`);
+  }
+}
 // Every figure on screen is one guest (AGENT = 1). People and lifts move PACE
 // times slower than the clock, so motion stays easy to follow on a short day.
 // Because lifts slow down by the same factor as skiers, lines and crowding
@@ -29626,6 +29642,9 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.33.0', date: 'Dec 3, 2026', title: '8× speed', items: [
+    'A new 8× speed button, the one you’ve asked for most. The day plays out exactly as it would at 1×, just faster.',
+    'On a very busy resort a slower computer or phone may not keep up with 8×. The picture stays smooth, the day runs as fast as your device allows, and the game tells you once how fast that is. Skip (K) still jumps straight to the day report.'] },
   { v: '4.32.6', date: 'Dec 3, 2026', title: 'Clearer messages about the base', small: true, items: [
     'A guest area painted on low ground behind a hill, such as the valley behind Ridgeback’s ridge, now says why it isn’t part of the base: no parking lot reaches it. Build a parking lot with a road beside it to start a second base there. Before, it only asked for a trail back to the base. Thanks to Cedar Peak!',
     'Pressing Open with every lift from the base stopped, or every trail closed, now says so. Before, it said the trails didn’t have enough snow, or asked for a trail back to the base.'] },
@@ -31998,9 +32017,13 @@ function frame(now) {
   if (practice && state.started && !visiting) tutTick();
   if (state.started && !visiting) syncShowSpeed();
   if (state.started && state.phase === 'open' && state.speed > 0) {
-    let gdt = dt * GS_PER_REAL * (showSlow() ? Math.min(1, state.speed) : state.speed);
-    const run = () => { while (gdt > 1e-6 && state.phase === 'open') { const st = Math.min(gdt, 1.5); simStep(st); gdt -= st; } };
-    run();
+    const want = showSlow() ? Math.min(1, state.speed) : state.speed, t0 = performance.now(), m0 = state.time;
+    let gdt = dt * GS_PER_REAL * want;
+    // A busy resort at 8× can need more simulating than a frame has room for: stop at SIM_BUDGET and let the rest of
+    // the frame's time go, so the picture stays smooth and the day runs as fast as this computer can manage. Each
+    // step is the same 1.5 game seconds at any speed, so the day plays out the same.
+    while (gdt > 1e-6 && state.phase === 'open') { const st = Math.min(gdt, 1.5); simStep(st); gdt -= st; if (performance.now() - t0 > SIM_BUDGET) break; }
+    speedCheck(want, state.time - m0, dt);
     autosaveT += dt;
     // A crowded day makes a big save that pauses the game while it's written: save it less often.
     if (autosaveT > (lastSaveLen > 1.5e6 ? 45 : 15)) { autosaveT = 0; saveNow(); }
