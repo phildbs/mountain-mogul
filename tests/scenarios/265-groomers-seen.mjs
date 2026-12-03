@@ -46,4 +46,29 @@ export default async function ({ browser, url }) {
   eq(looks, { before: [true, true], out: 3, done: true, cord: true }, 'bumps and powder look like it; a finished trail shows corduroy straight away');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
+
+  // a learning area is groomed in rows across it, starting and ending where the groomer comes in: it drove a tight circle
+  // round the middle for the whole job, then sat there (Phil, Dec 3)
+  const h = await openGame(browser, url, { query: '?groom=1' });
+  await h.click('#startBtn'); await h.wait(300);
+  await h.ev(SETUPS.juniperStarter); await h.ev(SETUPS.midwinter);
+  const area = await h.ev(`(() => { state.cash = 5e6; setTool('clear'); state.landMode = 'area'; state.brushR = 3.6;
+    for (let z = 56; z >= 40; z -= 2) for (const x of [-12, -8, -4, -1]) areaPaintAt({ x, z });
+    commitArea(); setTool('explore'); computeNetwork();
+    for (let k = 0; k < 200; k++) { const x = (k % 14) * 2, z = 50 + Math.floor(k / 14) * 2;
+      for (const r of [0, 1, 2, 3]) { const v = evalBuilding('garage', x, z, r, false, null, null, 1);
+        if (!v.problems.length) { const B = commitBuilding(v, 'garage', x, z, r); computeNetwork(); buyGroomer(B, 1); k = 999; break; } } }
+    const P = planGrooming(0), c = P.cats[0], j = c.jobs.find((x) => x.A);
+    if (!j) return { areas: learnAreas().length, jobs: c.jobs.length };
+    const A = j.A, cells = A.cells.map((k) => ({ x: keyX(k), z: keyZ(k) })), near = (p) => cells.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 2.5);
+    const ps = []; for (let k = 1; k < 60; k++) ps.push(catAt(c, j.arrive + (j.end - j.arrive) * k / 60));
+    const span = (f) => Math.max(...ps.map(f)) - Math.min(...ps.map(f)), aspan = (f) => Math.max(...cells.map(f)) - Math.min(...cells.map(f));
+    const after = catAt(c, j.end - 1e-4), next = c.jobs[c.jobs.indexOf(j) + 1];
+    return { inside: ps.slice(5, -5).every(near), cover: +(Math.max(span((p) => p.x) / aspan((p) => p.x), span((p) => p.z) / aspan((p) => p.z))).toFixed(2),
+      cover2: +(Math.min(span((p) => p.x) / aspan((p) => p.x), span((p) => p.z) / aspan((p) => p.z))).toFixed(2),
+      endsIn: Math.hypot(after.x - j.to.x, after.z - j.to.z) < 0.05, nextFrom: !next || Math.hypot(alongRoute(jobRoute(next), 0).x - j.to.x, alongRoute(jobRoute(next), 0).z - j.to.z) < 1.5 }; })()`);
+  assert(area.inside && area.cover > 0.85 && area.cover2 > 0.7, 'the groomer works its way across the whole learning area: ' + JSON.stringify(area));
+  eq([area.endsIn, area.nextFrom], [true, true], 'it finishes where it came in, and its next drive starts there');
+  eq(h.errors, [], 'no page errors');
+  await h.page.close();
 }

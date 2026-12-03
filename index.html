@@ -21073,6 +21073,17 @@ function routePts(src, to) {
   return pts.reverse();
 }
 // Along a route: where you are a fraction f of the way, and which way you're facing.
+// A learning area is groomed in rows along its longer side, two squares apart, from where the groomer comes in and back
+// there at the end. It used to drive a tight circle round the middle for the whole job, then sit there (Phil, Dec 3).
+function areaSweep(A, entry) {
+  const pts = A.cells.map((k) => ({ x: keyX(k), z: keyZ(k) })), span = (f) => Math.max(...pts.map(f)) - Math.min(...pts.map(f));
+  const alongX = span((p) => p.x) >= span((p) => p.z), u = (p) => (alongX ? p.x : p.z), v = (p) => (alongX ? p.z : p.x);
+  const rows = new Map(); for (const p of pts) { const r = Math.floor(v(p) / 2); const o = rows.get(r); if (!o) rows.set(r, [u(p), u(p)]); else { o[0] = Math.min(o[0], u(p)); o[1] = Math.max(o[1], u(p)); } }
+  const out = [entry], at = (a, b) => (alongX ? { x: a, z: b } : { x: b, z: a });
+  [...rows.keys()].sort((a, b) => a - b).forEach((r, i) => { const [lo, hi] = rows.get(r), w = r * 2 + 1; out.push(at(i % 2 ? hi : lo, w), at(i % 2 ? lo : hi, w)); });
+  out.push(entry);
+  return out;
+}
 function alongRoute(pts, f) {
   let total = 0; const seg = [];
   for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z); seg.push(d); total += d; }
@@ -21113,7 +21124,8 @@ function planGrooming(nightUntil = groomNightEnd()) {
     let n = -1; R.nodes.forEach((q, k) => { if (D[k] < Infinity && (n < 0 || Math.hypot(q.x - at.x, q.z - at.z) < Math.hypot(R.nodes[n].x - at.x, R.nodes[n].z - at.z))) n = k; });
     if (n < 0) continue;
     const go = mins(D[n] + Math.hypot(R.nodes[n].x - at.x, R.nodes[n].z - at.z)), work = A.cells.length * AREA_GROOM_CELL / GROOM_PER_UNIT / GROOM_RATE * 60;
-    if (c.clock + go + work <= GROOM_MORNING) { take(c, { A, at, src: c.src, node: n, to: at, next: nodeSrc(n), leave: c.clock, arrive: c.clock + go, end: c.clock + go + work }, go + work); areas++; }
+    const entry = { x: R.nodes[n].x, z: R.nodes[n].z };
+    if (c.clock + go + work <= GROOM_MORNING) { take(c, { A, at, sweep: areaSweep(A, entry), src: c.src, node: n, to: entry, next: nodeSrc(n), leave: c.clock, arrive: c.clock + go, end: c.clock + go + work }, go + work); areas++; }
   }
   const jobs = [], miss = [];
   for (const t of want) {
@@ -21217,7 +21229,7 @@ function catMesh() {
 }
 // The route a job drives before its work starts (or the whole of a trip home).
 function jobRoute(job) {
-  if (!job.route) job.route = job.home ? routePts(garageSrc(job.B), job.node).reverse() : routePts(job.src, job.node).concat(job.A ? [job.at] : []);
+  if (!job.route) job.route = job.home ? routePts(garageSrc(job.B), job.node).reverse() : routePts(job.src, job.node).concat(job.A && !job.sweep ? [job.at] : []);
   return job.route;
 }
 // Where a groomer is at minute T of its jobs, and which way it's heading; null while it's in or at the garage.
@@ -21232,7 +21244,8 @@ function catAt(c, T) {
     return { x: b.x, z: b.z, dx: b.x - a.x, dz: b.z - a.z, idle: true };
   }
   if (T < job.arrive || job.home) return alongRoute(jobRoute(job), (T - job.leave) / Math.max(1e-6, job.arrive - job.leave));
-  if (job.A) { const a = (T - job.arrive) / 4; return { x: job.at.x + Math.cos(a) * 1.4, z: job.at.z + Math.sin(a) * 1.4, dx: -Math.sin(a), dz: Math.cos(a) }; } // round and round a learning area
+  if (job.A && job.sweep) return alongRoute(job.sweep, (T - job.arrive) / Math.max(1e-6, job.end - job.arrive)); // up and down a learning area
+  if (job.A) return { x: job.at.x, z: job.at.z, dx: 0, dz: 1, idle: true };
   const t = job.t, n = t.samples.length, u = (T - job.arrive) / Math.max(1e-6, job.end - job.arrive) * job.passes, i = Math.min(job.passes - 1, Math.floor(u)), f = u - i;
   const fwd = (i % 2 === 0) === (job.e === 0), s = fwd ? f : 1 - f; // the first pass leaves the end it arrived at; each pass turns back
   const k = s * (n - 1), k0 = Math.min(n - 2, Math.floor(k)), w = k - k0, A = t.samples[k0], B = t.samples[k0 + 1];
@@ -29644,7 +29657,8 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 const CHANGES = [
   { v: '4.33.0', date: 'Dec 3, 2026', title: '8× speed', items: [
     'A new 8× speed button, the one you’ve asked for most. The day plays out exactly as it would at 1×, just faster.',
-    'On a very busy resort a slower computer or phone may not keep up with 8×. The picture stays smooth, the day runs as fast as your device allows, and the game tells you once how fast that is. Skip (K) still jumps straight to the day report.'] },
+    'On a very busy resort a slower computer or phone may not keep up with 8×. The picture stays smooth, the day runs as fast as your device allows, and the game tells you once how fast that is. Skip (K) still jumps straight to the day report.',
+    'Fixed: groomers in a learning area no longer drive round and round in a tight circle in the middle. They work across it in rows, then carry on from where they came in.'] },
   { v: '4.32.6', date: 'Dec 3, 2026', title: 'Clearer messages about the base', small: true, items: [
     'A guest area painted on low ground behind a hill, such as the valley behind Ridgeback’s ridge, now says why it isn’t part of the base: no parking lot reaches it. Build a parking lot with a road beside it to start a second base there. Before, it only asked for a trail back to the base. Thanks to Cedar Peak!',
     'Pressing Open with every lift from the base stopped, or every trail closed, now says so. Before, it said the trails didn’t have enough snow, or asked for a trail back to the base.'] },
