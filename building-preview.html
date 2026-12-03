@@ -67,7 +67,7 @@ fetch('index.html').then((r) => r.text()).then((src) => {
   };
   for (let tries = 0; ; tries++) {
     try {
-      const G = new Function('THREE', 'renderer', 'STEEL', 'DEV', 'SUMMER_ON', 'GROOM_ON', extra.join('') + src.slice(a, b) + "\nreturn { BTYPES, BGROUPS, MODELS, THEMES, BM, groomer: typeof modelGroomer === 'function' ? modelGroomer : null, garageLayout: typeof garageLayout === 'function' ? garageLayout : null };")(THREE, renderer, STEEL, false, true, true); // the viewer shows hidden buildings too (summer, the grooming fleet)
+      const G = new Function('THREE', 'renderer', 'STEEL', 'DEV', 'SUMMER_ON', 'GROOM_ON', extra.join('') + src.slice(a, b) + "\nreturn { BTYPES, BGROUPS, MODELS, THEMES, BM, groomer: typeof modelGroomer === 'function' ? modelGroomer : null, porta: typeof modelPorta === 'function' ? modelPorta : null, garageLayout: typeof garageLayout === 'function' ? garageLayout : null };")(THREE, renderer, STEEL, false, true, true); // the viewer shows hidden buildings too (summer, the grooming fleet)
       return start(G);
     } catch (e) {
       const m = e instanceof ReferenceError && /^(\w+) is not defined/.exec(e.message), more = m && tries < 20 && grab(m[1]);
@@ -77,11 +77,16 @@ fetch('index.html').then((r) => r.text()).then((src) => {
   }
 }).catch(fail);
 
-function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout }) {
+function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout, porta }) {
+  // Event setups (4.36): temporary pieces rented for an event day. They look the same in every theme, so they get
+  // their own list and aren't counted with the buildings. The portable toilets stand in for a restroom in the game.
+  if (porta) { MODELS.porta = porta; BTYPES.porta = { name: 'Portable toilets', w: 1.7, d: 0.6 }; }
+  const evTypes = ['stand', 'stage', 'porta', 'truck'].filter((t) => MODELS[t] && BTYPES[t]);
+  const evName = { truck: 'Event food truck' };
   const WIN_ON = 0xffcf7a, WIN_DAY = 0x93b3cc; // as in index.html
   const q = new URLSearchParams(location.search);
   const types = BGROUPS.filter(([k]) => k !== 'decor').flatMap(([, , list]) => list).filter((t) => MODELS[t]);
-  let picked = q.get('b') && types.includes(q.get('b')) ? q.get('b') : 'all';
+  let picked = q.get('b') && (types.includes(q.get('b')) || q.get('b') === 'events') ? q.get('b') : 'all';
   let shown = (q.get('t') || 'classic,retro').split(',').filter((k) => THEMES[k]);
   if (!shown.length) shown = ['classic'];
   let evening = false;
@@ -98,9 +103,10 @@ function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout }) {
   scene.add(root);
 
   // the pickers
-  const name = (t) => BTYPES[t].name;
+  const name = (t) => BTYPES[t].name, evSet = () => picked === 'events';
   $('pick').innerHTML = `<option value="all">All buildings</option>` + BGROUPS.filter(([k]) => k !== 'decor').map(([, label, list]) =>
-    `<optgroup label="${label}">${list.filter((t) => MODELS[t]).map((t) => `<option value="${t}">${name(t)}</option>`).join('')}</optgroup>`).join('');
+    `<optgroup label="${label}">${list.filter((t) => MODELS[t]).map((t) => `<option value="${t}">${name(t)}</option>`).join('')}</optgroup>`).join('') +
+    (evTypes.length ? `<optgroup label="Event setups"><option value="events">All event setups (${evTypes.length})</option></optgroup>` : '');
   $('pick').value = picked;
   $('pick').onchange = (e) => { picked = e.target.value; build(true); };
   const drawThemes = () => {
@@ -147,15 +153,15 @@ function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout }) {
     scene.remove(root); root.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
     root = new THREE.Group(); scene.add(root);
     $('tags').innerHTML = ''; tags = [];
-    const list = picked === 'all' ? types : [picked], rows = [], tall = innerWidth < innerHeight;
-    for (const t of list) for (let i = 0; i < (BTYPES[t].tiers?.length || 1); i++) rows.push([t, i]);
+    const list = picked === 'all' ? types : evSet() ? evTypes : [picked], rows = [], tall = innerWidth < innerHeight;
+    for (const t of list) for (let i = 0; i < (evSet() ? 1 : BTYPES[t].tiers?.length || 1); i++) rows.push([t, i]);
     // each building is spaced by its own size, so a big hotel doesn't spread the café row out
     const boxes = []; let run = 0;
     rows.forEach(([t, i], r) => {
       const spec = BTYPES[t].tiers?.[i] || BTYPES[t], gx = spec.w + 3, gz = spec.d + 3.5;
-      shown.forEach((k, c) => {
-        const x = tall ? run + gx / 2 : (c - (shown.length - 1) / 2) * gx, z = tall ? c * gz : run + gz / 2, fn = THEMES[k].models[t];
-        const label = `${name(t)}${BTYPES[t].tiers ? ' · ' + BTYPES[t].tiers[i].label : ''}`;
+      (evSet() ? shown.slice(0, 1) : shown).forEach((k, c) => {
+        const x = tall ? run + gx / 2 : (c - (shown.length - 1) / 2) * gx, z = tall ? c * gz : run + gz / 2, fn = evSet() ? MODELS[t] : THEMES[k].models[t];
+        const label = `${(evSet() && evName[t]) || name(t)}${BTYPES[t].tiers ? ' · ' + BTYPES[t].tiers[i].label : ''}`;
         boxes.push({ r, x, z, w: spec.w, d: spec.d });
         let top = 0.6;
         if (fn) {
@@ -168,13 +174,14 @@ function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout }) {
           }
         }
         const el = document.createElement('div'); el.className = 'tag' + (fn ? '' : ' miss');
-        el.innerHTML = fn ? `${label}<small>${THEMES[k].label}</small>` : `No ${THEMES[k].label.toLowerCase()} version yet<small>${label}</small>`;
+        el.innerHTML = fn ? `${label}<small>${evSet() ? 'Event day only · every theme' : THEMES[k].label}</small>` : `No ${THEMES[k].label.toLowerCase()} version yet<small>${label}</small>`;
         $('tags').appendChild(el); tags.push({ el, p: new THREE.Vector3(x, top, z) });
       });
       run += tall ? gx : gz;
     });
     const n = types.filter((t) => shown.every((k) => THEMES[k].models[t])).length;
-    $('count').textContent = shown.length > 1 ? `${n} of ${types.length} buildings come in all the themes shown.` : `${types.filter((t) => THEMES[shown[0]].models[t]).length} of ${types.length} buildings come in ${THEMES[shown[0]].label}.`;
+    if (evSet()) $('count').textContent = 'Rented for an event day: shown as blueprints until then, gone the morning after.';
+    else $('count').textContent = shown.length > 1 ? `${n} of ${types.length} buildings come in all the themes shown.` : `${types.filter((t) => THEMES[shown[0]].models[t]).length} of ${types.length} buildings come in ${THEMES[shown[0]].label}.`;
     const all = bounds(boxes);
     sun.target.position.copy(all.mid); sun.position.set(all.mid.x - 20, 40, all.mid.z + 25);
     const sc = sun.shadow.camera, half = all.size / 2 + 6; sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.far = 200; sc.updateProjectionMatrix();
