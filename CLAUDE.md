@@ -52,7 +52,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
 - Read the output for `FAIL` and `RETRY`. Don't trust a command ending in `| tail`.
 - Don't lean on fixed pauses after a load or reload: `openGame` and `g.reloaded()` return as soon as the game is
   ready, so wait for the thing itself (or set it up directly).
-- Add or extend a scenario for new behaviour. Run `32-old-saves` when saves or loading change.
+- Add or extend a scenario for new behaviour. Run `old-saves 285-old-resort-files` when saves or loading change (old
+  saves and resort files from earlier releases; `RELEASING.md` says how to add a release's own).
 - Slow visual captures stay opt-in (`SHOTS=1 node run.mjs building-styles`) so the GitHub run stays quick.
 - In this container Chromium is preinstalled: `require('playwright')` works. Don't reinstall Playwright.
 

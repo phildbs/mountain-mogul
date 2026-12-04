@@ -1,12 +1,13 @@
 // Save safety net: saves made by earlier released versions (tests/fixtures/saves, made in test runs) must load
 // in this version with their money, lifts, trails, buildings and loans intact, then play a full day without errors.
+// This one checks the 2.x and 3.x saves; 284-old-saves-4 checks 4.x and later (split so neither group runs long).
 import { readFileSync, readdirSync } from 'fs';
 import { gunzipSync } from 'zlib';
 import { openGame, assert, eq, SETUPS } from '../harness.mjs';
 const DIR = new URL('../fixtures/saves/', import.meta.url);
-export default async function ({ browser, url }) {
-  const files = readdirSync(DIR).filter((f) => f.endsWith('.json.gz')).sort();
-  assert(files.length >= 10, `old saves to check (${files.length})`);
+export const oldSaves = async ({ browser, url }, pick, least) => {
+  const files = readdirSync(DIR).filter((f) => f.endsWith('.json.gz') && pick(f)).sort();
+  assert(files.length >= least, `old saves to check (${files.length})`);
   const byMt = {};
   for (const f of files) { const sv = JSON.parse(gunzipSync(readFileSync(new URL(f, DIR)))); (byMt[sv.mt || 'juniper'] ||= []).push([f, sv]); }
   const done = [];
@@ -27,4 +28,5 @@ export default async function ({ browser, url }) {
     await g.page.close();
   }
   return `${done.length} old saves load and play`;
-}
+};
+export default (ctx) => oldSaves(ctx, (f) => /^v[23]\./.test(f), 50);
