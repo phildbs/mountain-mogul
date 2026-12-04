@@ -4038,7 +4038,24 @@ function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 500);
 }
-let lastSaveLen = 0;
+let lastSaveLen = 0, storeNoted = false;
+// Once a page, when a save didn't fit: what this browser holds for the game, by kind and size (no content), for the stats page.
+function storeFull(len) {
+  if (storeNoted) return;
+  storeNoted = true;
+  try {
+    const kinds = {}, add = (k, n) => { const x = kinds[k] || (kinds[k] = { n: 0, kb: 0 }); x.n++; x.kb += n; };
+    let midday = 0;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i), v = localStorage.getItem(k) || '', kb = Math.round((k.length + v.length) / 1024), wide = /[^\u0000-\u00ff]/.test(v);
+      const kind = k === saveKey() ? 'this resort' : k.startsWith(SAVE_KEY + '.') && !k.endsWith('.w') && v[0] === '{' ? 'other resorts' : k.startsWith(DRAFT_KEY) ? 'mountain drafts' : 'other';
+      add(kind + (wide ? ' (wide)' : ''), kb);
+      if (kind === 'other resorts' && v.includes('"sim":{')) midday++;
+    }
+    for (const x of Object.values(kinds)) x.kb = Math.round(x.kb);
+    noteError('A save didn’t fit in this browser’s storage', '', { kinds, midday, triedKB: Math.round(len / 1024), phase: state.phase, slots: slots.list.length, app: installedApp() });
+  } catch (e) { /* ignore */ }
+}
 function saveNow() {
   if (NO_SAVE || leaving || staleFor) return;
   if (visiting || simulating || !saveKey() || !onThisMountain()) return; // someone else's resort is on screen; never overwrite your own save
@@ -4049,6 +4066,10 @@ function saveNow() {
     const text = JSON.stringify(saveData(true));
     lastSaveLen = text.length;
     stored = storeSet(saveKey(), text); // storage unavailable or full: the game still plays, and the online copy keeps it
+    // Too big with everyone on the mountain: keep what's built and earned without them (the day ends early if the page
+    // reloads), rather than nothing, which lost an iPad player an hour of building (Dec 4).
+    if (!stored && state.phase === 'open') { stored = storeSet(saveKey(), JSON.stringify(saveData(false))); }
+    if (!stored) storeFull(text.length);
     if (stored) noteOpened();
   } catch (e) { /* ignore */ }
   const s = !practice && activeSlot();
@@ -4103,9 +4124,31 @@ function catchUpTab() {
   if (state.started) { leaving = true; reloadInto('start'); } else { applySave(openLocal()); refreshTitle(); }
   return true;
 }
+// Safari keeps about 5 MB a site, and a text with a single letter past Latin-1 in it (a ’ in a report, a name) counts
+// two bytes for every letter. Written with \u escapes instead, a save is all plain letters and takes half the room
+// there; JSON.parse reads it back the same. (A tablet's mid-day save filled it: Phil and an iPad player, Dec 4.)
+const plainText = (t) => t.replace(/[\u0080-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+// Other mountains' copies saved mid-day carry everyone on the mountain (two thirds of a busy day's save): they make
+// room first, by dropping those guests (that day ends early when it's next played), before any copy is dropped.
+function slimOthers(key) {
+  let freed = false;
+  for (const s of slots.list) {
+    const k = slotKey(s.id);
+    if (k === key || s.id === slots.active || storeKeep.includes(s.id)) continue;
+    try {
+      const raw = localStorage.getItem(k);
+      if (!raw || !raw.includes('"sim":{')) continue;
+      const sv = JSON.parse(raw); sv.sim = null;
+      localStorage.setItem(k, plainText(JSON.stringify(sv))); freed = true;
+    } catch (e) { /* leave it */ }
+  }
+  return freed;
+}
 function storeSet(key, text) {
   const stamp = () => { if (key === SLOTS_KEY) return; try { localStorage.setItem(key + '.w', Date.now().toString(36) + Math.random().toString(36).slice(2, 8)); } catch (e) { /* ignore */ } };
+  text = plainText(text);
   try { localStorage.setItem(key, text); stamp(); return true; } catch (e) { /* full, or storage blocked */ }
+  if (key !== SLOTS_KEY && slimOthers(key)) try { localStorage.setItem(key, text); stamp(); return true; } catch (e) { /* still full */ }
   if (!CLOUD.ready || !CLOUD.own) return false;
   const drop = slots.list.filter((s) => s.id !== slots.active && !storeKeep.includes(s.id) && slotKey(s.id) !== key && (!s.owner || s.owner === CLOUD.uid) && (() => {
     const m = CLOUD.own.find((x) => x.id === s.id);
@@ -4115,7 +4158,7 @@ function storeSet(key, text) {
   for (const s of drop) try { localStorage.removeItem(slotKey(s.id)); } catch (e) { /* ignore */ }
   slots.list = slots.list.filter((s) => !drop.includes(s));
   try {
-    if (key !== SLOTS_KEY) localStorage.setItem(SLOTS_KEY, JSON.stringify(slots));
+    if (key !== SLOTS_KEY) localStorage.setItem(SLOTS_KEY, plainText(JSON.stringify(slots)));
     localStorage.setItem(key, key === SLOTS_KEY ? JSON.stringify(slots) : text);
     stamp(); return true;
   } catch (e) { return false; }
@@ -31229,6 +31272,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.37.4', date: 'Dec 4, 2026', title: 'Saves that fit on tablets', small: true, items: [
+    'Tablets kept saying their storage was full, so progress was only saved online after each day, and a reload or crash could lose what you had built since. Your resort now takes half the room in Safari, so it fits again.',
+    'If a busy day still doesn’t fit, your resort is saved without the guests on the mountain: everything you built and earned is kept, and that day just ends early if the page reloads.',
+    'Other mountains saved in the middle of a day make room by dropping their guests before anything else is cleared. Sorry to the iPad player who lost an hour of building, and thanks for telling us.',
+  ] },
   { v: '4.37.3', date: 'Dec 4, 2026', title: 'See where your event happens', small: true, items: [
     'Events now say where the action is: which trail the race finishes on, where the parade ends, which run the pond is dug on, and which lodge counts as the base.',
     'Placing a grandstand or stage takes you to the spot and shows a ring on the map: anything inside it counts. Open a booking in Events and tap Show it to see the ring any time.',
@@ -33167,6 +33215,7 @@ async function saveToFile(id) {
   }
   if (!text) { toast('There’s nothing to save yet: build something first.', true); return; }
   let sv; try { sv = JSON.parse(text); } catch (e) { toast('That save couldn’t be read.', true); return; }
+  text = JSON.stringify(sv); // copies here are written with \u escapes (plainText); the file and its check use the plain text
   const name = (sv.clock && sv.clock.resortName) || (s && s.name) || (m && m.name) || 'Resort', when = id === slots.active && state.started ? summaryDoc().when : (s && s.when) || (m && m.when) || '';
   const head = { game: 'Mountain Mogul', kind: 'resort', fv: 1, gv: VERSION, name, mt: sv.mt || 'juniper', when, made: new Date().toISOString(), check: fileCheck(text) };
   const blob = new Blob([JSON.stringify(head).slice(0, -1) + ',"save":' + text + '}'], { type: 'application/json' });
