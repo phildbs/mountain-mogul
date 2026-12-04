@@ -595,6 +595,18 @@
         rows.sort((a, b) => (k === 'likes' ? b.likes - a.likes : k === 'resorts' ? b.resorts - a.resorts : k === 'rating' ? b._r - a._r : 0) || String(b.created_at).localeCompare(String(a.created_at)));
         return { data: rows.slice(0, 60).map(({ _r, ...r }) => r), error: null };
       }
+      if (fn === 'shared_mountain_picks') { // as supabase/shared-mountain-picks.sql (d.noPicks: before it's run)
+        if (d.noShared || d.noPicks) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
+        const rows = (d.shared || []).map((m) => {
+          const on = d.rows.filter((r) => r.summary && r.summary.mt === m.id), rs = (d.sRatings || []).filter((r) => r.mountain_id === m.id);
+          return { id: m.id, owner: m.owner, creator: m.creator, name: m.name, vertical: m.vertical, created_at: m.created_at,
+            players: new Set(on.filter((r) => r.owner !== m.owner).map((r) => r.owner)).size, resorts: on.length, likes: (d.sLikes || []).filter((l) => l.mountain_id === m.id).length,
+            rating: rs.length ? Math.round(rs.reduce((a, r) => a + r.stars, 0) / rs.length * 10) / 10 : null, ratings: rs.length, scenario: !!(m.doc && m.doc.scn),
+            _rep: (d.sReports || []).filter((r) => r.mountain_id === m.id).length };
+        }).filter((r) => r.players >= Math.max(1, args.pmin ?? 10) && r._rep < 3);
+        rows.sort((a, b) => b.players - a.players || String(b.created_at).localeCompare(String(a.created_at)));
+        return { data: rows.slice(0, Math.min(30, args.plimit || 12)).map(({ _rep, ...r }) => r), error: null };
+      }
       if (fn === 'set_shared_photo') { // as supabase/shared-mountain-photos.sql (d.noPhotos: before it's run)
         const ex = (d.shared || []).find((r) => r.id === args.pid);
         if (d.noShared || d.noPhotos) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
