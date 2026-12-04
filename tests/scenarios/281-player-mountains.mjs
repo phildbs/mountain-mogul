@@ -9,18 +9,18 @@ export default async function ({ browser, url }) {
   await a.ev(`__fakeSwitch('user-A', 'a@example.com')`);
   await a.page.evaluate(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.profiles = { 'user-A': { name: 'Moss', public: true }, 'user-B': { name: 'Sam', public: true } }; localStorage.setItem('FAKE_DB', JSON.stringify(d)); });
   await a.page.reload(); await a.reloaded();
-  const share = async (name, raise) => {
+  const share = async (name, raise, scn = null) => {
+    await a.ev(`ED.scn = ${JSON.stringify(scn)}`);
     if (raise) await a.ev(`(() => { const p = { x: ${raise}, z: -40 }; ED.tool = 'raise'; edStrokeStart(p); for (let i = 0; i < 5; i++) edBrush(p, 0.05); edStrokeEnd(); })()`);
     return a.ev(`(async () => { ED.name = ${JSON.stringify(name)}; const doc = edDoc(), id = mapIdOf(doc); const r = await CLOUD.sb.rpc('share_mountain', { pid: id, pdoc: doc, pvertical: 1480, pallow: true }); return r.error ? r.error.message : id; })()`);
   };
-  const A = await share('Alder Peak'), B = await share('Birch Bowl', 0), C = await share('Cedar Knob', 30);
-  // resorts on them: A by 11 other players, B by 12 (and Moss twice: the maker doesn't count), C by 3; B is a scenario
+  const A = await share('Alder Peak'), B = await share('Birch Bowl', 0, { goals: [{ k: 'guests', n: 500 }] }), C = await share('Cedar Knob', 30);
+  // resorts on them: A by 11 other players, B (a scenario) by 12 (and Moss twice: the maker doesn't count), C by 3
   await a.page.evaluate(([A, B, C]) => {
     const d = JSON.parse(localStorage.getItem('FAKE_DB'));
     const add = (mt, n, tag) => { for (let i = 0; i < n; i++) d.rows.push({ id: tag + i, owner: tag + 'o' + i, public: true, summary: { name: tag + i, mt } }); };
     add(A, 11, 'a'); add(B, 12, 'b'); add(C, 3, 'c');
     for (const i of [1, 2]) d.rows.push({ id: 'm' + i, owner: 'user-A', public: true, summary: { name: 'Mine' + i, mt: B } });
-    d.shared.find((m) => m.id === B).doc.scn = { v: 1 };
     localStorage.setItem('FAKE_DB', JSON.stringify(d));
   }, [A, B, C]);
   const db = await a.page.evaluate(() => localStorage.getItem('FAKE_DB'));

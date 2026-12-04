@@ -156,10 +156,10 @@ export default async function ({ browser, url }) {
   // weather and money: the starting mountain's until changed; changing one makes them all its own; Use … puts them back
   eq(await g.ev(`[ED.set, document.querySelector('#edPanel [data-setv=snow]').textContent]`), [null, 'Average snow'], 'Juniper Ridge’s weather to start with');
   await g.ev(`(() => { const i = document.querySelector('#edPanel [data-set=snow]'); i.value = 9; i.oninput({ target: i }); })()`);
-  await g.click('#edPanel [data-cash="0"]');
+  await g.ev(`$('edScn').open = true`); await g.click('#edPanel [data-scncash="3000000"]'); // starting money is under Scenario and money now
   eq(await g.ev(`[ED.set.snow, ED.set.cash, ED.set.wind, MOUNTAIN.weather.storm, MOUNTAIN.cash, document.getElementById('edSub').textContent.includes('own weather')]`), [9, 0, 3, 1.3, 3000000, true], 'deep snow and a relaxed start: its own weather and money');
   const idA = await g.ev('mapIdOf(edDoc())');
-  await g.click('#edSetReset'); eq(await g.ev('[ED.set, MOUNTAIN.cash]'), [null, await g.ev('MOUNTAINS.juniper.cash')], 'Use Juniper Ridge’s weather and money puts them back');
+  await g.click('#edSetReset'); eq(await g.ev('[ED.set, MOUNTAIN.cash]'), [null, await g.ev('MOUNTAINS.juniper.cash')], 'Use Juniper Ridge’s weather and crowds puts them back');
   assert(await g.ev('mapIdOf(edDoc())') !== idA, 'its own weather makes it another mountain');
   await g.ev(`edSetValue('snow', 9); edSetValue('town', 9); edSetValue('cash', 0); edSave()`);
   // Play: a resort starts on a copy of the mountain
