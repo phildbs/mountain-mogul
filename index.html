@@ -702,6 +702,13 @@ body.mapview #tTraffic, body.mapview #tLabels, body.mapview #labels, body.mapvie
 .sb-check { font-size: 13px; color: var(--ink-2); }
 .ed-cash-label { margin: 10px 0 -4px; font-weight: 600; color: var(--ink); font-size: 13px; }
 .ed-cash button { font-size: 12px !important; }
+.ed-presets { flex-wrap: wrap; margin: 6px 0 4px; } .ed-presets button { font-size: 12px !important; }
+.ed-snow { display: block; width: 100%; height: auto; margin: 8px 0 0; touch-action: pan-y; }
+.ed-snow text { font: 10px var(--ui); fill: var(--ink-2); }
+.ed-snow .g { stroke: rgba(20, 36, 58, 0.08); stroke-width: 1; } .ed-snow .b { stroke: rgba(20, 36, 58, 0.25); stroke-width: 1; }
+.ed-snow .band { fill: rgba(37, 101, 212, 0.16); } .ed-snow .mid { fill: none; stroke: #2565d4; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ed-snow .cur { stroke: rgba(20, 36, 58, 0.35); stroke-width: 1; } .ed-snow .dot { fill: #2565d4; stroke: #fff; stroke-width: 2; }
+.ed-snow-tip { margin: 2px 0 0; min-height: 16px; font-size: 12px; color: var(--ink); }
 #lkRate { display: grid; gap: 10px; margin-top: 10px; }
 .modal-bg.mbrowse .modal { width: min(760px, 100%); }
 .mb-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .mb-tools input { flex: 1; min-width: 160px; font: 14px var(--ui); padding: 8px 10px; border-radius: 9px; border: 1px solid rgba(20, 36, 58, 0.2); }
@@ -31332,6 +31339,8 @@ function edSync() {
   for (const b of document.querySelectorAll('#edPanel [data-cash]')) b.setAttribute('aria-pressed', +b.dataset.cash === st.cash);
   $('edSetFrom').textContent = ED.set ? 'This mountain has its own weather and money.' : `Now: ${MOUNTAINS[ED.from].name}’s weather, crowds and money. Change any of them to make them this mountain’s own.`;
   $('edSetReset').hidden = !ED.set;
+  for (const b of document.querySelectorAll('#edPanel [data-preset]')) { const P = WX_PRESETS.find((x) => x[0] === b.dataset.preset)[2]; b.setAttribute('aria-pressed', Object.keys(P).every((k) => P[k] === st[k])); }
+  edSnowChart();
   $('edSub').textContent = `${ED.blank ? 'Blank slate' : `Started from ${MOUNTAINS[ED.from].name}`} · ${ED.set ? 'own weather' : `${MOUNTAINS[ED.from].name}’s weather`}`;
   canvas.style.cursor = ED.paint ? 'crosshair' : '';
   for (const b of document.querySelectorAll('#edPanel [data-landpaint]')) b.setAttribute('aria-pressed', +b.dataset.landpaint === ED.landPaint);
@@ -31434,6 +31443,74 @@ function edSetChanged() {
   ED.saved = false; clearTimeout(edSaveT); edSaveT = setTimeout(edSave, 600);
   edSync();
 }
+// Weather presets (4.39): a starting point for the three weather sliders (town and money stay as they are).
+const WX_PRESETS = [['rockies', 'Rockies powder', { snow: 8, wind: 4, thaw: 1 }], ['pacific', 'Pacific wet', { snow: 8, wind: 5, thaw: 6 }],
+  ['east', 'East Coast ice', { snow: 3, wind: 6, thaw: 7 }], ['alps', 'Alps', { snow: 6, wind: 3, thaw: 3 }], ['dry', 'Dry and sunny', { snow: 2, wind: 2, thaw: 2 }]];
+function edPreset(id) { const P = WX_PRESETS.find((x) => x[0] === id); if (!P) return; ED.set = { ...(ED.set || mapSetOf(MOUNTAINS[ED.from])), ...P[2] }; edSetChanged(); }
+/* A typical season's snow with this weather (the editor's chart): the game's own weather (genDay) run for SNOW_RUNS
+   pretend seasons from mid-November, with a fixed seed so the chart only moves when the settings do, at mid-mountain on
+   open ground, built up and melted as applySnowfall and applyDayMelt do there. */
+const SNOW_RUNS = 30, SNOW_D1 = 136; // Dec 1 to Apr 15
+function seasonSnow(weather) {
+  const keepR = Math.random, keepW = MOUNTAIN.weather, runs = [];
+  let fall = 0, wet = 0, windy = 0;
+  try {
+    Math.random = mulberry32(4242); MOUNTAIN.weather = weather;
+    for (let r = 0; r < SNOW_RUNS; r++) {
+      const wx = { pat: 'cloudy', left: 1, n: 0, days: [], mild: false }, row = [];
+      let ns = 0;
+      for (let d = -16; d < SNOW_D1; d++) {
+        const w = genDay(d, wx), t = (w.hi + w.lo) / 2, sun = w.type === 'sunny' || w.type === 'warm' ? 1.25 : w.type === 'cloudy' || w.type === 'wind' ? 0.7 : 0.45;
+        if (w.snow && t <= 34) ns += w.snow * 1.05 * (t > 31 ? 0.6 : 1);
+        let m = Math.max(0, w.hi - 34) * 0.22 * sun * 0.9; if (w.type === 'rain' && t > 33) m += 1.8;
+        ns = Math.max(0, ns * 0.99 - m);
+        if (d < 0) continue;
+        row.push(ns);
+        if (w.snow && t <= 34) fall += w.snow;
+        if (w.type === 'rain' || w.type === 'ice') wet++;
+        if (w.wind > 46) windy++;
+      }
+      runs.push(row);
+    }
+  } finally { Math.random = keepR; MOUNTAIN.weather = keepW; }
+  const q = (a, f) => { const b = [...a].sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(f * b.length))]; };
+  const weeks = [];
+  for (let d = 0; d < SNOW_D1; d += 7) { const v = runs.map((row) => row[Math.min(row.length - 1, d + 3)]); weeks.push({ d, lo: q(v, 0.25), mid: q(v, 0.5), hi: q(v, 0.75) }); }
+  return { weeks, fall: fall / SNOW_RUNS, wet: wet / SNOW_RUNS, windy: windy / SNOW_RUNS };
+}
+// The chart: the middle season's snow depth week by week, with the middle half of seasons shaded round it.
+function snowChartHtml(S) {
+  const W = 300, H = 100, L = 4, T = 13, B = 16, top = Math.max(48, Math.ceil(Math.max(...S.weeks.map((w) => w.hi)) / 24) * 24);
+  const x = (d) => L + (W - L * 2) * d / (SNOW_D1 - 1), y = (v) => T + (H - T - B) * (1 - v / top);
+  const pts = (k) => S.weeks.map((w) => `${x(w.d + 3).toFixed(1)},${y(w[k]).toFixed(1)}`);
+  const band = `${pts('hi').join(' ')} ${pts('lo').reverse().join(' ')}`;
+  const months = [[0, 'Dec'], [31, 'Jan'], [62, 'Feb'], [90, 'Mar'], [121, 'Apr']];
+  return `<svg class="ed-snow" viewBox="0 0 ${W} ${H}" role="img" aria-label="Typical snow depth at mid-mountain, December to April: ${S.weeks.filter((_, i) => i % 4 === 2).map((w) => `${months.filter(([d]) => d <= w.d).pop()[1]} ${inch(w.mid)}`).join(', ')}">
+    <line x1="${L}" x2="${W - L}" y1="${y(top)}" y2="${y(top)}" class="g"/><line x1="${L}" x2="${W - L}" y1="${y(top / 2)}" y2="${y(top / 2)}" class="g"/><line x1="${L}" x2="${W - L}" y1="${y(0)}" y2="${y(0)}" class="b"/>
+    <text x="${L}" y="${y(top) - 2}">${inch(top)}</text><text x="${L}" y="${y(top / 2) - 2}">${inch(top / 2)}</text>
+    ${months.map(([d, m]) => `<text x="${x(d) + 1}" y="${H - 3}">${m}</text>`).join('')}
+    <polygon points="${band}" class="band"/><polyline points="${pts('mid').join(' ')}" class="mid"/>
+    <line class="cur" y1="${T}" y2="${H - B}" x1="-9" x2="-9"/><circle class="dot" r="4" cx="-9" cy="-9"/></svg>
+    <p class="ed-snow-tip" aria-live="polite"></p>
+    <p class="vhelp">Snow on the ground at mid-mountain in a typical season (shaded: half of all seasons). About <b>${inch(S.fall)}</b> of snowfall a season, <b>${Math.round(S.wet)}</b> days of rain or ice, and <b>${Math.round(S.windy)}</b> days windy enough to stop exposed chairs.</p>`;
+}
+let edSnowSig = '', edSnowS = null;
+function edSnowChart() {
+  const box = $('edSnow'); if (!box || !$('edSet').open) return;
+  const st = ED.set || mapSetOf(MOUNTAINS[ED.from]), sig = `${st.snow}${st.wind}${st.thaw}|${ED.set ? '' : ED.from}|${units.metric}`;
+  if (sig === edSnowSig) return;
+  edSnowSig = sig; edSnowS = seasonSnow(MOUNTAIN.weather); box.innerHTML = snowChartHtml(edSnowS);
+  const svg = box.querySelector('svg'), tip = box.querySelector('.ed-snow-tip');
+  const show = (e) => { // the week under the pointer, read out in words
+    const r = svg.getBoundingClientRect(), d = clamp((e.clientX - r.left) / r.width * SNOW_D1, 0, SNOW_D1 - 1), w = edSnowS.weeks[Math.min(edSnowS.weeks.length - 1, Math.floor(d / 7))];
+    const vb = svg.viewBox.baseVal, X = 4 + (vb.width - 8) * (w.d + 3) / (SNOW_D1 - 1);
+    svg.querySelector('.cur').setAttribute('x1', X); svg.querySelector('.cur').setAttribute('x2', X);
+    const dot = svg.querySelector('.dot'), ys = svg.querySelector('.mid').points[Math.min(edSnowS.weeks.length - 1, Math.floor(d / 7))]; dot.setAttribute('cx', X); dot.setAttribute('cy', ys.y);
+    tip.textContent = `Week of ${dateOf(w.d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}: ${inch(w.mid)} typical, ${inch(w.lo)} to ${inch(w.hi)} in most seasons`;
+  };
+  svg.onpointermove = show; svg.onpointerdown = show;
+  svg.onpointerleave = () => { svg.querySelector('.cur').setAttribute('x1', -9); svg.querySelector('.cur').setAttribute('x2', -9); svg.querySelector('.dot').setAttribute('cx', -9); tip.textContent = ''; };
+}
 // A new mountain is named first: a name it keeps (and shows when shared), changeable later at the top of the panel.
 function edAskName() {
   showCrisis(`<div><div class="eyebrow">Mountain editor</div><h2 id="crTitle">Name your mountain</h2></div>
@@ -31493,7 +31570,8 @@ function editorStart() {
       <div class="ed-switch" id="edWideRow"><button id="edWide" role="switch" aria-label="Wide reach"></button><span><b>Wide reach</b> · the land around comes too, the way a mountain forms. Turn it off for cliffs, ridges and gullies.</span></div>
       <details class="ed-set" id="edSet"><summary>Weather and money</summary>
         <p class="vhelp" id="edSetFrom"></p>
-        ${['snow', 'wind', 'thaw', 'town'].map((k) => `<label class="ed-slide"><b>${{ snow: 'Snowfall', wind: 'Wind', thaw: 'Thaws', town: 'Town' }[k]}</b><span data-setv="${k}"></span><input type="range" min="0" max="9" step="1" data-set="${k}"></label>`).join('')}
+        <div class="vtog ed-presets" role="group" aria-label="Weather like">${WX_PRESETS.map(([id, name]) => `<button data-preset="${id}">${name}</button>`).join('')}</div>
+        ${['snow', 'wind', 'thaw', 'town'].map((k) => `${k === 'town' ? '<p class="ed-cash-label">A typical season</p><div id="edSnow"></div>' : ''}<label class="ed-slide"><b>${{ snow: 'Snowfall', wind: 'Wind', thaw: 'Thaws', town: 'Town' }[k]}</b><span data-setv="${k}"></span><input type="range" min="0" max="9" step="1" data-set="${k}"></label>`).join('')}
         <p class="ed-cash-label">Starting money</p>
         <div class="vtog ed-cash" role="group" aria-label="Starting money">${CUSTOM_CASH.map((c, i) => `<button data-cash="${i}">${CUSTOM_CASH_WORD[i]} · ${money(c)}</button>`).join('')}</div>
         <p class="vhelp">Snowfall, wind and thaws set the weather. Town is how far the city is: near brings bigger crowds and lower running costs, remote fewer guests and higher costs. Starting money is what a new resort here begins with.</p>
@@ -31542,6 +31620,7 @@ function editorStart() {
     else if (b.id === 'edMaps') edMaps();
     else if (b.id === 'edShare') edShare();
     else if (b.dataset.cash) edSetValue('cash', +b.dataset.cash);
+    else if (b.dataset.preset) edPreset(b.dataset.preset);
     else if (b.id === 'edSetReset') { ED.set = null; edSetChanged(); }
     else if (b.id === 'edReset') {
       if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = ED.blank ? 'Back to a blank slate? This can’t be undone' : `Back to ${MOUNTAINS[ED.from].name} as it was? This can’t be undone`; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Start over'; }, 4000); return; }
@@ -31550,6 +31629,7 @@ function editorStart() {
     else if (b.id === 'edFold') { const open = $('edBody').hidden; $('edBody').hidden = !open; b.textContent = open ? '–' : '+'; b.setAttribute('aria-expanded', open); }
     edSync();
   });
+  $('edSet').addEventListener('toggle', edSnowChart);
   for (const inp of document.querySelectorAll('#edPanel [data-set]')) inp.oninput = (e) => edSetValue(e.target.dataset.set, +e.target.value);
   $('edSize').oninput = (e) => { ED.r = +e.target.value; edSync(); };
   $('edStr').oninput = (e) => { ED.k = +e.target.value; edSync(); };
