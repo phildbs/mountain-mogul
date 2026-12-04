@@ -1,6 +1,9 @@
 -- Events on the stats page (4.36.1). The game notes each booking, cancellation and event day (one row each,
 -- player-owned, no personal data), and admin_events sums them up with what resorts' saves hold right now:
 -- events booked this season, bookings still to come and traditions. Additive only. Safe to run again.
+-- Dec 4: split in two so the stats page shows the log at once: admin_events_log(days) (the log, a few ms) and
+-- admin_event_saves() (the saves, which have to be unpacked: about 85 MB a week, so it reads each save once and keeps
+-- only its four event fields; 1.6 s → 0.5 s warm). admin_events(days) still returns both, as before.
 begin;
 create schema if not exists analytics_private;
 revoke all on schema analytics_private from public, anon, authenticated;
@@ -43,7 +46,7 @@ revoke all on function public.record_event(text, text, uuid, text, int, jsonb) f
 grant execute on function public.record_event(text, text, uuid, text, int, jsonb) to authenticated;
 
 -- Owner-only, for the stats page's Events tab. days: the window, 1 to 90.
-create or replace function public.admin_events(days int default 14)
+create or replace function public.admin_events_log(days int default 14)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare d int := greatest(1, least(coalesce(days, 14), 90)); since timestamptz;
 begin
@@ -54,15 +57,7 @@ begin
   since := date_trunc('day', now() at time zone 'UTC') at time zone 'UTC' - make_interval(days => d - 1);
   return (
   with l as (select * from analytics_private.event_log where at >= since),
-  dd as (select *, (info ->> 'score')::numeric score, info ->> 'grade' grade from l where what = 'day'),
-  -- resorts saved this week (not sandboxes): what they've booked this season, what's still to come, traditions
-  m as (select save -> 'clock' c from public.mountains
-        where updated_at > now() - interval '7 days' and not coalesce((save -> 'clock' ->> 'sandbox')::boolean, false)),
-  held as (select t from m, jsonb_array_elements_text(case when jsonb_typeof(c -> 'eventsHeld' -> 'types') = 'array' then c -> 'eventsHeld' -> 'types' else '[]' end) t),
-  ahead as (select e ->> 'type' type, coalesce((e ->> 'size')::int, 1) size from m,
-            jsonb_array_elements(case when jsonb_typeof(c -> 'events') = 'array' then c -> 'events'
-                                      when jsonb_typeof(c -> 'event') = 'object' then jsonb_build_array(c -> 'event') else '[]' end) e),
-  trad as (select t.key type, (t.value ->> 'n')::int n from m, jsonb_each(case when jsonb_typeof(c -> 'traditions') = 'object' then c -> 'traditions' else '{}' end) t)
+  dd as (select *, (info ->> 'score')::numeric score, info ->> 'grade' grade from l where what = 'day')
   select jsonb_build_object(
     'days', d,
     'since', (select min(at) from analytics_private.event_log),
@@ -96,14 +91,48 @@ begin
     'recent', (select coalesce(jsonb_agg(r order by r.at desc), '[]'::jsonb) from (
         select dd.at, dd.mountain, mt.summary ->> 'name' as name, coalesce(mt.public, false) public, dd.type, dd.size, dd.grade, dd.score,
           (dd.info ->> 'guests')::numeric guests, dd.info -> 'miss' miss
-        from dd left join public.mountains mt on mt.id = dd.mountain order by dd.at desc limit 40) r),
-    'saves', jsonb_build_object(
+        from dd left join public.mountains mt on mt.id = dd.mountain order by dd.at desc limit 40) r)));
+end;
+$$;
+revoke all on function public.admin_events_log(int) from public, anon;
+grant execute on function public.admin_events_log(int) to authenticated;
+
+-- Owner-only: resorts saved this week (not sandboxes): what they've booked this season, what's still to come, traditions.
+-- Each save is unpacked once (offset 0 keeps the clock from being worked out again per field) and only its event fields kept.
+create or replace function public.admin_event_saves()
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or lower(coalesce(auth.jwt() ->> 'email', '')) <> 'phildbs@gmail.com'
+     or coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  return (
+  with m as materialized (
+        select x.c -> 'eventsHeld' -> 'types' held, x.c -> 'events' evs, x.c -> 'event' ev1, x.c -> 'traditions' trad
+        from public.mountains mt cross join lateral (select mt.save -> 'clock' c offset 0) x
+        where mt.updated_at > now() - interval '7 days' and not coalesce((x.c ->> 'sandbox')::boolean, false)),
+  held as (select t from m, jsonb_array_elements_text(case when jsonb_typeof(held) = 'array' then held else '[]' end) t),
+  ahead as (select e ->> 'type' type, coalesce((e ->> 'size')::int, 1) size from m,
+            jsonb_array_elements(case when jsonb_typeof(evs) = 'array' then evs
+                                      when jsonb_typeof(ev1) = 'object' then jsonb_build_array(ev1) else '[]' end) e),
+  trad as (select t.key type, (t.value ->> 'n')::int n from m, jsonb_each(case when jsonb_typeof(trad) = 'object' then trad else '{}' end) t)
+  select jsonb_build_object(
         'resorts', (select count(*) from m),
-        'held', (select count(*) from m where jsonb_typeof(c -> 'eventsHeld' -> 'types') = 'array' and jsonb_array_length(c -> 'eventsHeld' -> 'types') > 0),
+        'held', (select count(*) from m where jsonb_typeof(held) = 'array' and jsonb_array_length(held) > 0),
         'types', (select coalesce(jsonb_object_agg(t, n), '{}'::jsonb) from (select t, count(*) n from held group by t) x),
         'ahead', (select coalesce(jsonb_agg(r), '[]'::jsonb) from (select type, size, count(*) n from ahead group by type, size order by count(*) desc) r),
         'traditions', (select coalesce(jsonb_agg(r order by r.n1 desc), '[]'::jsonb) from (
-            select type, count(*) filter (where n >= 1) n1, count(*) filter (where n >= 3) n3 from trad group by type) r))));
+            select type, count(*) filter (where n >= 1) n1, count(*) filter (where n >= 3) n3 from trad group by type) r)));
+end;
+$$;
+revoke all on function public.admin_event_saves() from public, anon;
+grant execute on function public.admin_event_saves() to authenticated;
+
+-- Both together, as before (for a stats page opened before the split). Each part checks it's the owner.
+create or replace function public.admin_events(days int default 14)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  return public.admin_events_log(days) || jsonb_build_object('saves', public.admin_event_saves());
 end;
 $$;
 revoke all on function public.admin_events(int) from public, anon;

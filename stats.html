@@ -447,14 +447,25 @@ details > summary { cursor: pointer; }
   const evName = (t) => EV_NAMES[t] || t;
   let evDays = 14;
   try { evDays = Number(localStorage.getItem('mm.stats.evDays')) || 14; } catch (e) { /* the default */ }
+  // The event log comes first (a few ms); what saves hold takes longer to read (every resort saved this week), so it
+  // fills in after, once per page: changing the range only reloads the log. Before admin_events_log exists, the old
+  // all-in-one admin_events.
+  const evBar = (label, n, of, sub, max = of) => { const w = max ? Math.min(100, n / max * 100) : 0; return `<div class="bar" title="${esc(label)}: ${num(n)}"><span class="lbl">${esc(label)}${sub ? ` <small>${esc(sub)}</small>` : ''}</span><span class="track"><span class="fill" style="width:${w}%"></span><span class="val${w > 70 ? ' in' : ''}" style="left:${w > 70 ? 8 : w + 1.5}%">${num(n)}${of ? ` · ${pct(n, of)}` : ''}</span></span></div>`; };
+  let evSaves = null, evSavesAt = 0, evSeq = 0;
   async function loadEvents() {
     const el = $('events'); if (!el) return;
-    const { data, error } = await sb.rpc('admin_events', { days: evDays });
+    const seq = ++evSeq;
+    if (!evSaves || Date.now() - evSavesAt > 10 * 60e3) {
+      evSavesAt = Date.now();
+      evSaves = sb.rpc('admin_event_saves').then(({ data, error }) => (error ? { error } : { data }), (e) => ({ error: e }));
+    }
+    let { data, error } = await sb.rpc('admin_events_log', { days: evDays });
+    if (error && /admin_events_log/.test(error.message || '')) ({ data, error } = await sb.rpc('admin_events', { days: evDays }));
+    if (seq !== evSeq) return;
     if (error) { el.innerHTML = `<section class="card"><h2>Events</h2><p class="note">${/admin_events/.test(error.message) && !/not allowed/.test(error.message) ? 'Not set up yet. Run <b>supabase/events.sql</b> in the Supabase SQL Editor.' : `<span class="err">${esc(error.message)}</span>`}</p></section>`; return; }
-    const t = data.totals || {}, g = data.grades || {}, sv = data.saves || {}, types = data.by_type || [], graded = (g.great || 0) + (g.good || 0) + (g.poor || 0);
-    const bar = (label, n, of, sub, max = of) => { const w = max ? Math.min(100, n / max * 100) : 0; return `<div class="bar" title="${esc(label)}: ${num(n)}"><span class="lbl">${esc(label)}${sub ? ` <small>${esc(sub)}</small>` : ''}</span><span class="track"><span class="fill" style="width:${w}%"></span><span class="val${w > 70 ? ' in' : ''}" style="left:${w > 70 ? 8 : w + 1.5}%">${num(n)}${of ? ` · ${pct(n, of)}` : ''}</span></span></div>`; };
+    if (data.saves) { evSaves = Promise.resolve({ data: data.saves }); evSavesAt = Date.now(); }
+    const t = data.totals || {}, g = data.grades || {}, types = data.by_type || [], graded = (g.great || 0) + (g.good || 0) + (g.poor || 0);
     const range = `<div class="range" role="group" aria-label="Last">${[7, 14, 30, 90].map((d) => `<button data-evdays="${d}" aria-pressed="${evDays === d}">${d} days</button>`).join('')}</div>`;
-    const heldTypes = Object.entries(sv.types || {}).sort((a, b) => b[1] - a[1]), heldMax = Math.max(1, ...heldTypes.map(([, n]) => n));
     const checks = (data.checks || []).filter((c) => EV_CHECKS[c.key]);
     const per = (data.per_day || []).filter((d) => !data.since || d.day >= data.since.slice(0, 10));
     el.innerHTML = `
@@ -471,14 +482,8 @@ details > summary { cursor: pointer; }
         ${types.map((r) => `<tr><td><b>${esc(evName(r.type))}</b></td><td class="num">${num(r.bookings)}</td><td class="num">${num(r.local)} · ${num(r.regional)} · ${num(r.big)}</td><td class="num">${num(r.cancels)}</td><td class="num">${num(r.days)}</td><td class="num">${r.score == null ? '–' : num(r.score)}</td><td class="num">${r.days ? `${num(r.poor)} <small>${pct(r.poor, r.days)}</small>` : '–'}</td><td class="num">${r.guests == null ? '–' : num(r.guests)}</td><td class="num">${r.notice == null ? '–' : num(r.notice) + ' d'}</td><td class="num">${num(r.cover)}</td></tr>`).join('')}
         </tbody></table></div>` : '<p class="note">No bookings in this time.</p>'}</section>
       <section class="card"><h2>Why event days lost points</h2><p class="note">Of ${num(t.days)} event days, how many fell short on each, and the points lost when they did (out of 100; Great is 80+, Good 60+).</p>
-        ${checks.length && t.days ? `<div class="bars">${checks.map((c) => bar(EV_CHECKS[c.key], c.failed, t.days, c.pts == null ? '' : `−${c.pts} pts`)).join('')}</div>` : '<p class="note">No event days in this time.</p>'}</section>
-      <section class="card"><h2>Resorts saved this week</h2><p class="note">From the ${num(sv.resorts)} resorts saved in the last 7 days (not sandboxes), older versions of the game included. Booked this season counts each event a resort has booked since its season began.</p>
-        <dl class="grid"><div class="card tile"><dt>Booked this season</dt><dd>${pct(sv.held, sv.resorts)}</dd><small>${num(sv.held)} of ${num(sv.resorts)} resorts</small></div>
-          <div class="card tile"><dt>Booked ahead</dt><dd>${num((sv.ahead || []).reduce((a, r) => a + Number(r.n), 0))}</dd><small>events waiting in saves</small></div></dl>
-        ${heldTypes.length ? `<h3>Booked this season</h3><div class="bars">${heldTypes.map(([k, n]) => bar(evName(k), n, 0, '', heldMax)).join('')}</div>` : ''}
-        ${(sv.ahead || []).length ? `<h3>Booked ahead</h3><div class="scroll"><table class="cohorts"><thead><tr><th>Event</th><th>Size</th><th class="num">Resorts</th></tr></thead><tbody>${sv.ahead.map((r) => `<tr><td>${esc(evName(r.type))}</td><td>${esc(EV_SIZE[r.size] || '')}</td><td class="num">${num(r.n)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-        ${(sv.traditions || []).length ? `<h3>Traditions</h3><p class="note">Resorts where an event has become a tradition (1+ good years in a row), and a big one (3+).</p><div class="scroll"><table class="cohorts"><thead><tr><th>Event</th><th class="num">Tradition</th><th class="num">3+ years</th></tr></thead><tbody>${sv.traditions.map((r) => `<tr><td>${esc(evName(r.type))}</td><td class="num">${num(r.n1)}</td><td class="num">${num(r.n3)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-      </section>
+        ${checks.length && t.days ? `<div class="bars">${checks.map((c) => evBar(EV_CHECKS[c.key], c.failed, t.days, c.pts == null ? '' : `−${c.pts} pts`)).join('')}</div>` : '<p class="note">No event days in this time.</p>'}</section>
+      <section class="card" id="evSaves"><h2>Resorts saved this week</h2><p class="note">Reading this week’s saves…</p></section>
       <section class="card"><h2>Latest event days</h2><p class="note">The newest 40, with what each fell short on. Tap a public resort to visit it.</p>
         ${(data.recent || []).length ? `<div class="scroll"><table class="cohorts"><thead><tr><th>When</th><th>Resort</th><th>Event</th><th class="num">Score</th><th class="num">Guests</th><th>Fell short on</th></tr></thead><tbody>
         ${data.recent.map((r) => `<tr><td>${esc(ago(r.at))}</td><td>${r.public && r.mountain ? `<a class="visit" href="./?visit=${encodeURIComponent(r.mountain)}">${esc(r.name || 'A resort')}</a>` : `${esc(r.name || 'A resort')} <span class="priv">private</span>`}</td>
@@ -486,6 +491,20 @@ details > summary { cursor: pointer; }
           <td>${(r.miss || []).length ? r.miss.map((k) => esc(EV_CHECKS[k] || k)).join(', ') : '<span class="note">Nothing</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="note">No event days yet.</p>'}</section>
       ${per.length ? `<section class="card"><details class="fold"><summary><h2>Day by day</h2></summary><div class="scroll"><table class="cohorts"><thead><tr><th>UTC date</th><th class="num">Booked</th><th class="num">Held</th><th class="num">Players</th></tr></thead><tbody>
         ${per.map((d) => `<tr><td>${esc(d.day)}</td><td class="num">${num(d.bookings)}</td><td class="num">${num(d.held)}</td><td class="num">${num(d.players)}</td></tr>`).join('')}</tbody></table></div></details></section>` : ''}`;
+    fillEvSaves();
+  }
+  // Resorts saved this week: drawn when admin_event_saves answers (at once if it already has).
+  async function fillEvSaves() {
+    const seq = evSeq, r = await evSaves, box = $('evSaves');
+    if (seq !== evSeq || !box) return;
+    if (r.error) { box.innerHTML = `<h2>Resorts saved this week</h2><p class="note"><span class="err">${esc(r.error.message || String(r.error))}</span></p>`; evSaves = null; return; }
+    const sv = r.data || {}, heldTypes = Object.entries(sv.types || {}).sort((a, b) => b[1] - a[1]), heldMax = Math.max(1, ...heldTypes.map(([, n]) => n));
+    box.innerHTML = `<h2>Resorts saved this week</h2><p class="note">From the ${num(sv.resorts)} resorts saved in the last 7 days (not sandboxes), older versions of the game included. Booked this season counts each event a resort has booked since its season began.</p>
+        <dl class="grid"><div class="card tile"><dt>Booked this season</dt><dd>${pct(sv.held, sv.resorts)}</dd><small>${num(sv.held)} of ${num(sv.resorts)} resorts</small></div>
+          <div class="card tile"><dt>Booked ahead</dt><dd>${num((sv.ahead || []).reduce((a, r) => a + Number(r.n), 0))}</dd><small>events waiting in saves</small></div></dl>
+        ${heldTypes.length ? `<h3>Booked this season</h3><div class="bars">${heldTypes.map(([k, n]) => evBar(evName(k), n, 0, '', heldMax)).join('')}</div>` : ''}
+        ${(sv.ahead || []).length ? `<h3>Booked ahead</h3><div class="scroll"><table class="cohorts"><thead><tr><th>Event</th><th>Size</th><th class="num">Resorts</th></tr></thead><tbody>${sv.ahead.map((r) => `<tr><td>${esc(evName(r.type))}</td><td>${esc(EV_SIZE[r.size] || '')}</td><td class="num">${num(r.n)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        ${(sv.traditions || []).length ? `<h3>Traditions</h3><p class="note">Resorts where an event has become a tradition (1+ good years in a row), and a big one (3+).</p><div class="scroll"><table class="cohorts"><thead><tr><th>Event</th><th class="num">Tradition</th><th class="num">3+ years</th></tr></thead><tbody>${sv.traditions.map((r) => `<tr><td>${esc(evName(r.type))}</td><td class="num">${num(r.n1)}</td><td class="num">${num(r.n3)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
   }
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-evdays]'); if (!b) return;

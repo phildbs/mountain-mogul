@@ -35,6 +35,7 @@ select pg_temp.ok(not public.record_event('day', 'y', null, 'race', 1, '{"pen":{
 select pg_temp.ok(not public.record_event('day', 'y', null, 'race', 1, '[1]'), 'notes are objects');
 select pg_temp.ok(pg_temp.err($$select count(*) from analytics_private.event_log$$) is not null, 'players can''t read the log');
 select pg_temp.ok(pg_temp.err($$select public.admin_events(14)$$) = 'not allowed', 'only the owner sees the stats');
+select pg_temp.ok(pg_temp.err($$select public.admin_events_log(14)$$) = 'not allowed' and pg_temp.err($$select public.admin_event_saves()$$) = 'not allowed', 'nor either half');
 select pg_temp.as_user(2);
 select pg_temp.ok(public.record_event('book', 'g:b1', null, 'torch', 1, '{"notice":21}'), 'guests are counted too');
 select pg_temp.as_user(4);
@@ -50,5 +51,7 @@ select pg_temp.ok((select jsonb_array_length(r -> 'per_day') = 14 and (r -> 'per
 select pg_temp.ok((select r -> 'saves' -> 'resorts' = '2' and r -> 'saves' -> 'held' = '2' and r -> 'saves' -> 'types' = '{"glow":1,"race":1,"torch":1}' from ev_out), 'saves, not sandboxes: ' || (select r ->> 'saves' from ev_out));
 select pg_temp.ok((select r -> 'saves' -> 'ahead' @> '[{"type":"glow","size":2,"n":1},{"type":"torch","size":1,"n":1}]' and jsonb_array_length(r -> 'saves' -> 'ahead') = 2 from ev_out), 'bookings ahead: new list first, the old single booking for older saves');
 select pg_temp.ok((select r -> 'saves' -> 'traditions' = '[{"type":"race","n1":1,"n3":1}]' from ev_out), 'traditions');
+select pg_temp.ok((select r = public.admin_events_log(14) || jsonb_build_object('saves', public.admin_event_saves()) from ev_out), 'the two halves make the whole');
+select pg_temp.ok((select not (public.admin_events_log(14) ? 'saves') and public.admin_event_saves() ? 'resorts'), 'the log leaves the saves out');
 reset role;
 select 'events.sql: ' || count(*) || ' checks passed' from ev_results;

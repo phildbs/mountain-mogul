@@ -245,6 +245,7 @@
     // set_profile: signed-in players only; the name goes on all their resorts (blank while private)
     // Like the real client, rpc results can be filtered with .eq (e.g. social_counts for one resort).
     rpc: (fn, args) => {
+      const N = (window.__rpcN = window.__rpcN || {}); N[fn] = (N[fn] || 0) + 1; // calls per function, for tests
       // .or('likes.gt.0,visits.gt.0') keeps rows matching any term. Like the real server, a list comes back at most
       // maxRows long (1,000 by default), after the filters.
       const sub = (r, f) => (Array.isArray(r.data) ? { ...r, data: r.data.filter(f) } : r);
@@ -406,8 +407,9 @@
       if (fn === 'admin_stats') return { data: { generated: new Date().toISOString(), per_day: [], visitors: 3, started: 2, built_lift: 1, opened: 1, goals3: 0, season2: 0, mountains: 1, mountains_built: 1, by_mountain: [], by_mountain_built: [], top: [], top_built: [], new_24h: 1, new_7d: 2, played_24h: 1, played_7d: 1, signed_in: 1, invited_joined: 0, feedback: [], feedback_count: 0 }, error: null };
       if (fn === 'admin_rotd') return { data: { eligible: 1, days: (d.rotd || []).slice().reverse().map((x) => ({ ...x, creator: ((d.rows.find((r) => r.id === x.mountain_id) || {}).summary || {}).creator || null, public: d.rows.some((r) => r.id === x.mountain_id && r.public) })) }, error: null };
       if (fn === 'admin_rotd_skip') { const day = new Date().toISOString().slice(0, 10); for (const x of d.rotd || []) if (x.day === day) x.skipped = true; const r = rotdToday(); put(d); return { data: r ? r.mountain_id : null, error: null }; }
-      if (fn === 'admin_events') {
-        if (d.noEvents) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.admin_events' } };
+      if (fn === 'admin_events' || fn === 'admin_events_log' || fn === 'admin_event_saves') {
+        // noEvents: before events.sql; oldEvents: before the Dec 4 split, only the all-in-one admin_events
+        if (d.noEvents || (d.oldEvents && fn !== 'admin_events')) return { data: null, error: { code: 'PGRST202', message: `Could not find the function public.${fn}` } };
         const l = d.eventLog || [], dd = l.filter((r) => r.what === 'day'), by = (w) => l.filter((r) => r.what === w), uniq = (a) => new Set(a.map((r) => r.player)).size;
         const avg = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null), gr = (k) => dd.filter((r) => r.info.grade === k).length;
         const types = [...new Set(l.map((r) => r.type))].map((type) => { const L = l.filter((r) => r.type === type), b = L.filter((r) => r.what === 'book'), D = L.filter((r) => r.what === 'day');
@@ -419,14 +421,17 @@
         const clocks = d.rows.map((r) => (r.save || {}).clock).filter((c) => c && !c.sandbox), held = clocks.flatMap((c) => (c.eventsHeld || {}).types || []);
         const ahead = clocks.flatMap((c) => c.events || (c.event ? [c.event] : [])), aheadBy = {};
         for (const e of ahead) { const k = e.type + ':' + (e.size ?? 1); aheadBy[k] = (aheadBy[k] || 0) + 1; }
-        return { data: { days: args.days, since: l.length ? l[0].at : null, played: 3,
+        const saves = { resorts: clocks.length, held: clocks.filter((c) => ((c.eventsHeld || {}).types || []).length).length, types: Object.fromEntries([...new Set(held)].map((t) => [t, held.filter((x) => x === t).length])),
+            ahead: Object.entries(aheadBy).map(([k, n]) => ({ type: k.split(':')[0], size: +k.split(':')[1], n })),
+            traditions: [] };
+        if (fn === 'admin_event_saves') return { data: saves, error: null };
+        const log = { days: args.days, since: l.length ? l[0].at : null, played: 3,
           totals: { bookings: by('book').length, bookers: uniq(by('book')), cancels: by('cancel').length, days: dd.length, hosts: uniq(dd) },
           grades: { great: gr('Great'), good: gr('Good'), poor: gr('Poor'), score: avg(dd.map((r) => r.info.score)) }, by_type: types, checks,
           per_day: [{ day: today, bookings: by('book').length, held: dd.length, players: uniq(l) }],
           recent: dd.slice().reverse().slice(0, 40).map((r) => ({ at: r.at, mountain: r.mountain, name: nameOf(r.mountain) || null, public: !!(d.rows.find((m) => m.id === r.mountain) || {}).public, type: r.type, size: r.size, grade: r.info.grade, score: r.info.score, guests: r.info.guests, miss: r.info.miss })),
-          saves: { resorts: clocks.length, held: clocks.filter((c) => ((c.eventsHeld || {}).types || []).length).length, types: Object.fromEntries([...new Set(held)].map((t) => [t, held.filter((x) => x === t).length])),
-            ahead: Object.entries(aheadBy).map(([k, n]) => ({ type: k.split(':')[0], size: +k.split(':')[1], n })),
-            traditions: [] } }, error: null };
+        };
+        return { data: fn === 'admin_events' ? { ...log, saves } : log, error: null };
       }
       if (fn === 'admin_comments') {
         if (d.noComments) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.admin_comments' } };

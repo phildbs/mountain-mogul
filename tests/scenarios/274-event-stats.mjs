@@ -39,8 +39,16 @@ export default async function ({ browser, url }) {
   assert(/Booked\s*2\s*by 1 player ·/i.test(txt) && /Held\s*1\s*event day at 1 player’s/i.test(txt) && /Cancelled\s*1\b/i.test(txt), `totals: ${txt.slice(0, 400)}`);
   assert(/Torchlight parade/.test(txt) && /Latest event days/.test(txt) && /Stat Peak/.test(txt), 'by event and the latest days, naming the resort');
   assert(/Resorts saved this week/.test(txt) && /Booked this season/.test(txt), 'and what saved resorts hold');
-  await g.click('[data-evdays="30"]'); await g.wait(300);
-  eq(await g.page.evaluate(() => [document.querySelector('[data-evdays="30"]').getAttribute('aria-pressed'), localStorage.getItem('mm.stats.evDays')]), ['true', '30'], 'the window can be changed, and is remembered');
+  // Dec 4: the log and the saves come from two calls; changing the range reloads only the log
+  eq(await g.page.evaluate(() => [window.__rpcN.admin_events_log, window.__rpcN.admin_event_saves, window.__rpcN.admin_events]), [1, 1, undefined], 'the log and the saves, each once');
+  await g.click('[data-evdays="30"]'); await g.page.waitForFunction(() => window.__rpcN.admin_events_log === 2);
+  await g.page.waitForFunction(() => /Booked this season/.test(document.querySelector('#evSaves').innerText));
+  eq(await g.page.evaluate(() => [document.querySelector('[data-evdays="30"]').getAttribute('aria-pressed'), localStorage.getItem('mm.stats.evDays'), window.__rpcN.admin_event_saves]), ['true', '30', 1], 'the window can be changed, and is remembered; the saves aren’t read again');
+  // a database from before the split: the all-in-one admin_events
+  await g.page.evaluate(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.oldEvents = true; localStorage.setItem('FAKE_DB', JSON.stringify(d)); });
+  await g.page.reload(); await g.page.waitForSelector('#events table', { timeout: 10000 });
+  await g.page.waitForFunction(() => /Booked this season/.test(document.querySelector('#evSaves').innerText));
+  assert(/Torchlight parade/.test(await g.page.innerText('#events')) && !/err/.test(await g.page.innerHTML('#evSaves')), 'falls back to admin_events, saves included');
   // before supabase/events.sql is run
   await g.page.evaluate(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.noEvents = true; localStorage.setItem('FAKE_DB', JSON.stringify(d)); });
   await g.page.reload(); await g.page.waitForSelector('#events .note', { timeout: 10000 }); await g.wait(500);
