@@ -36,6 +36,20 @@ export default async function ({ browser, url }) {
   assert(typeof b === 'object', `road built (${b})`);
   eq(b, { cheaper: true, ratio: 60, reached: true, ends: true, high: true, climbs: true, ramps: true, mesh: true }, 'runs at 60% a space; cars climb the ramps to the top deck; the concrete is drawn');
 
+  // 2b) How it looks (4.37.5): a pale concrete roof, the floors under it in shade, snow on the roof's wall (not in
+  // summer), a P on the stair hut, roof lights half a lot's height; a closed garage's roof greys like a closed lot.
+  const look = await g.ev(`(() => { const ms = parkGroup.children.filter((m) => m.userData.lot === 1), top = parks()[1], gm = parkGroup.children.find((m) => m.material === GARAGE_MAT);
+    const kinds = ms.map((m) => m.userData.deck), mats = ms.filter((m) => m.userData.deck === 'roof' && !m.userData.lane).map((m) => m.material === DECK_MATS.roof[0]);
+    const poles = lotPoles().filter((p) => p.lot === 1), out = { roof: kinds.filter((k) => k === 'roof').length, shade: kinds.filter((k) => k === 'in').length, asphalt: kinds.filter((k) => !k).length,
+      open: mats.every(Boolean), snow: gm.children.filter((c) => c.material === GSNOW_MAT).length, signs: gm.children.filter((c) => c.material === GSIGN_MAT).length,
+      poles: poles.length > 0 && poles.every((p) => p.h === ROOF_POLE && Math.abs(p.y - deckY(top, 2)) < 0.01) };
+    const pl = opsState().plans[planFor(state.day)], was = runOps; runOps = { ...(runOps || {}), lotsOff: [top.id] }; styleLot();
+    out.closed = ms.filter((m) => m.userData.deck === 'roof' && !m.userData.lane).every((m) => m.material === DECK_MATS.roof[1]); runOps = was; styleLot();
+    const cover = winterView; winterView = false; const ns = NS.slice(), ts = state.treeSnow; NS.fill(0); state.treeSnow = 0; styleSnowVisuals(); out.summer = GSNOW_MAT.visible;
+    NS.set(ns); state.treeSnow = ts; winterView = cover; styleSnowVisuals(); out.winter = GSNOW_MAT.visible; return out; })()`);
+  eq(look, { roof: 4, shade: 3 + 4, asphalt: 0, open: true, snow: 1, signs: 2, poles: true, closed: true, summer: false, winter: true },
+    'three-level garage: its roof is concrete, its two floors below (and the ground) shaded; snow and signs on it; lights on the roof; greyed when closed; no snow in summer');
+
   // 3) A snowy day: cars come, fill the garage from the ground up, and guests under the roof are glad of it.
   const c = await g.ev(`(() => { setTool('explore'); state.wx.days[0].snow = 4; state.wx.days[0].type = 'showers';
     const pl = opsState().plans[planFor(state.day)]; pl.lotsOff = [parks()[0].id];

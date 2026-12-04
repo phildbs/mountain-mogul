@@ -11530,35 +11530,81 @@ function deckPatch(P, u0, u1, v0, v1, y, mat) {
   return m;
 }
 const GARAGE_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
-const GC = { slab: [0.72, 0.73, 0.75], col: [0.64, 0.65, 0.68], wall: [0.84, 0.85, 0.87], ramp: [0.34, 0.36, 0.4], hut: [0.88, 0.89, 0.9], band: [0.145, 0.396, 0.831], snow: [0.95, 0.96, 0.98] };
-// A garage's concrete: a deck for each level above the ground, columns between the rows, a low wall round each deck,
-// the ramps up the start end lane, and a stair and elevator hut on the roof. One mesh for the lot.
+const GC = { col: [0.7, 0.71, 0.74], wall: [0.86, 0.87, 0.89], edge: [0.66, 0.68, 0.71], ramp: [0.5, 0.52, 0.56], hut: [0.88, 0.89, 0.9] };
+// A garage's decks are concrete, not asphalt: a pale roof with the lot's stripes reads as a building from above, and the
+// floors under it are in shade, so the gaps between its walls look dark, like a real garage's.
+const DECK_TILE = (() => {
+  const c = document.createElement('canvas'); c.width = 32; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#9a9fa7'; g.fillRect(0, 0, 32, 128);
+  for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.04})`; g.fillRect(Math.random() * 32, Math.random() * 128, 2, 2); }
+  g.fillStyle = 'rgba(255,255,255,0.95)';
+  for (const [y0, y1] of [[0, 128 * 0.9 / 2.8], [128 * 1.9 / 2.8, 128]]) { g.fillRect(0, y0, 1.5, y1 - y0); g.fillRect(30.5, y0, 1.5, y1 - y0); }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+})();
+const deckMat = (o) => new THREE.MeshLambertMaterial({ ...o, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+const DECK_MATS = { // [open, closed] for the roof, and the shaded floors under it
+  roof: [deckMat({ map: DECK_TILE }), deckMat({ map: DECK_TILE, color: 0x8c9099 })], roofLane: [deckMat({ color: 0x9a9fa7 }), deckMat({ color: 0x575b62 })],
+  in: [deckMat({ map: DECK_TILE, color: 0x6a7080 }), deckMat({ map: DECK_TILE, color: 0x5c616b })], inLane: [deckMat({ color: 0x5f6573 }), deckMat({ color: 0x51565f })],
+};
+// What a patch of a lot is drawn with: a surface lot's asphalt, a garage's roof, or a floor under its roof; grey when closed.
+function lotPatchMat(d, on) {
+  if (d.deck) return DECK_MATS[d.deck + (d.lane ? 'Lane' : '')][on ? 0 : 1];
+  return d.lane ? (on ? LINK_MAT : LANE_SHUT_MAT) : on ? PARK_MAT : PARK_SHUT_MAT;
+}
+// The snow left on a garage's walls after the roof is plowed: gone in summer, like the snow on roofs.
+const GSNOW_MAT = new THREE.MeshLambertMaterial({ color: 0xf2f5fa });
+// A blue P on the stair hut, the sign drivers look for.
+const GSIGN_MAT = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'); g.fillStyle = '#2565d4'; g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 4; g.strokeRect(5, 5, 54, 54);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 44px Arial, sans-serif'; g.fillText('P', 32, 35);
+  const t = new THREE.CanvasTexture(c); t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return new THREE.MeshBasicMaterial({ map: t });
+})();
+// A garage's concrete: a deck for each level above the ground, columns between the rows, a solid band round each deck
+// (its slab's edge, then a wall to waist height, so the sides read as floors and not as railings), the ramps up the
+// start end lane, and a stair and elevator hut on the roof with a P on it. One mesh for the lot, plus its snow and signs.
 function garageMesh(P) {
-  const lv = parkLv(P), W = parkW(P), D = parkD(P), G = garageBase(P), parts = [], top = deckY(P, lv - 1, G), ln = PK.lane;
-  const box = (u0, u1, v0, v1, y0, y1, col) => { const c = parkAt(P, (u0 + u1) / 2, (v0 + v1) / 2); parts.push([new THREE.BoxGeometry(u1 - u0, y1 - y0, v1 - v0).rotateY(-P.a).translate(c.x, (y0 + y1) / 2, c.z), col]); };
+  const lv = parkLv(P), W = parkW(P), D = parkD(P), G = garageBase(P), parts = [], snow = [], top = deckY(P, lv - 1, G), ln = PK.lane;
+  const geo = (u0, u1, v0, v1, y0, y1) => { const c = parkAt(P, (u0 + u1) / 2, (v0 + v1) / 2); return new THREE.BoxGeometry(u1 - u0, y1 - y0, v1 - v0).rotateY(-P.a).translate(c.x, (y0 + y1) / 2, c.z); };
+  const box = (u0, u1, v0, v1, y0, y1, col) => parts.push([geo(u0, u1, v0, v1, y0, y1), col]);
+  const ring = (y0, y1, t, col, out = []) => { // a band round all four sides, t thick, centred on the edge
+    for (const v of [0, D]) out.push([geo(-t, W + t, v - t, v + t, y0, y1), col]);
+    for (const u of [0, W]) out.push([geo(u - t, u + t, t, D - t, y0, y1), col]);
+    return out;
+  };
   for (let f = 1; f < lv; f++) {
     const y = deckY(P, f, G);
-    box(ln, W, 0, D, y - 0.08, y, GC.slab); // the deck
-    box(0, ln, 0, RAMP_END, y - 0.08, y, GC.slab); box(0, ln, D - RAMP_END, D, y - 0.08, y, GC.slab); // landings at the ramps' turns
-    for (const v of [0, D]) box(0, W, v - 0.03, v + 0.03, y - 0.14, y + 0.16, GC.wall); // a wall round every side, down over the deck's edge
-    box(W - 0.03, W + 0.03, 0, D, y - 0.14, y + 0.16, GC.wall);
-    box(-0.03, 0.03, 0, D, y - 0.14, y + 0.16, GC.wall); // the ramp end too, so the ramps' edges don't show
+    box(ln, W, 0, D, y - 0.08, y, GC.edge); // the deck
+    box(0, ln, 0, RAMP_END, y - 0.08, y, GC.edge); box(0, ln, D - RAMP_END, D, y - 0.08, y, GC.edge); // landings at the ramps' turns
+    parts.push(...ring(y - 0.12, y - 0.03, 0.055, GC.edge)); // the slab's edge, a little proud
+    parts.push(...ring(y - 0.03, y + 0.18, 0.045, GC.wall)); // the wall, down over the ramps' edges at the start end too
     box(ln - 0.02, ln + 0.02, RAMP_END, D - RAMP_END, y, y + 0.1, GC.wall); // a curb where the deck stops at the ramps
   }
+  ring(top + 0.18, top + 0.21, 0.05, null, snow); // snow on the roof's wall, pushed there by the plow
   for (let k = 1; k < lv; k++) { // ramp k climbs from level k - 1 to level k
     const v0 = rampV(P, k - 1), v1 = rampV(P, k), y0 = k === 1 ? heightAt(parkAt(P, ln / 2, v0).x, parkAt(P, ln / 2, v0).z) + 0.09 : deckY(P, k - 1, G), y1 = deckY(P, k, G);
-    const c = parkAt(P, ln / 2, (v0 + v1) / 2), len = Math.hypot(v1 - v0, y1 - y0);
-    parts.push([new THREE.BoxGeometry(ln - 0.1, 0.05, len).rotateX(-Math.atan2(y1 - y0, v1 - v0)).rotateY(-P.a).translate(c.x, (y0 + y1) / 2 - 0.025, c.z), GC.ramp]);
-    for (const u of [0.06, ln - 0.06]) { const q = parkAt(P, u, (v0 + v1) / 2); // low walls up each side of the ramp, and a face under it
-      parts.push([new THREE.BoxGeometry(0.04, 0.2, len).rotateX(-Math.atan2(y1 - y0, v1 - v0)).rotateY(-P.a).translate(q.x, (y0 + y1) / 2 - 0.01, q.z), GC.wall]); }
+    const c = parkAt(P, ln / 2, (v0 + v1) / 2), len = Math.hypot(v1 - v0, y1 - y0), q = parkAt(P, ln - 0.06, (v0 + v1) / 2), tilt = -Math.atan2(y1 - y0, v1 - v0);
+    parts.push([new THREE.BoxGeometry(ln - 0.1, 0.06, len).rotateX(tilt).rotateY(-P.a).translate(c.x, (y0 + y1) / 2 - 0.03, c.z), GC.ramp]);
+    parts.push([new THREE.BoxGeometry(0.05, 0.16, len).rotateX(tilt).rotateY(-P.a).translate(q.x, (y0 + y1) / 2 + 0.02, q.z), GC.wall]); // a low wall up its inner side (the end wall is its outer one)
   }
-  for (let r = 0; r <= P.R; r++) { const v = clamp(r * PK.bay, 0.05, D - 0.05); if (v > RAMP_END && v < D - RAMP_END) continue; box(0.01, 0.1, v - 0.045, v + 0.045, G - 0.1, top - 0.08, GC.col); } // columns at the ramp end's corners
-  const us = []; for (let u = ln; u <= W - ln + 0.01; u += 2) us.push(u); us.push(W - 0.05); // columns: between spaces, every four
-  for (let r = 0; r <= P.R; r++) { const v = clamp(r * PK.bay, 0.05, D - 0.05); for (const u of us) box(u - 0.045, u + 0.045, v - 0.045, v + 0.045, G - 0.1, top - 0.08, GC.col); }
-  const hv = rampV(P, lv - 1) < D / 2 ? D - RAMP_END : 0; // the stairs: on the roof's free landing, the one the ramps don't come up to
-  box(0.06, ln - 0.06, hv + 0.03, hv + RAMP_END - 0.03, top, top + 0.42, GC.hut); box(0.05, ln - 0.05, hv + 0.02, hv + RAMP_END - 0.02, top + 0.3, top + 0.36, GC.band);
-  box(0.03, ln - 0.03, hv, hv + RAMP_END, top + 0.42, top + 0.46, GC.snow);
+  for (let r = 0; r <= P.R; r++) { const v = clamp(r * PK.bay, 0.06, D - 0.06); if (v > RAMP_END && v < D - RAMP_END) continue; box(0, 0.12, v - 0.06, v + 0.06, G - 0.1, top - 0.08, GC.col); } // columns at the ramp end's corners
+  const us = []; for (let u = ln; u <= W - ln + 0.01; u += 2) us.push(u); us.push(W - 0.06); // columns: between spaces, every four
+  for (let r = 0; r <= P.R; r++) { const v = clamp(r * PK.bay, 0.06, D - 0.06); for (const u of us) box(u - 0.06, u + 0.06, v - 0.06, v + 0.06, G - 0.1, top - 0.08, GC.col); }
+  const hv = rampV(P, lv - 1) < D / 2 ? D - RAMP_END : 0, h0 = hv + 0.03, h1 = hv + RAMP_END - 0.03; // the stairs: on the roof's free landing, the one the ramps don't come up to
+  box(0.06, ln - 0.06, h0, h1, top, top + 0.46, GC.hut); box(0.05, ln - 0.05, h0 - 0.01, h1 + 0.01, top + 0.46, top + 0.5, GC.edge);
+  snow.push([geo(0.07, ln - 0.07, h0 + 0.01, h1 - 0.01, top + 0.5, top + 0.54), null]);
   const m = new THREE.Mesh(mergeColored(parts), GARAGE_MAT); m.castShadow = true; m.receiveShadow = true;
+  const sm = new THREE.Mesh(mergeColored(snow.map(([g]) => [g, [1, 1, 1]])), GSNOW_MAT); sm.receiveShadow = true; m.add(sm);
+  const out = hv ? 1 : -1, sz = Math.min(0.3, RAMP_END - 0.1); // the P: on the end of the hut and the side facing out
+  for (const [u, v, ry] of [[0.06 - 0.005, (h0 + h1) / 2, Math.PI / 2], [ln / 2, out > 0 ? h1 + 0.005 : h0 - 0.005, out > 0 ? 0 : Math.PI]]) {
+    const c = parkAt(P, u, v), s = new THREE.Mesh(new THREE.PlaneGeometry(sz, sz), GSIGN_MAT);
+    s.position.set(c.x, top + 0.26, c.z); s.rotation.y = -P.a + (u < 0.1 ? -Math.PI / 2 : ry); m.add(s);
+  }
   return m;
 }
 // The lots, their curbs (a low snowbank, open at entrances and where lots join) and their entrances' aprons.
@@ -11583,7 +11629,8 @@ function buildParks() {
   const J = parkJoins(), segs = [];
   parks().forEach((P, i) => {
     const W = parkW(P), D = parkD(P), open = lotOpenNow(i);
-    for (const m of [parkPatch(P, 0, PK.lane, 0, D, open ? LINK_MAT : LANE_SHUT_MAT), parkPatch(P, W - PK.lane, W, 0, D, open ? LINK_MAT : LANE_SHUT_MAT), parkPatch(P, PK.lane, W - PK.lane, 0, D, open ? PARK_MAT : PARK_SHUT_MAT)]) { m.userData.lot = i; m.userData.lane = m.material !== PARK_MAT && m.material !== PARK_SHUT_MAT; parkGroup.add(m); }
+    const under = isGarage(P) ? 'in' : null; // a garage's ground floor is in the shade of its decks
+    for (const [u0, u1, lane] of [[0, PK.lane, true], [W - PK.lane, W, true], [PK.lane, W - PK.lane, false]]) { const d = { lot: i, lane, deck: under }, m = parkPatch(P, u0, u1, 0, D, lotPatchMat(d, open)); Object.assign(m.userData, d); parkGroup.add(m); }
     for (const s of [0, 1, 2, 3]) {
       const len = s < 2 ? D : W, gaps = [];
       for (const g of P.ents || []) if (g.s === s) { const hw = entApronHW(P, g), [ra, rb] = apronR(P, g), lo = apronLo(P, g), t = apronT(P, g); gaps.push([t - hw - (lo ? ra : rb) - 0.05, t + hw + (lo ? rb : ra) + 0.05]); } // the curb stops where the apron's corners meet it
@@ -11604,13 +11651,13 @@ function buildParks() {
         const mm = stripMesh(L2, R2, ROAD_MAT, 0.13, true); mm.renderOrder = 2.6; parkGroup.add(mm); // above the road's snowy edge, which rides up where a bank meets it
       }
     }
-    if (isGarage(P)) { // the decks' own stripes and lanes, greyed like the ground level when the lot is closed
+    if (isGarage(P)) { // the decks' own stripes and lanes: the roof in the sun, the floors under it in shade; greyed like the ground level when the lot is closed
       parkGroup.add(garageMesh(P));
       const G = garageBase(P);
       for (let f = 1; f < parkLv(P); f++) {
         const y = deckY(P, f, G) + 0.004;
         for (const [u0, u1, v0, v1, lane] of [[PK.lane, W - PK.lane, 0, D, false], [W - PK.lane, W, 0, D, true], [0, PK.lane, 0, RAMP_END, true], [0, PK.lane, D - RAMP_END, D, true]]) {
-          const m = deckPatch(P, u0, u1, v0, v1, y, lane ? (open ? LINK_MAT : LANE_SHUT_MAT) : open ? PARK_MAT : PARK_SHUT_MAT); m.userData.lot = i; m.userData.lane = lane; parkGroup.add(m);
+          const d = { lot: i, lane, deck: f === parkLv(P) - 1 ? 'roof' : 'in' }, m = deckPatch(P, u0, u1, v0, v1, y, lotPatchMat(d, open)); Object.assign(m.userData, d); parkGroup.add(m);
         }
       }
     }
@@ -12545,9 +12592,10 @@ function parkPoles() {
     const W = parkW(P);
     for (let k = P.R > 1 ? 1 : 0; k < Math.max(2, P.R); k++) {
       if (P.R > 1 && k >= P.R) break;
-      const v = P.R > 1 ? k * PK.bay : -0.15;
-      const y = isGarage(P) ? deckY(P, parkLv(P) - 1) : null; // a garage's lights stand on its roof
-      for (let u = PK.lane + 1.5; u < W - PK.lane - 0.5; u += 4) { const w = parkAt(P, u, v); out.push({ x: w.x, z: w.z, y: y ?? heightAt(w.x, w.z), lot: i }); }
+      const g = isGarage(P), v = P.R > 1 ? k * PK.bay : g ? 0 : -0.15; // a one-row garage's on its wall, not out in the air beside it
+      if (g && P.R === 1 && k) break;
+      const y = g ? deckY(P, parkLv(P) - 1) + (P.R > 1 ? 0 : 0.18) : null; // a garage's lights stand on its roof, shorter than a lot's: a lot's would stand taller than the garage
+      for (let u = PK.lane + 1.5; u < W - PK.lane - 0.5; u += 4) { const w = parkAt(P, u, v); out.push({ x: w.x, z: w.z, y: y ?? heightAt(w.x, w.z), lot: i, h: y == null ? 1 : ROOF_POLE }); }
     }
   });
   return out;
@@ -14449,7 +14497,7 @@ function bldUpkeep(B, mode, P = patrolPlan()) {
 let lotClosedMat = null;
 function styleLot() {
   if (newLots()) { // your lots: grey when today's plan closes them
-    for (const m of parkGroup.children) if (m.userData.lot != null) { const on = lotOpenNow(m.userData.lot); m.material = m.userData.lane ? (on ? LINK_MAT : LANE_SHUT_MAT) : on ? PARK_MAT : PARK_SHUT_MAT; }
+    for (const m of parkGroup.children) if (m.userData.lot != null) m.material = lotPatchMat(m.userData, lotOpenNow(m.userData.lot));
     renderer.shadowMap.needsUpdate = true; return;
   }
   if (!lotClosedMat) { lotClosedMat = LOT_MAT.clone(); lotClosedMat.color.setRGB(0.55, 0.57, 0.6); }
@@ -15649,6 +15697,7 @@ const LOT_POLE_GEO = (() => {
 })();
 const LOT_HEAD_GEO = (() => { const a = new THREE.BoxGeometry(0.3, 0.1, 0.22); return a; })();
 const MAX_LOT_POLES = 4 * 40 + 2 * 40;
+const ROOF_POLE = 0.5; // a garage roof's lights, as a share of a lot's
 // A lift station's light is on after dark while the lift runs: all day, then for night skiing.
 const liftLightOn = (L) => (lookNow ? lookLit() && L.open && (lookNow === 'dusk' || liftLit(L)) : state.phase === 'open' && L.open && (state.time < closeTime() + 20 || (nightLightsOn() && liftLit(L))));
 const lotPoleMesh = new THREE.InstancedMesh(LOT_POLE_GEO, new THREE.MeshLambertMaterial({ color: 0x3c4048 }), MAX_LOT_POLES);
@@ -15661,8 +15710,9 @@ function rebuildLotPoles() {
   lotPoleList = lotPoles().slice(0, MAX_LOT_POLES);
   const _o = new THREE.Object3D();
   lotPoleList.forEach((p, i) => {
-    _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, 0); _o.updateMatrix(); lotPoleMesh.setMatrixAt(i, _o.matrix);
-    for (const s of [0, 1]) { _o.position.set(p.x + (s ? 0.45 : -0.45), p.y + 2.07, p.z); _o.updateMatrix(); lotHeadMesh.setMatrixAt(i * 2 + s, _o.matrix); }
+    const h = p.h || 1;
+    _o.position.set(p.x, p.y, p.z); _o.rotation.set(0, 0, 0); _o.scale.set(1, h, 1); _o.updateMatrix(); lotPoleMesh.setMatrixAt(i, _o.matrix); _o.scale.set(1, 1, 1);
+    for (const s of [0, 1]) { _o.position.set(p.x + (s ? 0.45 : -0.45), p.y + 2.15 * h - 0.08, p.z); _o.updateMatrix(); lotHeadMesh.setMatrixAt(i * 2 + s, _o.matrix); }
   });
   lotPoleMesh.count = lotPoleList.length; lotHeadMesh.count = lotPoleList.length * 2;
   lotPoleMesh.instanceMatrix.needsUpdate = true; lotHeadMesh.instanceMatrix.needsUpdate = true;
@@ -23248,6 +23298,7 @@ function styleSnowVisuals() {
   BM.snow.color.copy(ROOF_BARE).lerp(ROOF_SNOW, winterView ? 1 : Math.max(bc, sstep(0, 3, state.treeSnow * 3)));
   PAD_MAT.opacity = winterView ? 1 : bc;
   PAD_MAT.visible = PAD_MAT.opacity > 0.02;
+  GSNOW_MAT.visible = winterView || bc > 0.3; // the snow on garage walls
   TREE_U.uTreeSnow.value = winterView ? 1 : state.treeSnow;
   TREE_U.uFall.value = winterView ? 0 : fallAmount();
   if (!winterView && !state.summer) {
@@ -31272,6 +31323,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.37.5', date: 'Dec 4, 2026', title: 'Parking garages that look the part', items: [
+    'Parking garages are built of pale concrete now, so from above they look like a building and not a lot lifted into the air.',
+    'Their sides have solid walls at every floor, with the shaded floors showing dark between them, like a real garage.',
+    'The lights on a garage’s roof are shorter, so they no longer stand taller than the garage, and a one-row garage’s lights stand on its wall instead of out in the air beside it.',
+    'Snow piles up along the roof’s walls in winter, and a blue P sign on the stair hut shows drivers the way.',
+  ] },
   { v: '4.37.4', date: 'Dec 4, 2026', title: 'Saves that fit on tablets', small: true, items: [
     'Tablets kept saying their storage was full, so progress was only saved online after each day, and a reload or crash could lose what you had built since. Your resort now takes half the room in Safari, so it fits again.',
     'If a busy day still doesn’t fit, your resort is saved without the guests on the mountain: everything you built and earned is kept, and that day just ends early if the page reloads.',
