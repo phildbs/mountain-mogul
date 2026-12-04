@@ -1080,6 +1080,7 @@ body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, 
 @media (max-width: 480px) { .pm-row { grid-template-columns: 84px minmax(0, 1fr); } .pm-acts .btn { padding: 6px 11px; } }
 .pm-none { font-size: 13px; color: var(--ink-2); padding: 4px 0; }
 .newtag.scn { background: #8a5cc7; flex: none; }
+.ed-landpick { flex-wrap: wrap; } .ed-landpick button { display: inline-flex; align-items: center; gap: 6px; } .ed-landpick i { width: 11px; height: 11px; border-radius: 3px; flex: none; }
 .pmcard .actions { flex-wrap: wrap; }
 .scard.pick.off h2 { color: var(--muted); }
 .scard.pick.off .eyebrow { color: var(--ink-2); }
@@ -2856,7 +2857,7 @@ function decodeHeights(b64) {
   return n + 1 >= s.length * 2 ? E : null;
 }
 function mapIdOf(doc) {
-  const s = `${doc.v}|${doc.from}|${doc.name}|${doc.h}|${JSON.stringify(doc.road || 0)}|${JSON.stringify(doc.creeks || 0)}${doc.ponds ? '|' + JSON.stringify(doc.ponds) : ''}${doc.set ? '|' + MAP_SET_KEYS.map((k) => doc.set[k]).join('') : ''}${doc.forest ? '|' + doc.forest : ''}`;
+  const s = `${doc.v}|${doc.from}|${doc.name}|${doc.h}|${JSON.stringify(doc.road || 0)}|${JSON.stringify(doc.creeks || 0)}${doc.ponds ? '|' + JSON.stringify(doc.ponds) : ''}${doc.set ? '|' + MAP_SET_KEYS.map((k) => doc.set[k]).join('') : ''}${doc.forest ? '|' + doc.forest : ''}${doc.land ? '|L' + doc.land : ''}`;
   let a = 0x811c9dc5, b = 0x1b873593;
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995) + 0x9e3779b9 | 0; }
   return 'c:m' + (a >>> 0).toString(36).padStart(7, '0') + (b >>> 0).toString(36).padStart(7, '0');
@@ -2881,14 +2882,18 @@ function decodeForest(s) {
   }
   return k === F.length ? F : null;
 }
+// The maker's land (4.39): a digit for each 16-unit square of the world, west to east then north to south: 1 yours at
+// start, 2 for sale, 3 lease only, 4 never for sale. Kept only once the maker paints it (mapIdOf only when present).
+const LSQ = 16, LN = WN / LSQ, LAND_CODES = { start: 1, sale: 2, lease: 3, never: 4 };
+const validLand = (s) => typeof s === 'string' && s.length === LN * LN && /^[1-4]+$/.test(s) && s.includes('1');
 const validSet = (o) => !!o && typeof o === 'object' && MAP_SET_KEYS.every((k) => Number.isInteger(o[k]) && o[k] >= 0 && o[k] <= MAP_SET_MAX[k]);
 const validPond = (P) => Array.isArray(P) && P.length >= 16 && P.length <= POND_MAX_CELLS && P.every((k) => Number.isInteger(k) && Math.abs(Math.round(k / 4096)) < HALF && Math.abs(k - Math.round(k / 4096) * 4096) < HALF); // (cellKey numbers: keyX and keyZ aren't set up yet when the mountain is read)
 const validLine = (L) => Array.isArray(L) && L.length >= 2 && L.length <= MAX_LINE && L.every((p) => Array.isArray(p) && p.length === 2 && p.every((x) => Number.isFinite(x) && x > -2 && x < 3));
 const validMapDoc = (d) => !!d && d.v === 1 && MAP_FROM.includes(d.from) && typeof d.name === 'string' && d.name === mapName(d.name) && typeof d.h === 'string' && d.h.length < 400000
   && (d.road == null || validLine(d.road)) && (d.creeks == null || (Array.isArray(d.creeks) && d.creeks.length <= MAX_CREEKS && d.creeks.every(validLine)))
   && (d.ponds == null || (Array.isArray(d.ponds) && d.ponds.length && d.ponds.length <= MAX_PONDS && d.ponds.every(validPond)))
-  && (d.set == null || validSet(d.set)) && (d.forest == null || !!decodeForest(d.forest));
-const mapDocOf = (d) => ({ v: d.v, name: d.name, from: d.from, h: d.h, ...(d.road ? { road: d.road } : {}), ...(d.creeks ? { creeks: d.creeks } : {}), ...(d.ponds ? { ponds: d.ponds } : {}), ...(d.set ? { set: Object.fromEntries(MAP_SET_KEYS.map((k) => [k, d.set[k]])) } : {}), ...(d.forest ? { forest: d.forest } : {}) }); // the document alone
+  && (d.set == null || validSet(d.set)) && (d.forest == null || !!decodeForest(d.forest)) && (d.land == null || validLand(d.land));
+const mapDocOf = (d) => ({ v: d.v, name: d.name, from: d.from, h: d.h, ...(d.road ? { road: d.road } : {}), ...(d.creeks ? { creeks: d.creeks } : {}), ...(d.ponds ? { ponds: d.ponds } : {}), ...(d.set ? { set: Object.fromEntries(MAP_SET_KEYS.map((k) => [k, d.set[k]])) } : {}), ...(d.forest ? { forest: d.forest } : {}), ...(d.land ? { land: d.land } : {}) }); // the document alone
 const mapKey = (id) => 'mm.map.' + id.slice(3);
 // The document behind an id: kept on this device when the mountain was made or first played, carried over a reload
 // for a visit, or inside a save on it.
@@ -2930,6 +2935,7 @@ function mapMountain(doc, id, E) {
   setMapPonds(M, doc.ponds);
   if (doc.set) applyMapSet(M, doc.set);
   M.forest = doc.forest ? decodeForest(doc.forest) : null;
+  M.landMap = validLand(doc.land) ? Uint8Array.from(doc.land, Number) : null;
   return M;
 }
 // The maker's weather and money, worked out as the old designer's recipes did (makeCustom).
@@ -2986,9 +2992,11 @@ const NO_ROAD = [[-0.3, -0.16], [-0.16, -0.16]];
 /* The editor's own mountains: drafts kept on this device, each under its own key, shaped freely. Playing one makes
    the fixed document above from the draft as it stands, so shaping it further never touches a resort built on it. */
 const DRAFT_KEY = 'mm.mapdraft.', DRAFT_OPEN = 'mm.mapdraft', MAX_DRAFTS = 8;
-const ED = { key: null, name: 'My mountain', from: 'juniper', E: null, road: null, creeks: null, ponds: [], set: null, forest: null, noRoad: false, blank: false, unnamed: false, pondObjs: [], tool: 'raise', r: 9, k: 4, wide: true, paint: true, undo: [], redo: [], stroke: null, draw: null, saved: true, trees: true };
+const ED = { key: null, name: 'My mountain', from: 'juniper', E: null, road: null, creeks: null, ponds: [], set: null, forest: null, land: null, landPaint: LAND_CODES.sale, noRoad: false, blank: false, unnamed: false, pondObjs: [], tool: 'raise', r: 9, k: 4, wide: true, paint: true, undo: [], redo: [], stroke: null, draw: null, saved: true, trees: true };
 // The draft as a document.
-const edDoc = () => ({ v: 1, name: ED.name, from: ED.from, h: encodeHeights(ED.E), ...(ED.road ? { road: ED.road } : {}), ...(ED.creeks ? { creeks: ED.creeks } : {}), ...(ED.ponds.length ? { ponds: ED.ponds } : {}), ...(ED.set ? { set: { ...ED.set } } : {}), ...(ED.forest && encodeForest(ED.forest) ? { forest: encodeForest(ED.forest) } : {}) });
+const edDoc = () => ({ v: 1, name: ED.name, from: ED.from, h: encodeHeights(ED.E), ...(ED.road ? { road: ED.road } : {}), ...(ED.creeks ? { creeks: ED.creeks } : {}), ...(ED.ponds.length ? { ponds: ED.ponds } : {}), ...(ED.set ? { set: { ...ED.set } } : {}), ...(ED.forest && encodeForest(ED.forest) ? { forest: encodeForest(ED.forest) } : {}), ...(edLandStr() ? { land: edLandStr() } : {}) });
+// The maker's land as a document's string, or null while it's still the usual property and parcels.
+function edLandStr() { if (!ED.land) return null; const s = ED.land.join(''); return s === defaultLand().join('') ? null : s; }
 // What a draft keeps besides the document: whether it's a blank slate, and still has no road of its own.
 const edDraft = () => ({ ...edDoc(), ...(ED.noRoad && !ED.road ? { noRoad: true } : {}), ...(ED.blank ? { blank: true } : {}), ...(ED.unnamed ? { unnamed: true } : {}), at: Date.now() });
 function draftList() {
@@ -3009,7 +3017,7 @@ function editorMountain() {
   try { key = localStorage.getItem(DRAFT_OPEN); d = key && JSON.parse(localStorage.getItem(DRAFT_KEY + key)); } catch (e) { /* ignore */ }
   let E = validMapDoc(d) ? decodeHeights(d.h) : null;
   if (!E) { key = null; d = { name: 'My mountain', from: 'juniper', creeks: [], noRoad: true, blank: true, unnamed: true }; E = gridOf(MOUNTAINS.juniper, true); }
-  Object.assign(ED, { key, name: d.name, from: d.from, E, road: d.road || null, creeks: d.creeks || null, ponds: d.ponds || [], set: validSet(d.set) ? { ...d.set } : null, forest: (d.forest && decodeForest(d.forest)) || null, noRoad: !d.road && !!d.noRoad, blank: !!d.blank, unnamed: !!d.unnamed, saved: true }); // (an untouched new one has nothing to keep yet)
+  Object.assign(ED, { key, name: d.name, from: d.from, E, road: d.road || null, creeks: d.creeks || null, ponds: d.ponds || [], set: validSet(d.set) ? { ...d.set } : null, forest: (d.forest && decodeForest(d.forest)) || null, land: validLand(d.land) ? Uint8Array.from(d.land, Number) : null, noRoad: !d.road && !!d.noRoad, blank: !!d.blank, unnamed: !!d.unnamed, saved: true }); // (an untouched new one has nothing to keep yet)
   const M = mapMountain({ ...d, v: 1, h: '' }, 'c:m!editor', E);
   if (ED.noRoad) { M.road = NO_ROAD; M.lotWest = false; for (const k of ['branch', 'lots', 'town', 'townParcel']) delete M[k]; }
   return M;
@@ -3077,6 +3085,15 @@ function inWorld(x, z) { return x > -HALF && x < HALF && z > -HALF && z < HALF; 
    each corner (the world beyond that fades into haze). Parcels you own or lease count as your
    property; LAND is the box around everything you hold. */
 const PD = 16, PARCELS = [];
+function buildParcels() {
+PARCELS.length = 0;
+if (LANDMAP) { // a mountain with its own land: each square for sale or lease is a parcel of its own (half a side parcel)
+  for (let b = 0; b < LN; b++) for (let a = 0; a < LN; a++) {
+    const c = LANDMAP[b * LN + a]; if (c !== LAND_CODES.sale && c !== LAND_CODES.lease) continue;
+    PARCELS.push({ id: `Q${a}_${b}`, name: `Parcel ${'ABCDEFGHIJKLMN'[a]}${b + 1}`, sq: [a, b], half: true, lease: c === LAND_CODES.lease, i0: a * LSQ, i1: a * LSQ + LSQ, j0: b * LSQ, j1: b * LSQ + LSQ });
+  }
+  return;
+}
 for (let n = 0; n < 5; n++) {
   const a = PLAY0 + n * 32, b = a + 32;
   PARCELS.push({ id: `N${n}`, name: `North ${n + 1}`, i0: a, i1: b, j0: PLAY0 - PD, j1: PLAY0 });
@@ -3087,14 +3104,31 @@ for (let n = 0; n < 5; n++) {
 for (const [id, name, i0, j0] of [['NW', 'Northwest corner', PLAY0 - PD, PLAY0 - PD], ['NE', 'Northeast corner', PLAY1, PLAY0 - PD], ['SW', 'Southwest corner', PLAY0 - PD, PLAY1], ['SE', 'Southeast corner', PLAY1, PLAY1]])
   PARCELS.push({ id, name, corner: true, i0, i1: i0 + PD, j0, j1: j0 + PD });
 if (MOUNTAIN.townParcel) PARCELS.splice(PARCELS.findIndex((p) => p.id === MOUNTAIN.townParcel), 1); // the town stands there
+}
+// A hand-made mountain's own land (or null: the property square and the parcels round it, as on the game's mountains).
+// OWNSQ marks the squares that are yours now: the start, and parcels held with their permits through.
+let LANDMAP = MOUNTAIN.landMap || null, OWNSQ = null;
+buildParcels();
 let landRects = []; // parcels that are yours (bought or leased, permits through)
 const LAND = { i0: PLAY0, i1: PLAY1, j0: PLAY0, j1: PLAY1 };
 const inRect = (p, gx, gz) => gx >= p.i0 && gx <= p.i1 && gz >= p.j0 && gz <= p.j1;
 const inPlay = (gx, gz) => gx >= PLAY0 && gx <= PLAY1 && gz >= PLAY0 && gz <= PLAY1;
-const inGridLand = (gx, gz) => inPlay(gx, gz) || landRects.some((p) => inRect(p, gx, gz));
+const sqOwn = (a, b) => a >= 0 && b >= 0 && a < LN && b < LN && OWNSQ[b * LN + a] === 1;
+function inGridLand(gx, gz) {
+  if (!OWNSQ) return inPlay(gx, gz) || landRects.some((p) => inRect(p, gx, gz));
+  const a = Math.floor(gx / LSQ), b = Math.floor(gz / LSQ);
+  if (sqOwn(a, b)) return true;
+  const ea = gx % LSQ === 0, eb = gz % LSQ === 0; // on a square's edge: either side counts, as the property's own edge does
+  return (ea && sqOwn(a - 1, b)) || (eb && sqOwn(a, b - 1)) || (ea && eb && sqOwn(a - 1, b - 1));
+}
 function inProperty(x, z) { return inGridLand(x + HALF, z + HALF); }
 // How far a grid point is from land you hold.
 function landDist(gx, gz) {
+  if (OWNSQ) {
+    let d = 1e9;
+    for (let b = 0; b < LN; b++) for (let a = 0; a < LN; a++) if (OWNSQ[b * LN + a] === 1) d = Math.min(d, Math.hypot(Math.max(a * LSQ - gx, gx - a * LSQ - LSQ, 0), Math.max(b * LSQ - gz, gz - b * LSQ - LSQ, 0)));
+    return d;
+  }
   let d = Math.hypot(Math.max(PLAY0 - gx, gx - PLAY1, 0), Math.max(PLAY0 - gz, gz - PLAY1, 0));
   for (const p of landRects) d = Math.min(d, Math.hypot(Math.max(p.i0 - gx, gx - p.i1, 0), Math.max(p.j0 - gz, gz - p.j1, 0)));
   return d;
@@ -3753,7 +3787,7 @@ function parcelInfo(p) {
   for (let j = p.j0; j <= p.j1; j += 2) for (let i = p.i0; i <= p.i1; i += 2) { const idx = j * NV + i; road = Math.min(road, ROADD[idx]); h += HT[idx]; sl += sampleGrid(GR, i, j); n++; }
   const frac = (h / n - MOUNTAIN.baseH) / Math.max(1, MOUNTAIN.summitH - MOUNTAIN.baseH);
   const kind = road < 9 ? 'road' : frac > 0.3 || sl / n > 0.32 ? 'mountain' : 'valley';
-  p.info = { kind, acres: Math.round((p.i1 - p.i0) * (p.j1 - p.j0) * ACRES_PER_CELL), base: LAND_KIND[kind].price * (p.corner ? 0.5 : 1) * MOUNTAIN.costs, frac, slope: sl / n };
+  p.info = { kind, acres: Math.round((p.i1 - p.i0) * (p.j1 - p.j0) * ACRES_PER_CELL), base: LAND_KIND[kind].price * (p.corner || p.half ? 0.5 : 1) * MOUNTAIN.costs, frac, slope: sl / n };
   return p.info;
 }
 // After land changes hands: what counts as yours, the haze over the rest, the trees you may clear,
@@ -3763,6 +3797,22 @@ function applyLand() {
   const active = (state.land || []).filter((l) => !l.wait);
   const sig = active.map((l) => l.id).sort().join(',');
   landRects = active.map((l) => PARCELS.find((p) => p.id === l.id)).filter(Boolean);
+  if (LANDMAP) { // the start and what's held: their box, and the trees you may clear on them
+    OWNSQ = Uint8Array.from(LANDMAP, (c) => (c === LAND_CODES.start ? 1 : 0));
+    for (const p of landRects) OWNSQ[p.sq[1] * LN + p.sq[0]] = 1;
+    let i0 = WN, i1 = 0, j0 = WN, j1 = 0;
+    for (let b = 0; b < LN; b++) for (let a = 0; a < LN; a++) if (OWNSQ[b * LN + a]) { i0 = Math.min(i0, a * LSQ); i1 = Math.max(i1, a * LSQ + LSQ); j0 = Math.min(j0, b * LSQ); j1 = Math.max(j1, b * LSQ + LSQ); }
+    Object.assign(LAND, { i0, i1, j0, j1 });
+    const sig2 = 'L' + OWNSQ.join('');
+    if (sig2 === landSig) return;
+    landSig = sig2;
+    for (let cj = 0; cj < WN; cj++) for (let ci = 0; ci < WN; ci++) {
+      const c = cj * WN + ci, s0 = trees.cellStart[c], on = OWNSQ[Math.floor(cj / LSQ) * LN + Math.floor(ci / LSQ)];
+      for (let k = s0; k < s0 + trees.cellCount[c]; k++) trees.play[k] = on;
+    }
+    rehaze(); return;
+  }
+  OWNSQ = null;
   Object.assign(LAND, { i0: Math.min(PLAY0, ...landRects.map((p) => p.i0)), i1: Math.max(PLAY1, ...landRects.map((p) => p.i1)), j0: Math.min(PLAY0, ...landRects.map((p) => p.j0)), j1: Math.max(PLAY1, ...landRects.map((p) => p.j1)) });
   if (sig === landSig) return;
   landSig = sig;
@@ -3774,6 +3824,32 @@ function applyLand() {
     }
   }
   rehaze();
+}
+// The land a mountain has without a map of its own, as squares: the property, the parcels round it (not the town's),
+// and the ground past them that's never for sale.
+function defaultLand() {
+  const L = new Uint8Array(LN * LN).fill(LAND_CODES.never), was = LANDMAP;
+  for (let b = 0; b < LN; b++) for (let a = 0; a < LN; a++) {
+    const gx = a * LSQ + LSQ / 2, gz = b * LSQ + LSQ / 2;
+    if (inPlay(gx, gz)) L[b * LN + a] = LAND_CODES.start;
+  }
+  LANDMAP = null; buildParcels(); // the game's own parcels, to mark the band round the property
+  for (const p of PARCELS) for (let gz = p.j0 + LSQ / 2; gz < p.j1; gz += LSQ) for (let gx = p.i0 + LSQ / 2; gx < p.i1; gx += LSQ) L[Math.floor(gz / LSQ) * LN + Math.floor(gx / LSQ)] = LAND_CODES.sale;
+  LANDMAP = was; buildParcels();
+  return L;
+}
+// The editor changes a mountain's land: parcels, what's yours, the haze and the line follow.
+function setLandMap(L) {
+  LANDMAP = L; MOUNTAIN.landMap = L; buildParcels(); landSig = null;
+  if (!L) { // back to the property square: its trees are yours to clear again
+    OWNSQ = null;
+    for (let cj = 0; cj < WN; cj++) for (let ci = 0; ci < WN; ci++) {
+      const c = cj * WN + ci, s0 = trees.cellStart[c], on = ci >= PLAY0 && ci < PLAY1 && cj >= PLAY0 && cj < PLAY1 ? 1 : 0;
+      for (let k = s0; k < s0 + trees.cellCount[c]; k++) trees.play[k] = on;
+    }
+  }
+  applyLand();
+  if (!L) rehaze();
 }
 // The haze over land that isn't anyone's, again after land changes hands (yours, or on a match, a rival's).
 function rehaze() {
@@ -4854,7 +4930,7 @@ function processHover() {
   hover.doze = state.tool === 'clear' && state.landMode === 'doze' ? dozeTarget(hover.x, hover.y) : null;
   if (hover.doze) placeBrush(hover.doze, hover.doze.r, true);
   else if (state.tool === 'clear' && state.landMode !== 'doze' && p) placeBrush(p, state.brushR, inProperty(p.x, p.z));
-  else if (EDITOR && ED.paint && p) placeBrush(p, edDrawing() ? 1.6 : ED.tool === 'pond' ? edPondR() : ED.r, true);
+  else if (EDITOR && ED.paint && p) placeBrush(p, edDrawing() ? 1.6 : ED.tool === 'pond' ? edPondR() : ED.tool === 'land' ? LSQ / 2 : ED.r, true);
   else brushMesh.visible = false;
   if (draft.kind === 'bld') hoverGhost(p);
   else if (draft.kind) updateBand(p && !dragHandle ? p : null);
@@ -9681,11 +9757,15 @@ const toggleAllLabels = () => { const any = LABEL_KINDS.some((k) => labelsOn[k])
 const LAND_PERMIT_DAYS = 3, LEASE_RATE = 0.0015, LAND_STEP = 0.15, LAND_OPEN_DAYS = 7;
 const landOpen = () => state.sandbox || state.season > 1 || ((state.seasonStats && state.seasonStats.days) || 0) >= LAND_OPEN_DAYS || (state.land || []).length > 0;
 const landHeld = (id) => (state.land || []).find((l) => l.id === id);
-const landPrice = (p) => Math.round(parcelInfo(p).base * (1 + LAND_STEP * (state.land || []).length) / 10000) * 10000;
+// (a mountain's own land comes in half-size squares: each counts half toward the next one's price)
+const landPrice = (p) => Math.round(parcelInfo(p).base * (1 + LAND_STEP * (state.land || []).reduce((a, l) => a + (LANDMAP ? 0.5 : 1), 0)) / 10000) * 10000;
 const leaseOf = (price) => Math.round(price * LEASE_RATE / 10) * 10;
 const shortMoney = (v) => (v >= 1e6 ? `${cur()}${(v / 1e6).toFixed(v >= 1e7 ? 0 : 2).replace(/\.?0+$/, '')}M` : `${cur()}${Math.round(v / 1000)}k`);
 // Every side parcel touches the property; a corner needs one of the parcels beside it first.
-const landReachable = (p) => !p.corner || landRects.some((q) => !(q.i1 < p.i0 || q.i0 > p.i1 || q.j1 < p.j0 || q.j0 > p.j1));
+// On a mountain with its own land, a square must share a side with land that's yours.
+const landReachable = (p) => (p.sq ? sqOwn(p.sq[0] - 1, p.sq[1]) || sqOwn(p.sq[0] + 1, p.sq[1]) || sqOwn(p.sq[0], p.sq[1] - 1) || sqOwn(p.sq[0], p.sq[1] + 1)
+  : !p.corner || landRects.some((q) => !(q.i1 < p.i0 || q.i0 > p.i1 || q.j1 < p.j0 || q.j0 > p.j1)));
+const landFar = (p) => p.sq && !landHeld(p.id) && !landReachable(p); // further out on a mountain's own land: no tag, not in the list
 // Anything of yours on a parcel: a lease can't be handed back while there is.
 function landInUse(p) {
   const on = (x, z) => inRect(p, x + HALF, z + HALF);
@@ -9697,7 +9777,7 @@ function landTake(id, how) {
   const p = PARCELS.find((q) => q.id === id);
   if (!p || landHeld(id) || !shut() || visiting || !landOpen() || !landReachable(p)) return;
   const price = landPrice(p);
-  if (how === 'buy' && price > state.cash) return;
+  if (how === 'buy' && (price > state.cash || p.lease)) return;
   pushUndo(`${how === 'buy' ? 'buying' : 'leasing'} ${p.name}`);
   if (how === 'buy') state.cash -= price;
   state.land.push({ id, own: how, wait: LAND_PERMIT_DAYS, price, rent: how === 'lease' ? leaseOf(price) : 0 });
@@ -9759,16 +9839,17 @@ function landPanel() {
     if (l && l.wait) act = `<p class="conn">${l.own === 'buy' ? `Bought for ${money(l.price)}` : `Leased for ${money(l.rent)} a day`}. Permits come through in <b>${l.wait} ${l.wait === 1 ? 'day' : 'days'}</b>.</p>${closed ? `<button class="link" data-action="landCancel" data-v="${P.id}">Call it off${l.own === 'buy' ? ` and get ${money(l.price)} back` : ''}</button>` : ''}`;
     else if (l && l.own === 'buy') act = `<p class="conn">Yours. Build on it like the rest of your property.</p>`;
     else if (l) act = `<p class="conn">Leased for <b>${money(l.rent)}</b> a day.</p>${closed ? (inUse ? '<p class="help">To hand it back, first remove everything you built on it.</p>' : `<button class="link" data-action="landEnd" data-v="${P.id}">End the lease</button>`) : ''}`;
-    else if (!reach) act = '<p class="help">Take on a parcel beside this corner first.</p>';
-    else act = `<div class="row"><button class="btn" data-action="landBuy" data-v="${P.id}" ${closed && price <= state.cash ? '' : 'disabled'}>${price <= state.cash ? `Buy · ${money(price)}` : `Need ${money(price - state.cash)} more`}</button><button class="btn secondary" data-action="landLease" data-v="${P.id}" ${closed ? '' : 'disabled'}>Lease · ${money(lease)}/day</button></div>
+    else if (!reach) act = `<p class="help">${P.sq ? 'Take on land beside it first: only parcels touching your land can be bought or leased.' : 'Take on a parcel beside this corner first.'}</p>`;
+    else act = `<div class="row">${P.lease ? '' : `<button class="btn" data-action="landBuy" data-v="${P.id}" ${closed && price <= state.cash ? '' : 'disabled'}>${price <= state.cash ? `Buy · ${money(price)}` : `Need ${money(price - state.cash)} more`}</button>`}<button class="btn secondary" data-action="landLease" data-v="${P.id}" ${closed ? '' : 'disabled'}>Lease · ${money(lease)}/day</button></div>
       <p class="help">${closed ? `Permits take ${LAND_PERMIT_DAYS} days. A lease costs nothing up front and is paid every night once it starts.` : 'Land deals are done overnight, while the resort is closed.'}</p>`;
     detail = `<div class="land-card"><div class="l1"><b>${esc(P.name)}</b><span class="pill">${LAND_KIND[info.kind].label}</span></div>
-      <p class="help">${LAND_KIND[info.kind].blurb}</p>
+      <p class="help">${LAND_KIND[info.kind].blurb}${P.lease && !l ? ' The owner only leases it out.' : ''}</p>
       <dl class="kv"><div><dt>Size</dt><dd>${fmtAcres(info.acres)}</dd></div><div><dt>${l ? 'Paid' : 'Price'}</dt><dd>${l && l.own === 'lease' ? 'Leased' : money(price)}</dd></div></dl>${act}</div>`;
   }
   // On a phone the map is the list: tap a tag to see one parcel; the full list is there if you want it.
   if (isPhone() && P) return `${detail}<button class="link" data-action="landSel" data-v="${P.id}">‹ All parcels</button>`;
-  const groups = ['road', 'valley', 'mountain'].map((k) => [k, PARCELS.filter((p) => parcelInfo(p).kind === k)]).filter(([, ps]) => ps.length);
+  const near = PARCELS.filter((p) => !landFar(p)), far = PARCELS.length - near.length;
+  const groups = ['road', 'valley', 'mountain'].map((k) => [k, near.filter((p) => parcelInfo(p).kind === k)]).filter(([, ps]) => ps.length);
   if (isPhone() && !landListOpen) return `<dl class="kv"><div><dt>Your land</dt><dd>${fmtAcres(ownedAcres())}</dd></div><div><dt>Leases</dt><dd>${rent ? `${money(rent)}/day` : 'None'}</dd></div></dl>
     <p class="help"><b>Tap a price tag on the map</b> to see that parcel. Each one you take on makes the next ${Math.round(LAND_STEP * 100)}% dearer.</p>
     <button class="link" data-action="landList">Show them as a list</button>`;
@@ -9777,15 +9858,15 @@ function landPanel() {
     ${detail}
     ${groups.map(([k, ps]) => `<div class="field-label">${LAND_KIND[k].label}</div><ul class="llist">${ps.map((p) => {
       const st = landStatus(p), info = parcelInfo(p);
-      return `<li class="lrow${landSel === p.id ? ' on' : ''}" data-action="landSel" data-v="${p.id}"><div class="l1"><b>${esc(p.name)}</b><span class="pill ${st ? 'on' : ''}">${st || (landReachable(p) ? shortMoney(landPrice(p)) : 'Corner')}</span></div><div class="l2"><span>${fmtAcres(info.acres)}</span>${st ? '' : `<span>or ${money(leaseOf(landPrice(p)))}/day</span>`}</div></li>`;
-    }).join('')}</ul>`).join('')}`;
+      return `<li class="lrow${landSel === p.id ? ' on' : ''}" data-action="landSel" data-v="${p.id}"><div class="l1"><b>${esc(p.name)}</b><span class="pill ${st ? 'on' : ''}">${st || (p.lease ? `${shortMoney(leaseOf(landPrice(p)))}/day` : landReachable(p) ? shortMoney(landPrice(p)) : 'Corner')}</span></div><div class="l2"><span>${fmtAcres(info.acres)}</span>${st ? '' : p.lease ? '<span>Lease only</span>' : `<span>or ${money(leaseOf(landPrice(p)))}/day</span>`}</div></li>`;
+    }).join('')}</ul>`).join('')}${far ? `<p class="help">${far} more ${far === 1 ? 'parcel lies' : 'parcels lie'} further out: take on the land beside ${far === 1 ? 'it' : 'them'} first.</p>` : ''}`;
 }
 // A phone pulls the camera back until every parcel's tag sits between the top bar and the panel. A
 // narrow screen needs to see further out than the usual zoom allows; the next pinch brings it back.
 function fitLandView(only) {
   if (!(selected && selected.kind === 'manage' && selected.obj === 'land')) return;
   const top = $('timebar').getBoundingClientRect().bottom + 26, bottom = sheet.getBoundingClientRect().top - 18;
-  const pts = PARCELS.filter((p) => !only || p.id === only).map((p) => { const gx = (p.i0 + p.i1) / 2, gz = (p.j0 + p.j1) / 2; return [gx - HALF, sampleGrid(HT, gx, gz) * VEX + 1.5, gz - HALF]; });
+  const pts = PARCELS.filter((p) => (!only && !landFar(p)) || p.id === only).map((p) => { const gx = (p.i0 + p.i1) / 2, gz = (p.j0 + p.j1) / 2; return [gx - HALF, sampleGrid(HT, gx, gz) * VEX + 1.5, gz - HALF]; });
   const keep = { x: cam.target.x, z: cam.target.z, viewH: cam.viewH, az: cam.az };
   if (!only) cam.az = cam.azGoal = Math.round(cam.az / (Math.PI / 2)) * (Math.PI / 2); // square-on: the property at its narrowest
   const box = () => { updateCamera(); camera.updateMatrixWorld(); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const q of pts) { const r = project(...q); x0 = Math.min(x0, r.x); x1 = Math.max(x1, r.x); y0 = Math.min(y0, r.y); y1 = Math.max(y1, r.y); } return { x0, x1, y0, y1 }; };
@@ -9829,7 +9910,7 @@ function updateLandMarks() {
     landGroup.clear(); landTagLayer.innerHTML = ''; landTagEls.clear();
     for (const p of PARCELS) {
       const l = landHeld(p.id);
-      if (l && !l.wait) continue; // yours: the boundary line shows it
+      if ((l && !l.wait) || landFar(p)) continue; // yours: the boundary line shows it (and land further out has no tag yet)
       const pts = [], at = (gx, gz) => pts.push(new THREE.Vector3(gx - HALF, sampleGrid(HT, gx, gz) * VEX + 0.3, gz - HALF));
       const ins = 0.6;
       for (let t = 0; t <= 1; t += 1 / 32) at(lerp(p.i0 + ins, p.i1 - ins, t), p.j0 + ins);
@@ -9841,7 +9922,7 @@ function updateLandMarks() {
       landGroup.add(line);
       const el = document.createElement('button');
       el.className = 'mapchip land' + (l ? ' pend' : '') + (landSel === p.id ? ' sel' : '') + (!l && !landReachable(p) ? ' off' : '');
-      el.innerHTML = `<span>${l ? `Permits ${l.wait}d` : landReachable(p) ? shortMoney(landPrice(p)) : 'Corner'}</span>`;
+      el.innerHTML = `<span>${l ? `Permits ${l.wait}d` : p.lease ? `${shortMoney(leaseOf(landPrice(p)))}/day` : landReachable(p) ? shortMoney(landPrice(p)) : 'Corner'}</span>`;
       el.title = `${p.name} · ${LAND_KIND[parcelInfo(p).kind].label}`;
       el.onclick = () => { landSel = p.id; landMarksDirty = true; renderSheet(); if (isPhone()) setTimeout(() => fitLandView(p.id), 60); };
       landTagLayer.appendChild(el); landTagEls.set(p.id, { el, p });
@@ -30807,6 +30888,7 @@ const ED_ICON = {
   pond: '<ellipse cx="11" cy="16" rx="8" ry="3.6"/><path d="M17 12.5V6M19.5 13V8.5M15 13V9"/>',
   plant: '<path d="M8 3 L3.5 11 h3 L3 17 h10 L9.5 11 h3 Z"/><path d="M8 17v3"/><path d="M18 9v8M14 13h8"/>',
   cut: '<path d="M8 3 L3.5 11 h3 L3 17 h10 L9.5 11 h3 Z"/><path d="M8 17v3"/><path d="M15 13l6 6M21 13l-6 6"/>',
+  land: '<path d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3z"/><path d="M13 13h8v8h-8z" stroke-dasharray="2 2"/>',
 };
 const ED_HINT = {
   raise: 'Drag on the ground to push it up. Hold still to keep going.',
@@ -30819,22 +30901,26 @@ const ED_HINT = {
   pond: 'Paint a snowmaking pond on fairly flat ground. A resort here starts with it dug, for free; running snow guns on it still costs.',
   plant: 'Drag to plant forest, even above the treeline. Trees still keep off the road, streams and ponds.',
   cut: 'Drag to clear trees for open slopes, meadows or a base area. A resort here starts with that ground open.',
+  land: 'Pick what to paint, then drag over the squares: land a resort starts with, land it can buy or lease later, or land that’s never for sale.',
 };
 const edTile = ([id, name, tip]) => `<button data-tool="${id}" title="${tip}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ED_ICON[id]}</svg><span>${name}</span></button>`;
 const ED_UNDO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 L4 9 L9 4"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
 const ED_DRAW = [['stream', 'Stream', 'Drag along a stream’s course, from its spring down'], ['road', 'Access road', 'Drag from the edge of the map to where the base should be'],
   ['pond', 'Pond', 'Paint a snowmaking pond on fairly flat ground. It comes with the mountain, dug and free.'],
-  ['plant', 'Plant trees', 'Paint forest where you want woods'], ['cut', 'Clear trees', 'Paint open ground where you want no trees']];
+  ['plant', 'Plant trees', 'Paint forest where you want woods'], ['cut', 'Clear trees', 'Paint open ground where you want no trees'],
+  ['land', 'Land', 'Paint what a resort starts with and what it can buy or lease later']];
+const ED_LAND = [[LAND_CODES.start, 'Yours at start', 0x2e9d5b], [LAND_CODES.sale, 'For sale', 0xe3a51c], [LAND_CODES.lease, 'Lease only', 0x2565d4], [LAND_CODES.never, 'Never for sale', 0x5c6672]];
 const edDrawing = () => ED.tool === 'stream' || ED.tool === 'road';
 const edPondR = () => Math.min(ED.r, 8);
 // What Undo keeps: the ground, the streams and the ponds.
-const edSnap = () => ({ E: ED.E.slice(), creeks: ED.creeks, ponds: ED.ponds, forest: ED.forest && ED.forest.slice() });
+const edSnap = () => ({ E: ED.E.slice(), creeks: ED.creeks, ponds: ED.ponds, forest: ED.forest && ED.forest.slice(), land: ED.land && ED.land.slice() });
 function edRestore(S) {
   ED.E.set(S.E);
   const moved = S.creeks !== ED.creeks;
   if (moved) edSetCreeks(S.creeks);
   if (S.ponds !== ED.ponds) edSetPonds(S.ponds, false);
   ED.forest = S.forest || null; MOUNTAIN.forest = ED.forest;
+  if ((S.land || '').toString() !== (ED.land || '').toString()) { ED.land = S.land || null; setLandMap(ED.land); edLandShow(); }
   edApply(0, 0, WN, WN, true, moved);
 }
 // The mountain's snowmaking ponds: each a list of squares. They're dug into the ground as it's shaped (edApply).
@@ -31002,7 +31088,36 @@ function edTreeBrush(p) {
   B.i0 = Math.min(B.i0, i0); B.j0 = Math.min(B.j0, j0); B.i1 = Math.max(B.i1, i1); B.j1 = Math.max(B.j1, j1);
   const now = performance.now(); if (now - (S.grewAt || 0) > 300) { S.grewAt = now; edRegrow(true); }
 }
+// Painting land: the square under the brush takes the code in hand (the whole world's squares, the outer ring too).
+function edLandBrush(p) {
+  const a = Math.floor((p.x + HALF) / LSQ), b = Math.floor((p.z + HALF) / LSQ);
+  if (a < 0 || b < 0 || a >= LN || b >= LN) return;
+  const L = ED.land || (ED.land = defaultLand());
+  if (L[b * LN + a] === ED.landPaint) return;
+  L[b * LN + a] = ED.landPaint; ED.stroke.land = true; edLandShow();
+}
+let edLandMesh = null;
+// The squares in their colours, laid over the ground while the Land tool is in hand.
+function edLandShow() {
+  if (edLandMesh) { scene.remove(edLandMesh); edLandMesh.geometry.dispose(); edLandMesh.material.dispose(); edLandMesh = null; }
+  if (!(ED.paint && ED.tool === 'land')) return;
+  const L = ED.land || defaultLand(), pos = [], col = [], idx = [], n = 4, c = new THREE.Color();
+  for (let b = 0; b < LN; b++) for (let a = 0; a < LN; a++) {
+    c.setHex(ED_LAND.find(([k]) => k === L[b * LN + a])[2]);
+    const v0 = pos.length / 3, ins = 0.35;
+    for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+      const gx = a * LSQ + ins + (LSQ - 2 * ins) * i / n, gz = b * LSQ + ins + (LSQ - 2 * ins) * j / n;
+      pos.push(gx - HALF, sampleGrid(HT, gx, gz) * VEX + 0.25, gz - HALF); col.push(c.r, c.g, c.b);
+    }
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const q = v0 + j * (n + 1) + i; idx.push(q, q + n + 1, q + 1, q + 1, q + n + 1, q + n + 2); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  edLandMesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  edLandMesh.renderOrder = 5; scene.add(edLandMesh);
+}
 function edBrush(p, dt) {
+  if (ED.tool === 'land') return edLandBrush(p);
   if (ED.tool === 'plant' || ED.tool === 'cut') return edTreeBrush(p);
   const S = ED.stroke, E = ED.E, r = ED.r, gx = p.x + HALF, gz = p.z + HALF, amt = ED.k / 5 * dt;
   // Wide (Raise and Lower): the land round the brush comes too, less and less out to four brush-widths away, the way
@@ -31044,6 +31159,11 @@ function edStrokeEnd(undo) {
   if (ED.draw) return edDrawEnd(undo);
   const S = ED.stroke; if (!S) return;
   ED.stroke = null;
+  if (ED.tool === 'land') { // the squares are painted: what's yours, the parcels and the line follow
+    if (undo && performance.now() - S.t0 < 350) { const U = ED.undo.pop(); ED.land = U.land || null; edLandShow(); return; }
+    if (!S.land) { ED.undo.pop(); return; }
+    ED.redo = []; setLandMap(ED.land); ED.saved = false; clearTimeout(edSaveT); edSaveT = setTimeout(edSave, 600); edSync(); return;
+  }
   if (undo && performance.now() - S.t0 < 350) { // a pinch beginning, not a stroke: take back what it did
     const U = ED.undo.pop(); ED.E.set(U.E);
     if (ED.tool === 'plant' || ED.tool === 'cut') { ED.forest = U.forest || null; MOUNTAIN.forest = ED.forest; edRegrow(); }
@@ -31138,7 +31258,7 @@ function edCheck() {
   const out = [], road = !!ED.road || !ED.noRoad;
   if (!road) return [{ ok: false, html: '<button class="link" data-pick="road">Draw an access road</button> to play: the base goes where it ends', msg: 'Draw an access road first: pick Access road and drag from the edge of the map to where the base should be.' }];
   let lo = Infinity, at = null;
-  for (let j = PLAY0; j <= PLAY1; j++) for (let i = PLAY0; i <= PLAY1; i++) if (inGridLand(i, j) && HT[j * NV + i] < lo) { lo = HT[j * NV + i]; at = { x: i - HALF, z: j - HALF }; }
+  for (let j = PLAY0; j <= PLAY1; j++) for (let i = PLAY0; i <= PLAY1; i++) if (HT[j * NV + i] < lo) { lo = HT[j * NV + i]; at = { x: i - HALF, z: j - HALF }; } // (as the game measures the base: over the property square)
   const e = roadEnd(), he = sampleGrid(HT, e.x + HALF, e.z + HALF), up = he - lo, show = (p) => ` <button class="link" data-show="${Math.round(p.x)},${Math.round(p.z)}">Show</button>`;
   out.push(up <= ED_BASE_UP ? { ok: true, html: 'Access road, with the base on the lowest ground' }
     : { ok: false, html: `The base is ${fmtFt(Math.round(up * FT_PER_UNIT / 10) * 10)} above the lowest ground${show(at)}: raise that spot, or lower the base`,
@@ -31152,6 +31272,7 @@ function edCheck() {
   out.push(flat >= ED_FLAT * n ? { ok: true, html: 'Flat room for parking and a lodge' }
     : { ok: false, html: `Too steep where the road ends${show(e)}: flatten about ${fmtFt(Math.round(24 * FT_PER_UNIT / 50) * 50)} across for parking and a lodge`,
       msg: 'The base needs flat room for the parking lot and a lodge. Use Flatten around the end of the road.' });
+  if (ED.land && !inProperty(e.x, e.z)) out.push({ ok: false, html: `The base isn’t on land a resort starts with${show(e)}: paint it Yours at start`, msg: 'Where the road ends has to be on land the resort starts with. Pick Land, then Yours at start, and paint the squares round the base.' });
   const vert = Math.round((MOUNTAIN.summitH - lo) * FT_PER_UNIT / 10) * 10;
   out.push(vert >= ED_VERT ? { ok: true, html: `${fmtFt(vert)} of vertical` }
     : { ok: false, html: `Only ${fmtFt(vert)} of vertical: raise the mountain to ${fmtFt(ED_VERT)} or more`, msg: `There isn’t much to ski yet. Raise the mountain to at least ${fmtFt(ED_VERT)} of vertical.` });
@@ -31193,7 +31314,7 @@ function edSync() {
   const brush = !edDrawing(), shape = ED_TOOLS.some(([id]) => id === ED.tool);
   const nf = ED.forest ? ED.forest.reduce((a, x) => a + (x ? 1 : 0), 0) : 0;
   $('edHint').textContent = ED.paint ? `${ED_HINT[ED.tool]}${edTouch ? ' Tap it again to put it down and look around.' : ''}` : edTouch ? 'Looking around: drag to move, pinch to zoom, two fingers to turn and tilt. Pick a tool to start shaping.' : 'Looking around: drag to move the view. Pick a tool to start shaping.';
-  $('edSizeRow').hidden = !brush; $('edStrRow').hidden = !shape; $('edWideRow').hidden = !(ED.tool === 'raise' || ED.tool === 'lower');
+  $('edSizeRow').hidden = !brush || ED.tool === 'land'; $('edLandRow').hidden = ED.tool !== 'land'; $('edStrRow').hidden = !shape; $('edWideRow').hidden = !(ED.tool === 'raise' || ED.tool === 'lower');
   const r = ED.tool === 'pond' ? edPondR() : ED.r;
   $('edSizeV').textContent = fmtFt(Math.round(r * 2 * FT_PER_UNIT / 10) * 10); $('edStrV').textContent = ED.k;
   // what's on the mountain, and whether it's ready to play
@@ -31201,7 +31322,8 @@ function edSync() {
   $('edReady').innerHTML = `${checks.map((c) => `<li class="${c.ok ? 'ok' : 'todo'}"><span>${c.html}</span></li>`).join('')}
     <li class="${nc ? 'ok' : 'opt'}"><span>${nc ? `${nc} stream${nc > 1 ? 's' : ''}` : 'No streams (optional)'}</span>${nc ? '<button class="link" id="edNoStreams">Clear</button>' : ''}</li>
     <li class="${np ? 'ok' : 'opt'}"><span>${np ? `${np} snowmaking pond${np > 1 ? 's' : ''}` : 'No snowmaking ponds (optional)'}</span>${np ? '<button class="link" id="edNoPonds">Clear</button>' : ''}</li>
-    <li class="${nf ? 'ok' : 'opt'}"><span>${nf ? 'Forest painted by hand' : 'Forest as nature grows it'}</span>${nf ? '<button class="link" id="edNoForest">Reset</button>' : ''}</li>`;
+    <li class="${nf ? 'ok' : 'opt'}"><span>${nf ? 'Forest painted by hand' : 'Forest as nature grows it'}</span>${nf ? '<button class="link" id="edNoForest">Reset</button>' : ''}</li>
+    <li class="${ED.land ? 'ok' : 'opt'}"><span>${edLandWords()}</span>${ED.land ? '<button class="link" id="edNoLand">Reset</button>' : ''}</li>`;
   $('edPlay').classList.toggle('secondary', !ready);
   // weather and money: the maker's own, or the starting mountain's (shown on the sliders all the same)
   const st = ED.set || mapSetOf(MOUNTAINS[ED.from]);
@@ -31212,6 +31334,13 @@ function edSync() {
   $('edSetReset').hidden = !ED.set;
   $('edSub').textContent = `${ED.blank ? 'Blank slate' : `Started from ${MOUNTAINS[ED.from].name}`} · ${ED.set ? 'own weather' : `${MOUNTAINS[ED.from].name}’s weather`}`;
   canvas.style.cursor = ED.paint ? 'crosshair' : '';
+  for (const b of document.querySelectorAll('#edPanel [data-landpaint]')) b.setAttribute('aria-pressed', +b.dataset.landpaint === ED.landPaint);
+  if ((ED.paint && ED.tool === 'land') !== !!edLandMesh) edLandShow();
+}
+// The land in a few words: how much a resort starts with, and what it can take on later.
+function edLandWords() {
+  const L = ED.land || defaultLand(), n = (k) => L.reduce((a, c) => a + (c === k ? 1 : 0), 0), ac = (k) => fmtAcres(Math.round(n(k) * LSQ * LSQ * ACRES_PER_CELL));
+  return `${ED.land ? 'Land of its own' : 'The usual land'}: ${ac(LAND_CODES.start)} to start${n(LAND_CODES.sale) ? `, ${ac(LAND_CODES.sale)} for sale` : ''}${n(LAND_CODES.lease) ? `, ${ac(LAND_CODES.lease)} to lease` : ''}`;
 }
 /* ---------- Sharing a mountain (supabase/shared-mountains.sql) ----------
    Signed-in players with a player name share a mountain as it stands: anyone with its link can play it, guests
@@ -31358,6 +31487,7 @@ function editorStart() {
       <h3>Add to it</h3>
       <div class="ed-tiles">${ED_DRAW.map(edTile).join('')}</div>
       <p class="ed-hint" id="edHint"></p>
+      <div class="vtog ed-landpick" id="edLandRow" role="group" aria-label="What to paint" hidden>${ED_LAND.map(([k, name, c]) => `<button data-landpaint="${k}"><i style="background:#${c.toString(16).padStart(6, '0')}"></i>${name}</button>`).join('')}</div>
       <label class="vtilt" id="edSizeRow">Size <input type="range" id="edSize" min="2" max="30" step="1" value="${ED.r}"><span id="edSizeV"></span></label>
       <label class="vtilt" id="edStrRow">Strength <input type="range" id="edStr" min="1" max="10" step="1" value="${ED.k}"><span id="edStrV"></span></label>
       <div class="ed-switch" id="edWideRow"><button id="edWide" role="switch" aria-label="Wide reach"></button><span><b>Wide reach</b> · the land around comes too, the way a mountain forms. Turn it off for cliffs, ridges and gullies.</span></div>
@@ -31381,7 +31511,7 @@ function editorStart() {
       <details class="ed-help"><summary>How it works</summary>
         <p>${isCoarse ? 'Pick a tool, then drag a finger on the ground. Hold still to keep going. Two fingers move, zoom, turn and tilt the view.' : 'Pick a tool, then drag on the ground; hold still to keep going. Right-drag turns and tilts, Space-drag or the middle button moves, scroll zooms, and [ and ] size the brush. Ctrl+Z undoes.'}</p>
         <p>Rough out the mountain with Raise and <b>Wide reach</b>, then turn it off to add ridges, gullies and more peaks. Smooth tidies up, Flatten makes room for a base or a pond. Turn on <b>Steepness</b> to see what’s green, blue and black.</p>
-        <p>The dashed line is the land a resort starts with. Your mountain is kept on this device as you go, and Play makes a copy, so you can keep shaping it afterwards.</p>
+        <p>The dashed line is the land a resort starts with. <b>Land</b> paints it square by square, with what a resort can buy or lease later; the outer ring can be for sale too. Your mountain is kept on this device as you go, and Play makes a copy, so you can keep shaping it afterwards.</p>
       </details>
     </div>`;
   $('hud').appendChild(el);
@@ -31405,6 +31535,8 @@ function editorStart() {
     else if (b.id === 'edWide') ED.wide = !ED.wide;
     else if (b.id === 'edNoStreams') edClearStreams();
     else if (b.id === 'edNoPonds') edClearPonds();
+    else if (b.dataset.landpaint) { ED.landPaint = +b.dataset.landpaint; ED.paint = true; ED.tool = 'land'; }
+    else if (b.id === 'edNoLand') { edPush(); ED.land = null; setLandMap(null); edLandShow(); ED.saved = false; edSave(); }
     else if (b.id === 'edNoForest') { edPush(); ED.forest = null; MOUNTAIN.forest = null; edChanged({ i0: 0, j0: 0, i1: WN, j1: WN }); }
     else if (b.id === 'edPlay') edPlay();
     else if (b.id === 'edMaps') edMaps();
@@ -33054,8 +33186,8 @@ $('whatsNew').addEventListener('click', (e) => { if (e.target.id === 'whatsNew')
 let titleTime = 0, BADGE_SUB = '';
 // The badge under the resort name: the mountain's level and how many acres you hold.
 // (a match map's land is its slice, not the whole square)
-const ownedAcres = () => Math.round(PN * PN * ACRES_PER_CELL)
-  + landRects.reduce((a, p) => a + parcelInfo(p).acres, 0);
+const ownedAcres = () => (OWNSQ ? Math.round(OWNSQ.reduce((a, o) => a + o, 0) * LSQ * LSQ * ACRES_PER_CELL) : Math.round(PN * PN * ACRES_PER_CELL)
+  + landRects.reduce((a, p) => a + parcelInfo(p).acres, 0));
 function syncBadgeSub() { BADGE_SUB = `${state.sandbox ? 'Sandbox' : MOUNTAIN.level} · ${fmtAcres(ownedAcres())}`; $('resortSub').textContent = BADGE_SUB; }
 function refreshTitle() { renderSlots(); checkBlog(); }
 // The Dev blog card says "New post" until you've opened the newest one: blog.html lists posts newest first and
