@@ -1168,6 +1168,7 @@ a.vtag { text-decoration: none; }
 .mapchip.land.pend { background: #e7efff; border-color: var(--blue); color: var(--blue); }
 .mapchip.land.sel { background: var(--ink); border-color: var(--ink); color: #fff; }
 .mapchip.land.off { opacity: 0.6; }
+.mapchip.land.evspot { background: #df562c; border-color: #df562c; color: #fff; }
 .land-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 4px 0 10px; background: #fff; display: grid; gap: 6px; }
 .land-card .l1 { display: flex; align-items: center; gap: 8px; }
 .land-card .l1 b { flex: 1; font-size: 15px; }
@@ -1731,6 +1732,7 @@ body.visiting #tbAuto, body.visiting .rp-auto { display: none; }
     <div class="layer"><div id="guestTag" hidden></div></div>
     <div class="layer" id="chips"></div>
     <div class="layer" id="landTags"></div>
+    <div class="layer" id="evTags"></div>
     <div class="layer" id="lotTags"></div>
     <div class="layer" id="roadTags"></div>
     <div class="layer" id="roadHandles"></div>
@@ -9415,6 +9417,7 @@ function sheetAct(b) {
   else if (a === 'evCancel') cancelBooking(+b.dataset.v);
   else if (a === 'evItem') startEvItem(+b.dataset.v, b.dataset.k);
   else if (a === 'evItemRm') removeEvItem(+b.dataset.v, +b.dataset.i);
+  else if (a === 'evWhere') { const v = evVenue(b.dataset.v); if (v) flyTo(v.x, v.z); }
   else if (a === 'evItemGo') { const e = evList().find((o) => o.id === +b.dataset.v), it = e && e.items[+b.dataset.i]; if (it) flyTo(it.x, it.z); }
   else if (a === 'resortTab') { resortTab = b.dataset.v; if (resortTab === 'ops') opsEdit = null; renderSheet(); }
   else if ((a.startsWith('ops') || a.startsWith('pk')) && opsAction(a, b)) { /* handled */ }
@@ -24115,6 +24118,58 @@ function evVenue(type) {
   return fireworksSpot();
 }
 const evNear = (type, p) => { const v = evVenue(type); return !v || Math.hypot(p.x - v.x, p.z - v.z) <= EV_NEAR; };
+// Where the action is, named so players can find it (Liam, Dec 3: "it doesn't say where the pond will be, or what counts
+// as the base area"). Picked from today's trails, so a new trail can move it; the ring on the map follows.
+function evWhere(type) {
+  const T = type === 'race' ? (state.phase === 'open' && raceToday() ? raceTrail() : hardestTrail()) : type === 'torch' || type === 'pond' ? torchTrail() : type === 'slope' ? parkTrail() : null;
+  const tn = T ? esc(T.name) : '';
+  if (type === 'race') return T ? `The race finishes at the bottom of <b>${tn}</b>, your hardest open run.` : 'The race needs an open black diamond trail.';
+  if (type === 'torch') return T ? `The parade comes down <b>${tn}</b>, your longest easy run, and ends at its bottom.` : 'The parade needs an open trail.';
+  if (type === 'pond') return T ? `The pond is dug near the bottom of <b>${tn}</b>, your longest easy run.` : 'The pond skim needs an open trail.';
+  if (type === 'slope') return T ? `The contest runs through the features on <b>${tn}</b>; the crowd gathers at the last one.` : 'The contest needs a trail with terrain park features.';
+  const lodge = world.buildings.find((B) => B.isBase && B.type === 'lodge');
+  return lodge ? `The base is the spot just beside <b>${esc(lodge.name)}</b>, your base lodge.` : 'The base is the spot just beside your main parking lot (or your base lodge, once you build one).';
+}
+// Only events whose setup has grandstands or stages care where the action is.
+const evHasNear = (type) => EVENTS[type].needs.some((n) => Object.keys(n).some((k) => EV_ITEMS[k].near));
+const EV_SPOT = { race: 'Race finish', torch: 'Parade ends here', pond: 'The pond', slope: 'Park crowd', glow: 'The base', learn: 'The base' };
+// On the map while placing a grandstand or stage, or with a booking open in Events: a ring round the action, and a tag.
+const evTagLayer = $('evTags'), evRingGroup = new THREE.Group();
+scene.add(evRingGroup);
+let evRingSig = '', evTag = null;
+function evMarkType() {
+  if (!state.started || visiting || state.summer) return null;
+  let ev = null;
+  if (state.tool === 'bld' && draft.evItem && EV_ITEMS[draft.evItem.k] && EV_ITEMS[draft.evItem.k].near) ev = evList().find((e) => e.id === draft.evItem.id);
+  else if (state.tool === 'explore' && selected && selected.kind === 'manage' && selected.obj === 'events') { const L = evList(); ev = L.length === 1 ? L[0] : L.find((e) => e.id === evOpen); }
+  return ev && evHasNear(ev.type) ? ev.type : null;
+}
+function updateEvMarks() {
+  const type = evMarkType(), v = type && evVenue(type);
+  const sig = v ? `${type}:${v.x.toFixed(1)}:${v.z.toFixed(1)}:${terrainRev}` : '';
+  if (sig !== evRingSig) {
+    evRingSig = sig;
+    evRingGroup.children.forEach((o) => { o.geometry.dispose(); o.material.dispose(); }); evRingGroup.clear();
+    evTagLayer.innerHTML = ''; evTag = null;
+    if (v) {
+      const pts = [];
+      for (let a = 0; a <= 72; a++) { const x = v.x + Math.cos(a / 72 * Math.PI * 2) * EV_NEAR, z = v.z + Math.sin(a / 72 * Math.PI * 2) * EV_NEAR; pts.push(new THREE.Vector3(x, heightAt(x, z) + 0.3, z)); }
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: 0xdf562c, dashSize: 1.2, gapSize: 0.7, depthTest: false, transparent: true, opacity: 0.95, fog: false }));
+      line.computeLineDistances(); line.renderOrder = 15; evRingGroup.add(line);
+      const el = document.createElement('button');
+      el.className = 'mapchip land evspot';
+      el.innerHTML = `<span>${EV_SPOT[type]}</span>`;
+      el.title = `Grandstands and stages count inside the ring, within ${fmtFt(EV_NEAR * FT_PER_UNIT)} of here.`;
+      el.onclick = () => flyTo(v.x, v.z);
+      evTagLayer.appendChild(el); evTag = { el, x: v.x, z: v.z };
+    }
+  }
+  if (!evTag) return;
+  const { el, x, z } = evTag, q = project(x, heightAt(x, z) + 0.8, z), r = sheet.hidden ? null : sheet.getBoundingClientRect();
+  const vis = q.ok && q.x > -60 && q.x < W + 60 && q.y > 20 && q.y < H + 20 && !(r && q.y > r.top - 8 && q.x > r.left - 8 && q.x < r.right + 8);
+  el.hidden = !vis;
+  if (vis) setTransform(el, `translate(${Math.round(q.x)}px, ${Math.round(q.y)}px) translate(-50%, -50%)`);
+}
 // What the booking still lacks of the setup its size needs (only grandstands and stages near the action count).
 function setupMissing(ev) {
   const need = EVENTS[ev.type].needs[ev.size ?? 1] || {}, out = [];
@@ -24138,7 +24193,7 @@ function evalEvItem(spec, x, z, rot) {
   const bb = bAABB(I.type, 0, x, z, rot);
   if (evList().some((e) => (e.items || []).some((it) => it !== spec.it && boxOverlap(bAABB(EV_ITEMS[it.k].type, 0, it.x, it.z, it.rot, 0.3), bb)))) problems.push('That overlaps another event setup.');
   if (world.plans.some((p) => p.kind === 'bld' && boxOverlap(bAABB(p.type, p.tier || 0, p.x, p.z, p.rot, 0.3), bb))) problems.push('That overlaps a planned building.');
-  if (I.near && !evNear(ev.type, { x, z })) problems.push(`Put it within ${fmtFt(EV_NEAR * FT_PER_UNIT)} of ${EVENTS[ev.type].venue}, where the crowd will be.`);
+  if (I.near && !evNear(ev.type, { x, z })) problems.push(`Put it within ${fmtFt(EV_NEAR * FT_PER_UNIT)} of ${EVENTS[ev.type].venue}, inside the ring on the map, where the crowd will be.`);
   return { problems, treeSet: new Set(), bb, fs: v.fs, padY: null, grading: 0, tier: 0, build: I.rent, cost: I.rent, lotWarn: false };
 }
 // Start placing a setup for booking `id`: the building tool, with the setup's own checks and sheet.
@@ -24147,6 +24202,8 @@ function startEvItem(id, k) {
   if (!ev || !EV_ITEMS[k] || visiting || ev.days[0] <= state.day && state.phase !== 'closed') return;
   setTool('bld');
   draft.btype = EV_ITEMS[k].type; draft.btier = 0; draft.evItem = { id, k }; draft.rot = 0; draft.bpos = null; draft.info = null; draft.chain = []; draft.moving = null; clearGhost();
+  const v = EV_ITEMS[k].near && evVenue(ev.type);
+  if (v) flyTo(v.x, v.z); // straight to the action, with its ring
   renderSheet();
 }
 function placeEvItem() {
@@ -24172,9 +24229,10 @@ function evItemSheet() {
   const spec = draft.evItem, ev = evList().find((e) => e.id === spec.id), I = EV_ITEMS[spec.k], info = draft.info;
   if (!ev) return `<div class="sheet-title"><h3>${esc(I.name)}</h3><button class="x" data-action="exitTool" aria-label="Close">✕</button></div><p class="help">That event is no longer booked.</p>`;
   const n = ev.items.filter((it) => it.k === spec.k).length, full = n >= EV_MAX_ITEMS, short = info && info.cost > state.cash;
-  const help = full ? `That’s the most ${I.name.toLowerCase()}s one event can rent.` : !draft.bpos ? `${isCoarse ? 'Tap' : 'Click'} where it should go.${I.near ? ` Grandstands and stages count only within ${fmtFt(EV_NEAR * FT_PER_UNIT)} of ${EVENTS[ev.type].venue}.` : ''}` : info && info.problems.length ? '' : 'Adjust the angle, then place it.';
+  const help = full ? `That’s the most ${I.name.toLowerCase()}s one event can rent.` : !draft.bpos ? `${isCoarse ? 'Tap' : 'Click'} where it should go.${I.near ? ` Grandstands and stages count only inside the ring on the map, within ${fmtFt(EV_NEAR * FT_PER_UNIT)} of ${EVENTS[ev.type].venue}.` : ''}` : info && info.problems.length ? '' : 'Adjust the angle, then place it.';
   return `<div class="sheet-title"><span class="swatch" style="background:${hexOf(BTYPES[I.type].accent)}"></span><h3>${esc(I.name)} for the ${esc(EVENTS[ev.type].name.toLowerCase())}</h3><button class="x" data-action="exitTool" aria-label="Close" title="Close (Esc)">✕</button></div>
     <p class="help">${esc(I.blurb)} Rented for ${evWhen(ev)} for ${money(I.rent)}: it shows as a blueprint until then, goes up the morning of the event and comes down after it. No trees are cleared and no ground is leveled.</p>
+    ${I.near ? `<p class="help">${evWhere(ev.type)}</p>` : ''}
     ${help ? `<p class="help"><b>${help}</b></p>` : ''}
     ${rotationControls()}
     <div class="b-preview-result">${info ? problemsHtml(info.problems) : ''}
@@ -24278,7 +24336,7 @@ function eventSection() {
     const slot = eventSlot(k, evPick.sat), cost = evCost(k, evPick.size), short = state.cash < cost;
     const pct = Math.round((E.boost - 1) * EV_SIZES[evPick.size].crowd * noticeF(lead) * (1 + 0.1 * tradOf(k)) * 100);
     const need = Object.entries(E.needs[evPick.size]).map(([j, n]) => itemWord(j, n));
-    return `<div class="event"><div><b>${esc(E.name)}${tradOf(k) ? ` <small class="trad">${tradLabel(k)}</small>` : ''}</b><span>${esc(E.blurb)} About ${pct}% more guests${E.night ? ', and many more after dark' : ''}${E.week ? ', Monday to Friday' : E.weekend ? ', Saturday and Sunday' : ''}.${need.length ? ` Needs ${andList(need)}.` : ''}</span>${slot.days ? '' : `<span class="why">${esc(slot.why)}</span>`}</div>
+    return `<div class="event"><div><b>${esc(E.name)}${tradOf(k) ? ` <small class="trad">${tradLabel(k)}</small>` : ''}</b><span>${esc(E.blurb)} About ${pct}% more guests${E.night ? ', and many more after dark' : ''}${E.week ? ', Monday to Friday' : E.weekend ? ', Saturday and Sunday' : ''}.${need.length ? ` Needs ${andList(need)}.` : ''}${Object.keys(E.needs[evPick.size]).some((j) => EV_ITEMS[j].near) ? ` ${evWhere(k)}` : ''}</span>${slot.days ? '' : `<span class="why">${esc(slot.why)}</span>`}</div>
       <button class="btn secondary" data-action="bookEvent" data-v="${k}" ${slot.days && !short && !visiting ? '' : 'disabled'}>${money(cost)}</button></div>`;
   }).join('');
   return `<div class="field-label">Events</div>${booked}
@@ -24300,6 +24358,7 @@ function bookingCard(ev) {
   return `<div class="booking open">${head}
     <p class="help">Expect about ${pct}% more guests${E.night ? ', and many more after dark' : ''}, so make sure there’s parking, food and restrooms for them.${fc ? ` Forecast for the day: ${WX[fc.type].label.toLowerCase()}, ${tempF(fc.hi)}.` : ''}</p>
     <div class="field-label">Setup</div>
+    ${evHasNear(ev.type) ? `<p class="help">${evWhere(ev.type)} Grandstands and stages count within ${fmtFt(EV_NEAR * FT_PER_UNIT)} of it: the ring on the map. ${evVenue(ev.type) ? `<button class="link" data-action="evWhere" data-v="${ev.type}">Show it</button>` : ''}</p>` : ''}
     <p class="help">${miss.length ? `<b>Still needed: ${missWords(ev, miss)}.</b> Without it the event is marked down.` : Object.keys(E.needs[ev.size ?? 1]).length ? 'Everything it needs is in place.' : 'A local event needs no setup.'} Extra food trucks and toilets help with any crowd.</p>
     ${items ? `<ul class="llist ev-items">${items}</ul>` : ''}
     ${add ? `<div class="ev-add">${add}</div>` : ''}
@@ -31170,6 +31229,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.37.3', date: 'Dec 4, 2026', title: 'See where your event happens', small: true, items: [
+    'Events now say where the action is: which trail the race finishes on, where the parade ends, which run the pond is dug on, and which lodge counts as the base.',
+    'Placing a grandstand or stage takes you to the spot and shows a ring on the map: anything inside it counts. Open a booking in Events and tap Show it to see the ring any time.',
+  ] },
   { v: '4.37.2', date: 'Dec 3, 2026', title: 'Faster resorts with guest areas', small: true, items: [
     'Resorts with lots of guest areas and base lifts run much faster on busy days: guests now remember the walks across each area and the best way on from the base while they plan, instead of working them out again and again.',
     'Every big resort is a little quicker too. Guests still make exactly the same choices as before.',
@@ -33637,7 +33700,7 @@ function frame(now) {
   if (plantDirty) syncPlanted();
   updateLabels(); placeGuestTag();
   updateChips();
-  updateLandMarks();
+  updateLandMarks(); updateEvMarks();
   if (EDITOR) edTick(dt);
   updateLotMarks(); updateRoadMarks();
   updateHandles();

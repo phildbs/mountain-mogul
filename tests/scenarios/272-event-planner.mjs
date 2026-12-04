@@ -16,6 +16,12 @@ export default async function ({ browser, url }) {
   assert(Math.abs(await g.ev(`evExtra(state.events[0])`) - 0.25 * 1.8 * 0.8) < 1e-9, 'short notice draws a fifth less of the extra crowd');
   eq(await g.ev(`setupMissing(state.events[0])`), [['stage', 1], ['truck', 2]], 'a big-name parade needs a stage and two food trucks');
   assert(/Still needed: a stage by the bottom of the parade run and 2 food trucks/.test(await g.ev(`$('sheet').innerText`)), 'the panel says what it still needs');
+  // where the action is (Liam, Dec 3): named on the card, with a ring and a tag on the map
+  const where = await g.ev(`(() => { const T = torchTrail(); return { name: T.name, text: $('sheet').innerText, ring: evRingGroup.children.length }; })()`);
+  assert(where.text.includes(`The parade comes down ${where.name}`), `the card names the parade run: ${where.text.slice(0, 400)}`);
+  await g.wait(100);
+  eq(await g.ev(`[evRingGroup.children.length, $('evTags').textContent]`), [1, 'Parade ends here'], 'a ring and a tag round the action while the booking is open');
+  await g.click('[data-action=evWhere]'); await g.wait(100);
   // placing the setup: a stage near the parade run, two food trucks anywhere guests pass
   const spot = (k, r0 = 2, r1 = 30) => g.ev(`(() => { const v = evVenue('torch'); for (let r = ${r0}; r < ${r1}; r++) for (let a = 0; a < 24; a++) {
     const x = Math.round((v.x + Math.cos(a / 24 * 6.283) * r) * 2) / 2, z = Math.round((v.z + Math.sin(a / 24 * 6.283) * r) * 2) / 2;
@@ -23,6 +29,7 @@ export default async function ({ browser, url }) {
   const place = async (k, p) => {
     await g.ev(`(() => { startEvItem(state.events[0].id, '${k}'); draft.bpos = ${JSON.stringify(p)}; recomputeBldDraft(); renderSheet(); })()`);
     assert(/Rented for/.test(await g.ev(`$('sheet').innerText`)), `the ${k} sheet explains the rental`);
+    if (k === 'stage') eq(await g.ev(`(() => { updateEvMarks(); return [evRingGroup.children.length, /The parade comes down/.test($('sheet').innerText)]; })()`), [1, true], 'the ring and the spot show while placing a stage');
     await g.click('[data-action=build]'); await g.wait(100);
   };
   const far = await g.ev(`(() => { const v = evVenue('torch'); for (let r = 26; r < 60; r++) for (let a = 0; a < 24; a++) { const x = Math.round(v.x + Math.cos(a / 24 * 6.283) * r), z = Math.round(v.z + Math.sin(a / 24 * 6.283) * r); const p = evalEvItem({ id: state.events[0].id, k: 'stage' }, x, z, 0).problems; if (p.length === 1) return p[0]; } return null; })()`);
@@ -36,6 +43,9 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`state.tool`), 'bld', 'still placing');
   await g.click('[data-action=evDone]'); await g.wait(100);
   eq(await g.ev(`[state.tool, selected && selected.obj]`), ['explore', 'events'], 'back to Events');
+  await g.ev(`(() => { setTool('explore'); select(null); updateEvMarks(); })()`);
+  eq(await g.ev(`[evRingGroup.children.length, $('evTags').children.length]`), [0, 0], 'the ring goes when Events closes');
+  await g.ev(`openManage('events')`);
   // removing one pays its rent back; put it back
   await g.ev(`(() => { const c = state.cash; removeEvItem(state.events[0].id, 2); window.__back = state.cash - c; })()`);
   eq(await g.ev(`[window.__back, state.events[0].items.length]`), [3000, 2], 'a removed truck refunds its rent');
