@@ -5861,6 +5861,14 @@ function measureWidth(t) {
   for (const s of t.samples) { mx = Math.max(mx, s.hw); sum += s.hw; }
   t.hwMax = mx; t.hwAvg = sum / Math.max(1, t.samples.length);
 }
+// Every trail is built on one object shape (and every link on another), like guests: trails came from saves, the
+// builder and guest areas with their fields in different orders, 13 shapes on one resort, so the code that reads
+// them all the time (the look-ahead, skiing) found each field the slow way. vk and vn are the look-ahead's own
+// numbers, kept out of saves and copies.
+const TRAIL_FIELDS = 'id name pts width open sign groomed gn bumps machine sm lit litCost icy sinceSnow ws snowClosed feats virtual area lift glade gladeRisk gladeSevere samples hwAvg hwMax an len gr branches stops homes count crowd nat base snowOk surface mesh bridgeGroup fx fxPts fxSq fxGroup heatGeo baseCol from to joinIdx reachable drains returns labelEl smRanTonight link parent L pid lid'.split(' ');
+const shapeBody = (keys) => keys.map((k) => `this.${k} = undefined;`).join('\n') + "\nObject.defineProperty(this, 'vk', { value: 0, writable: true }); Object.defineProperty(this, 'vn', { value: null, writable: true });";
+const TrailShape = new Function(shapeBody(TRAIL_FIELDS));
+const trailShell = (o) => Object.assign(new TrailShape(), o);
 function addTrail(t) {
   if (!TRAIL_WIDTHS[t.width]) t.width = 'medium';
   if (t.ws && !validWs(t.ws)) t.ws = undefined;
@@ -7448,11 +7456,11 @@ function syncAreaLines() {
   areaSig = sig;
   for (const t of world.trails.filter((o) => o.virtual && !o.link)) removeTrail(t);
   for (const [A, L] of want) for (let k = 0; k < AREA_LINES; k++) {
-    addTrail({ id: -(A.id * 1000 + L.id * 10 + k), name: A.name, pts: areaLinePts(A, L, k), width: 'medium', open: true, sign: 0, virtual: true, area: A.id, lift: L.id });
+    addTrail(trailShell({ id: -(A.id * 1000 + L.id * 10 + k), name: A.name, pts: areaLinePts(A, L, k), width: 'medium', open: true, sign: 0, virtual: true, area: A.id, lift: L.id }));
   }
   for (const A of glades) {
     const lines = gladeLines(A);
-    lines.forEach((pts, k) => addTrail({ id: -(5e6 + A.id * 10 + k), name: A.name, pts, width: 'narrow', open: !A.closed, groomed: false, virtual: true, area: A.id, glade: A.id }));
+    lines.forEach((pts, k) => addTrail(trailShell({ id: -(5e6 + A.id * 10 + k), name: A.name, pts, width: 'narrow', open: !A.closed, groomed: false, virtual: true, area: A.id, glade: A.id })));
     const corridor = gladeCorridor(lines); // lines move when trails or lifts around the glade change
     if (corridor.size) clearTreeSet(corridor);
   }
@@ -7462,6 +7470,10 @@ function syncAreaLines() {
 // the top can drop onto the trail. Links take their name, rating, snow and open state from the trail.
 let linkSig = null;
 const LINK_KEYS = ['name', 'open', 'snowOk', 'lit', 'groomed', 'gn', 'surface', 'base', 'icy', 'sm', 'snowClosed'];
+// A link borrows those, and its sign, from its trail: read through its shape's prototype, so every link shares one shape.
+const LinkShape = new Function(shapeBody(TRAIL_FIELDS.filter((k) => k !== 'sign' && !LINK_KEYS.includes(k))));
+for (const k of LINK_KEYS) Object.defineProperty(LinkShape.prototype, k, { get() { return this.parent[k]; }, set() {}, enumerable: true });
+Object.defineProperty(LinkShape.prototype, 'sign', { get() { return trailSign(this.parent); }, set() {}, enumerable: true });
 function linkWants() {
   const out = [];
   for (const L of world.lifts) {
@@ -7499,10 +7511,8 @@ function syncLinks() {
   for (const t of have) removeTrail(t);
   for (const w of want) {
     const p = w.T.samples[w.i], st = w.top ? w.L.b : w.L.a;
-    const t = { id: -(1e9 + w.T.id * 1e5 + w.L.id * 2 + (w.top ? 1 : 0)), pts: w.top ? [{ x: st.x, z: st.z }, { x: p.x, z: p.z }] : [{ x: p.x, z: p.z }, { x: st.x, z: st.z }],
-      width: 'narrow', virtual: true, link: w.top ? 'top' : 'load', parent: w.T, L: w.L, pid: w.T.id, lid: w.L.id };
-    for (const k of LINK_KEYS) Object.defineProperty(t, k, { get: () => t.parent[k], set() {}, enumerable: true });
-    Object.defineProperty(t, 'sign', { get: () => trailSign(t.parent), set() {}, enumerable: true });
+    const t = Object.assign(new LinkShape(), { id: -(1e9 + w.T.id * 1e5 + w.L.id * 2 + (w.top ? 1 : 0)), pts: w.top ? [{ x: st.x, z: st.z }, { x: p.x, z: p.z }] : [{ x: p.x, z: p.z }, { x: st.x, z: st.z }],
+      width: 'narrow', virtual: true, link: w.top ? 'top' : 'load', parent: w.T, L: w.L, pid: w.T.id, lid: w.L.id });
     addTrail(t);
   }
 }
@@ -7869,7 +7879,7 @@ function commitTrail(info, pts, width) {
   if (info.earth) gradeAndRefresh(trailEarthwork(info.earth.ground, info.earth.target, info.hw, false));
   if (info.approach) gradeAndRefresh(bridgeEarthwork(info.approach.ground, info.hw, false));
   const ordered = info.reversed ? [...pts].reverse() : pts.slice();
-  const made = { id: world.nextId++, name: trailNameFor(info.samples, info.an.rating, width), pts: ordered.map((p) => ({ x: p.x, z: p.z })), width, open: true, sign: null };
+  const made = trailShell({ id: world.nextId++, name: trailNameFor(info.samples, info.an.rating, width), pts: ordered.map((p) => ({ x: p.x, z: p.z })), width, open: true, sign: null });
   addTrail(made);
   return made;
 }
@@ -10413,7 +10423,7 @@ function rebuildWorld(data) {
       addBuilding(bldFrom(B));
     }
     for (const p of data.plans || []) if (BTYPES[p.type] || p.kind !== 'bld') addPlan({ ...p }); // satellite lot blueprints are gone
-    for (const t of data.trails || []) addTrail({ ...t, pts: t.pts.map((p) => ({ x: p.x, z: p.z })) });
+    for (const t of data.trails || []) addTrail(trailShell({ ...t, pts: t.pts.map((p) => ({ x: p.x, z: p.z })) }));
     for (const a of data.areas || []) addArea({ ...a });
     for (const P of data.ponds || []) addPond({ ...P }); // the ground was dug when it was made, and saved with the terrain
     // lifts were laid out before their ponds were back: lay out again any that cross one, so cabins clear the water
@@ -13056,8 +13066,11 @@ function trailFit(T, g, idx = 0) {
 }
 // Route values are worked out thousands of times a game minute on a big resort, so their notes are kept under a
 // number (quick to make and look up) rather than a piece of text: each trail and lift gets a small number of its own.
-function vkOf(o) { // not enumerable: never saved or copied
-  return o.vk || Object.defineProperty(o, 'vk', { value: (vkOf.n = (vkOf.n || 0) + 1) }).vk;
+function vkOf(o) { // not enumerable: never saved or copied (a trail's shape has it already)
+  if (o.vk) return o.vk;
+  const n = (vkOf.n = (vkOf.n || 0) + 1);
+  if ('vk' in o) o.vk = n; else Object.defineProperty(o, 'vk', { value: n });
+  return n;
 }
 // A look's notes for a lift, or for a whole trail from its top, sit on the lift or trail itself, stamped with the
 // look's number (memo.gen): a look made about a thousand notes, and keeping them in its Map was most of the work.
@@ -13065,8 +13078,11 @@ function vkOf(o) { // not enumerable: never saved or copied
 let lookGen = 0;
 const lookOf = (memo) => memo.gen || (memo.gen = ++lookGen);
 const VN = 16; // depths noted on the object (a look goes 4 deep, plus a step or two to the base)
-function noteOf(o) { // not enumerable: never saved or copied
-  return o.vn || Object.defineProperty(o, 'vn', { value: { g: new Int32Array(VN), v: new Float64Array(VN) } }).vn;
+function noteOf(o) { // not enumerable: never saved or copied (a trail's shape has it already)
+  if (o.vn) return o.vn;
+  const n = { g: new Int32Array(VN), v: new Float64Array(VN) };
+  if ('vn' in o) o.vn = n; else Object.defineProperty(o, 'vn', { value: n });
+  return n;
 }
 function vTrail(T, idx, g, depth, memo) {
   let v, n = null, key = 0;
