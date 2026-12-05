@@ -13032,7 +13032,7 @@ const learningOpen = () => {
 };
 function trailFit(T, g, idx = 0) {
   if (T.link) return 0; // a few metres between a trail and a station: what counts is where it leads
-  const r = g.seen && g.seen[T.id] ? trailTrue(T) : trailSign(T); // once they've skied it, they know what it really is
+  const seen = g.seen[T.id] || 0, r = seen ? trailTrue(T) : trailSign(T); // once they've skied it, they know what it really is
   // The learning area: first-timers start there; other beginners warm up there now and then; everyone else skips it.
   if (T.virtual && !T.glade) {
     if (g.ab >= 2) return -14;
@@ -13050,7 +13050,6 @@ function trailFit(T, g, idx = 0) {
   if (T.fx && T.fx.length) v += g.fs ? Math.min(3.5, 0.6 * T.fxPts[g.ab]) : -Math.min(1.5, 0.3 * T.fx.length) * (0.3 + 0.7 * (T.fxSq || 0)); // park fans seek parks out; others would rather cruise, more so with no room to get past
   v -= (T.crowd || 0) * 2.5;
   if (g.first && g.learnLaps < 3 && !g.lessoned && publicLearning()) v -= 4; // not ready for real trails yet
-  const seen = g.seen[T.id] || 0;
   if (!seen) v += 1.3 * g.explore;
   else if (seen >= 2 && v > 2) v += 0.8;
   return v;
@@ -13060,12 +13059,21 @@ function trailFit(T, g, idx = 0) {
 function vkOf(o) { // not enumerable: never saved or copied
   return o.vk || Object.defineProperty(o, 'vk', { value: (vkOf.n = (vkOf.n || 0) + 1) }).vk;
 }
+// A look's notes for a lift, or for a whole trail from its top, sit on the lift or trail itself, stamped with the
+// look's number (memo.gen): a look made about a thousand notes, and keeping them in its Map was most of the work.
+// Each look's notes are made and read before the next look starts, so a stamp from another look is simply no note.
+let lookGen = 0;
+const lookOf = (memo) => memo.gen || (memo.gen = ++lookGen);
+const VN = 16; // depths noted on the object (a look goes 4 deep, plus a step or two to the base)
+function noteOf(o) { // not enumerable: never saved or copied
+  return o.vn || Object.defineProperty(o, 'vn', { value: { g: new Int32Array(VN), v: new Float64Array(VN) } }).vn;
+}
 function vTrail(T, idx, g, depth, memo) {
-  const key = (vkOf(T) * 65536 + idx) * 8 + depth;
-  if (memo.has(key)) return memo.get(key);
-  memo.set(key, -99);
-  const v = (runnable(T) ? trailFit(T, g, idx) : -60) + 0.85 * vRest(T, idx, g, depth, memo);
-  memo.set(key, v);
+  let v, n = null, key = 0;
+  if (idx === 0 && depth < VN) { const gen = lookOf(memo); n = noteOf(T); if (n.g[depth] === gen) return n.v[depth]; n.g[depth] = gen; n.v[depth] = -99; }
+  else { key = (vkOf(T) * 65536 + idx) * 8 + depth; v = memo.get(key); if (v !== undefined) return v; memo.set(key, -99); } // one look, not two: a value is never undefined
+  v = (runnable(T) ? trailFit(T, g, idx) : -60) + 0.85 * vRest(T, idx, g, depth, memo);
+  if (n) n.v[depth] = v; else memo.set(key, v);
   return v;
 }
 function vRest(T, idx, g, depth, memo) {
@@ -13088,9 +13096,15 @@ function vEnd(T, g, depth, memo) {
   return to.obj.fromBase ? vBase(g, depth + 1, memo, T.samples[T.samples.length - 1]) : vLift(to.obj, g, depth + 1, memo);
 }
 function vLift(L, g, depth, memo) {
-  const key = vkOf(L) * 524288 + depth;
-  if (memo.has(key)) return memo.get(key);
-  memo.set(key, -99);
+  const gen = lookOf(memo), n = noteOf(L);
+  if (depth >= VN) return vLiftNow(L, g, depth, memo); // never in practice
+  if (n.g[depth] === gen) return n.v[depth];
+  n.g[depth] = gen; n.v[depth] = -99;
+  const v = vLiftNow(L, g, depth, memo);
+  n.v[depth] = v;
+  return v;
+}
+function vLiftNow(L, g, depth, memo) {
   let v;
   if (!canRide(L, g)) v = canLoad(L) ? -50 : L.fromBase ? vBase(g, depth, memo, L.a) - 2 : -50;
   else if (g.leaving) v = L.fromBase ? vBase(g, depth, memo, L.a) - 7 : -6;
@@ -13105,7 +13119,6 @@ function vLift(L, g, depth, memo) {
       v += 0.85 * b;
     }
   }
-  memo.set(key, v);
   return v;
 }
 // The best way on from a lift's top (or a mid-station where riders get off).
@@ -25585,6 +25598,11 @@ const canSkipToLastCall = () => state.phase === 'open' && !visiting && apresOn()
 // page stays responsive, with the clock racing on a small card. Nothing changes but the waiting: the
 // day plays out exactly as it would have. A torchlight parade night stops at dusk for the show.
 let skipRun = null;
+// Browsers run a hidden tab's timers once a second at most (once a minute after a few minutes), so a skipped day all
+// but stopped while you looked at another tab. A message the page sends itself isn't held back: the day keeps going.
+const soonCh = new MessageChannel(); let soonFn = null;
+soonCh.port1.onmessage = () => { const f = soonFn; soonFn = null; if (f) f(); };
+const soon = (f) => { soonFn = f; soonCh.port2.postMessage(0); };
 function skipToReport() {
   if (state.phase !== 'open' || visiting || practice || skipRun) return;
   const parade = torchTonight() && state.time < TORCH.parade[0] - 5 ? TORCH.parade[0] - 5 : Infinity;
@@ -25610,7 +25628,7 @@ function skipToReport() {
     if (skipRun.stop) return done();
     if (state.time >= skipRun.stopAt) return done('The torchlight parade is about to start. Enjoy the show!');
     show();
-    setTimeout(tick, 0);
+    soon(tick);
   };
   show();
   setTimeout(tick, 30);
