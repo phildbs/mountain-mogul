@@ -5867,7 +5867,7 @@ function measureWidth(t) {
 // builder and guest areas with their fields in different orders, 13 shapes on one resort, so the code that reads
 // them all the time (the look-ahead, skiing) found each field the slow way. vk and vn are the look-ahead's own
 // numbers, kept out of saves and copies.
-const TRAIL_FIELDS = 'id name pts width open sign groomed gn bumps machine sm lit litCost icy sinceSnow ws snowClosed feats virtual area lift glade gladeRisk gladeSevere samples hwAvg hwMax an len gr branches stops homes count crowd nat base snowOk surface mesh bridgeGroup fx fxPts fxSq fxGroup heatGeo baseCol from to joinIdx reachable drains returns labelEl smRanTonight link parent L pid lid'.split(' ');
+const TRAIL_FIELDS = 'id name pts width open sign groomed gn bumps machine sm lit litCost icy sinceSnow ws snowClosed feats virtual area lift glade gladeRisk gladeSevere samples hwAvg hwMax an len gr branches stops homes count crowd nat base snowOk surface mesh bridgeGroup fx fxPts fxSq fxGroup heatGeo baseCol from to joinIdx reachable drains returns labelEl smRanTonight link parent L pid lid mate part'.split(' ');
 const shapeBody = (keys) => keys.map((k) => `this.${k} = undefined;`).join('\n') + "\nObject.defineProperty(this, 'vk', { value: 0, writable: true }); Object.defineProperty(this, 'vn', { value: null, writable: true });";
 const TrailShape = new Function(shapeBody(TRAIL_FIELDS));
 const trailShell = (o) => Object.assign(new TrailShape(), o);
@@ -5899,7 +5899,7 @@ const BARE_TINT = new THREE.Color(0x8a7a5e);
 const TRAFFIC_LO = new THREE.Color(0xffffff), TRAFFIC_MID = new THREE.Color(0xffc94d), TRAFFIC_HI = new THREE.Color(0xe8492f);
 function styleTrail(t) {
   if (t.virtual) { t.mesh.visible = false; return; } // lines inside a learning area aren't drawn
-  const sel = selected && selected.obj === t;
+  const sel = trailSel(t);
   if (overlay.traffic === 'now' && state.phase === 'open' && t.open) t.mesh.material.color.copy(trafficCol(clamp(t.crowd || 0, 0, 2), new THREE.Color()));
   else t.mesh.material.color.set(t.open ? 0xffffff : 0xc4cad4);
   if (overlay.traffic === 'day') prepHeat();
@@ -8080,10 +8080,89 @@ function moveTrailDraft() {
    history and stats) and flows into the lower one, so skiers carry on as before. Each part keeps the snow, grooming,
    lights, snowmaking and park features it had. Free: it's only new signs. */
 const SPLIT_MIN = 16; // samples (8 units) each part keeps at least: the shortest trail you can build
+// The two parts stay one trail to the player (James, Dec 7: "keep it under one trail"): one name, one label, one row
+// and one panel with Top / Bottom / Both, while the sim sees two trails as before. t.mate is the other part's id and
+// t.part 'up' or 'lo'.
+const mateOf = (t) => { const m = t && t.mate != null ? trailById(t.mate) : null; return m && m.mate === t.id && !m.virtual ? m : null; };
+const partsOf = (t) => { const m = mateOf(t); return !m ? [t] : t.part === 'lo' ? [m, t] : [t, m]; };
+const headOf = (t) => partsOf(t)[0];
+const isLower = (t) => t.part === 'lo' && !!mateOf(t);
+const partName = (t) => (mateOf(t) ? `${t.name} (${t.part === 'lo' ? 'bottom' : 'top'})` : t.name);
+const trailSel = (t) => !!(selected && selected.kind === 'trail' && selected.obj && (selected.obj === t || mateOf(selected.obj) === t));
+function fixMates() { for (const t of realTrails()) if (t.mate != null && !mateOf(t)) { t.mate = undefined; t.part = undefined; } }
+// Which parts are open: 'both', 'up', 'lo' or 'none'.
+function pairOpen(t) { const [u, l] = partsOf(t); return u.open && l.open ? 'both' : u.open ? 'up' : l.open ? 'lo' : 'none'; }
+function setPairOpen(t, v) {
+  const [u, l] = partsOf(t);
+  for (const [P, on] of [[u, v === 'both' || v === 'up'], [l, v === 'both' || v === 'lo']]) { P.open = on; P.snowClosed = undefined; styleTrail(P); }
+  labelsDirty = true; renderSheet(); scheduleSave();
+}
+const PAIR_WORD = { both: 'Open', up: 'Top only', lo: 'Bottom only', none: 'Closed' };
+let pairTab = 'up';
+// The part buttons carry data-part, so the trail's own snow, lights and park sections act on that part.
+const forPart = (html, P) => html.replace(/data-action="/g, `data-part="${P.id}" data-action="`);
+function pairSheet(t) {
+  const [u, l] = partsOf(t), P = pairTab === 'lo' ? l : u, sign = Math.max(trailSign(u), trailSign(l)), po = pairOpen(t);
+  const len = u.an.len + l.an.len, vert = u.an.vert + l.an.vert;
+  const notes = [];
+  for (const Q of [u, l]) {
+    if (!Q.reachable && Q.open) notes.push(`Guests can’t reach the ${Q === u ? 'top' : 'bottom'} yet.`);
+    if (!Q.returns && Q.open) notes.push(`The ${Q === u ? 'top' : 'bottom'} doesn’t lead back to the base area.`);
+  }
+  if (po === 'up' && !u.branches.some((b) => b !== l && runnable(b.trail)) && !(u.to && u.to.kind !== 'trail')) notes.push('With the bottom closed and no other way off the top, skiers keep away from it.');
+  if (po === 'lo' && l.from && l.from.kind === 'trail' && l.from.obj === u && !world.trails.some((o) => o !== u && o.to && o.to.kind === 'trail' && o.to.obj === l)) notes.push('With the top closed, skiers can only get onto the bottom from another trail or lift that leads to it.');
+  const part = (Q, w) => `<p class="conn"><b>${w}</b> · ${fmtFt(trailLenFt(Q.an))} · ${inch(Q.base || 0)} base${Q.snowOk === false ? ' · <span class="neg">not enough snow</span>' : ''}${Q.sm && Q.sm.on ? ` · snow guns ${SM_WORD[Q.sm.mode]}` : ''}${Q.lit ? ' · lit' : ''}</p>`;
+  return `<div class="sheet-title"><span class="rsym big">${ratingSymbol(sign, 18)}</span>
+      <input class="name" id="nameInput" value="${esc(u.name)}" maxlength="28" aria-label="Trail name">${NAME_DICE}
+      <button class="x" data-action="close" aria-label="Close">✕</button></div>
+    <div class="status"><span class="pill ${po === 'both' ? 'on' : po === 'none' ? 'off' : 'warn'}">${PAIR_WORD[po]}</span><span class="muted">Split in two: top and bottom</span></div>
+    <div class="seg" role="group" aria-label="Which part is open">${[['both', 'Both'], ['up', 'Top'], ['lo', 'Bottom'], ['none', 'Closed']].map(([k, w]) => `<button data-action="pairOpen" data-v="${k}" aria-pressed="${po === k}">${w}</button>`).join('')}</div>
+    <dl class="kv"><div><dt>Length</dt><dd>${fmtFt(Math.round(len * FT_PER_UNIT / 10) * 10)}</dd></div><div><dt>Vertical</dt><dd>${fmtFt(Math.round(vert * FT_PER_UNIT / 10) * 10)}</dd></div>
+      <div><dt>Steepest</dt><dd>${Math.round(Math.max(u.an.maxGrade, l.an.maxGrade) * 100)}%</dd></div><div><dt>Terrain</dt><dd><span class="rsym">${ratingSymbol(Math.max(u.an.rating, l.an.rating))} ${RATINGS[Math.max(u.an.rating, l.an.rating)].name}</span></dd></div></dl>
+    ${part(u, 'Top')}${part(l, 'Bottom')}
+    ${state.phase === 'open' && today ? `<p class="conn"><b>${guests.filter((g) => g.st === 'ski' && (g.T === u || g.T === l)).length * AGENT}</b> skiing now · <b>${((today.trailRuns[u.id] || 0) + (today.trailRuns[l.id] || 0)) * AGENT}</b> runs so far</p>` : ''}
+    ${notes.length ? `<ul class="problems soft">${notes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    <div class="field-label">Signed as</div>
+    <div class="seg" role="group" aria-label="Trail sign">${RATINGS.map((r, i) => `<button data-action="sign" data-v="${i}" aria-pressed="${sign === i}" aria-label="${r.name}" title="${r.name}">${ratingSymbol(i)}</button>`).join('')}</div>
+    <div class="field-label">Snow, grooming and lights</div>
+    <div class="seg" role="group" aria-label="Which part to set"><button data-action="pairTab" data-v="up" aria-pressed="${P === u}">Top</button><button data-action="pairTab" data-v="lo" aria-pressed="${P === l}">Bottom</button></div>
+    ${!visiting && (u.sm && u.sm.on) !== (l.sm && l.sm.on) && !scnNo('snow') ? `<p class="help">Snow guns on the ${u.sm && u.sm.on ? 'top' : 'bottom'} only. Add them to the other part to make snow on both.</p>` : ''}
+    ${forPart(trailSnowSection(P), P)}
+    ${forPart(trailNightSection(P), P)}
+    ${forPart(trailParkSection(P), P)}
+    ${visiting ? '' : overnightOk() ? `<p class="help">To change its route or width, join it back into one trail first.</p><div class="row"><button class="btn secondary" data-action="pairJoin">Join back into one trail${joinCost(t) ? ` · ${money(joinCost(t))}` : ''}</button></div>` : '<p class="help">Its route and width change overnight, once it’s joined back into one trail.</p>'}
+    ${state.phase !== 'closed' || visiting ? '' : removeBlock('trail', 'Removing this trail (top and bottom) won’t regrow its trees or refund its cost.')}`;
+}
+// Joining back: one part's snowmaking or lights spread to the whole trail, so the other part's share is paid then.
+function joinCost(t) {
+  const [u, l] = partsOf(t); let c = 0;
+  if (!!(u.sm && u.sm.on) !== !!(l.sm && l.sm.on)) c += snowmakingCost(u.sm && u.sm.on ? l : u);
+  if (!!u.lit !== !!l.lit) c += lightCost(u.lit ? l : u);
+  return c;
+}
+function joinTrail(t) {
+  const [u, l] = partsOf(t); if (u === l) return null;
+  const Lu = u.len, Ll = l.len, L0 = Lu + Ll;
+  // stations along the whole trail, read off each part's samples
+  let ws;
+  if (u.ws || l.ws) {
+    const m = clamp(Math.round(((u.ws ? u.ws.length - 1 : 2) + (l.ws ? l.ws.length - 1 : 2))), 1, 23);
+    ws = Array.from({ length: m + 1 }, (_, k) => { const d = k / m * L0, P = d <= Lu ? u : l, x = d <= Lu ? d : d - Lu; return Math.round(sampleHW(P, P.samples[clamp(Math.round(x / 0.5), 0, P.samples.length - 1)]) * 100) / 100; });
+  }
+  const feats = [...(u.feats || []).map((f) => ({ ...f, at: f.at * Lu / L0 })), ...(l.feats || []).map((f) => ({ ...f, at: (Lu + f.at * Ll) / L0 }))];
+  const sm = u.sm && u.sm.on ? u.sm : l.sm && l.sm.on ? l.sm : u.sm;
+  const lit = !!(u.lit || l.lit), litCost = lit ? (u.lit ? u.litCost || lightCost(u) : lightCost(u)) + (l.lit ? l.litCost || lightCost(l) : lightCost(l)) : undefined;
+  removeTrail(l); removeTrail(u);
+  Object.assign(u, { pts: [...u.pts, ...l.pts.slice(1)].map((p) => ({ x: p.x, z: p.z })), ws, feats, sm, lit, litCost, mate: undefined, part: undefined,
+    open: u.open || l.open, groomed: u.groomed || l.groomed, machine: Math.min(u.machine || 0, l.machine || 0), icy: u.icy || l.icy, snowClosed: undefined });
+  addTrail(u);
+  if (u.feats.length) { for (const f of u.feats) f.at = clamp(f.at * L0 / u.len, 0, 1); buildFeats(u); }
+  return u;
+}
 let splitPick = null; // { t, i }: the trail being split and the sample it's cut at
 const splitMark = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.35, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff6a2b, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }));
 splitMark.renderOrder = 12; splitMark.visible = false; scene.add(splitMark);
-const canSplit = (t) => !!t && !t.virtual && !t.link && t.samples.length > SPLIT_MIN * 2 + 1;
+const canSplit = (t) => !!t && !t.virtual && !t.link && !mateOf(t) && t.samples.length > SPLIT_MIN * 2 + 1;
 function splitProblem(t, i) {
   const c = t.samples[i];
   if (world.plans.some((p) => p.trail === t.id)) return 'A blueprint is planned on this trail. Build or cancel it first (Plans).';
@@ -8123,17 +8202,12 @@ function setSplitAt(i) {
   splitPick.i = clamp(Math.round(i), SPLIT_MIN, n - 1 - SPLIT_MIN);
   showSplitMark();
 }
-const splitNames = (name) => {
-  const base = name.replace(/^(Upper|Lower) /, ''), used = new Set(realTrails().map((o) => o.name));
-  const free = (n) => { n = n.slice(0, 28); if (!used.has(n) || n === name) return n; for (let k = 2; ; k++) { const m = `${n.slice(0, 25)} ${k}`; if (!used.has(m)) return m; } };
-  return [free(`Upper ${base}`), free(`Lower ${base}`)];
-};
 function splitSheet(t) {
-  const n = t.samples.length, i = splitPick.i, why = splitProblem(t, i), [up, lo] = splitNames(t.name);
+  const n = t.samples.length, i = splitPick.i, why = splitProblem(t, i), up = 'Top', lo = 'Bottom';
   const part = (a, b) => analyzeTrail(t.samples.slice(a, b + 1));
   const A = part(0, i), B = part(i, n - 1);
   return `<div class="field-label">Split ${esc(t.name)}</div>
-    <p class="help">Cut it in two, so the upper and lower parts open and close on their own. Drag the slider, or tap the trail on the map. Skiers on the upper part carry on down the lower one as before. Each part keeps its snow, grooming, lights and snowmaking. Free.</p>
+    <p class="help">Cut it in two, so you can open the top or the bottom on its own, and make snow or light either part. It stays one trail on the map and in your lists. Drag the slider, or tap the trail on the map. Free.</p>
     <input type="range" class="split-range" data-split="range" min="${SPLIT_MIN}" max="${n - 1 - SPLIT_MIN}" step="1" value="${i}" aria-label="Where to split the trail">
     <div class="split-parts"><p class="conn"><span class="rsym">${ratingSymbol(A.rating)}</span> <b>${esc(up)}</b> · ${fmtFt(trailLenFt(A))}</p>
     <p class="conn"><span class="rsym">${ratingSymbol(B.rating)}</span> <b>${esc(lo)}</b> · ${fmtFt(trailLenFt(B))}</p>
@@ -8156,13 +8230,13 @@ function splitTrail(t, i) {
     return Array.from({ length: m + 1 }, (_, k) => Math.round(sampleHW(t, S[Math.round(a + (b - a) * k / m)]) * 100) / 100);
   };
   const feats = (t.feats || []).map((f) => ({ ...f, sc: f.at * L0 }));
-  const [upName, loName] = splitNames(t.name);
+  const upName = t.name, loName = t.name; // one trail to the player: the parts share its name
   const keep = { width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn, bumps: t.bumps, machine: t.machine, icy: t.icy, sinceSnow: t.sinceSnow, snowClosed: t.snowClosed, lit: t.lit };
-  const lower = trailShell({ ...keep, id: world.nextId++, name: loName, pts: loPts, ws: wsOf(i, n - 1), sm: t.sm ? { ...t.sm } : undefined,
+  const lower = trailShell({ ...keep, id: world.nextId++, name: loName, pts: loPts, mate: t.id, part: 'lo', ws: wsOf(i, n - 1), sm: t.sm ? { ...t.sm } : undefined,
     litCost: t.litCost ? Math.round(t.litCost * (L0 - u) / L0) : undefined,
     feats: feats.filter((f) => f.sc > u).map(({ sc, ...f }) => ({ ...f, at: (sc - u) / Math.max(1, L0 - u) })) });
   removeTrail(t);
-  Object.assign(t, { name: upName, pts: upPts, ws: wsOf(0, i), litCost: t.litCost ? t.litCost - (lower.litCost || 0) : t.litCost,
+  Object.assign(t, { name: upName, mate: lower.id, part: 'up', pts: upPts, ws: wsOf(0, i), litCost: t.litCost ? t.litCost - (lower.litCost || 0) : t.litCost,
     feats: feats.filter((f) => f.sc <= u).map(({ sc, ...f }) => ({ ...f, at: sc / Math.max(1, u) })) });
   addTrail(t); addTrail(lower);
   // the new parts' lengths differ a little from the cut: put the features back where they stood
@@ -8839,8 +8913,8 @@ function select(feat) {
   if (!feat || !prev || feat.obj !== prev.obj) liftUpFor = null; // the upgrade choices close with the panel
   if (splitPick && (!feat || feat.obj !== splitPick.t)) endSplit();
   selected = feat;
-  if (prev && prev.kind === 'trail' && world.trails.includes(prev.obj)) styleTrail(prev.obj);
-  if (feat && feat.kind === 'trail') styleTrail(feat.obj);
+  if (prev && prev.kind === 'trail' && world.trails.includes(prev.obj)) for (const P of partsOf(prev.obj)) styleTrail(P);
+  if (feat && feat.kind === 'trail') { for (const P of partsOf(feat.obj)) styleTrail(P); if (mateOf(feat.obj) && (!prev || !partsOf(feat.obj).includes(prev.obj))) pairTab = isLower(feat.obj) ? 'lo' : 'up'; }
   for (const a of world.areas) styleArea(a);
   sheetConfirm = false;
   renderSheet();
@@ -9400,6 +9474,7 @@ function areaSheet(A) {
 }
 function trailSheet(t) {
   const an = t.an, sign = trailSign(t);
+  if (mateOf(t) && !(splitPick && splitPick.t === t)) return pairSheet(t);
   if (splitPick && splitPick.t === t) return `<div class="sheet-title"><span class="rsym big">${ratingSymbol(sign, 18)}</span><b class="name">${esc(t.name)}</b><button class="x" data-action="close" aria-label="Close">✕</button></div>${splitSheet(t)}`;
   const from = describeConn(t.from, 'start'), to = describeConn(t.to, 'end');
   const notes = [];
@@ -9515,7 +9590,8 @@ sheet.addEventListener('click', (e) => {
 function sheetAct(b) {
   const a = b.dataset.action;
   if (visiting && !['close', 'board', 'boardMt', 'visit', 'manage', 'goTo', 'listFilter', 'listSort', 'bldSort', 'bldGroup', 'profitType', 'profitMap'].includes(a)) return; // visits are read only (a match's past reports can be read, and a spectator picks whose resort to follow)
-  const obj = selected && selected.obj;
+  let obj = selected && selected.obj;
+  if (b.dataset.part && obj && selected.kind === 'trail') { const P = trailById(+b.dataset.part); if (P && partsOf(obj).includes(P)) obj = P; } // one part of a split trail
   if (a === 'width') { draft.width = b.dataset.v; draft.ws = null; draft.dirty = true; renderSheet(); }
   else if (a === 'liftType') { draft.liftType = b.dataset.v; draft.dirty = true; renderSheet(); }
   else if (a === 'gradeTrail') { draft.grade = !draft.grade; draft.dirty = true; renderSheet(); }
@@ -9531,6 +9607,15 @@ function sheetAct(b) {
   else if (a === 'liftMoveReset' && draft.movingLift) { const L = draft.movingLift; draft.pts = [{ x: L.a.x, z: L.a.z }, { x: L.b.x, z: L.b.z }]; draft.dirty = true; syncHandles(); }
   else if (a === 'moveTrail' && obj) startTrailMove(obj);
   else if (a === 'splitTrail' && obj) startSplit(obj);
+  else if (a === 'pairOpen' && obj && mateOf(obj)) setPairOpen(obj, b.dataset.v);
+  else if (a === 'pairTab') { pairTab = b.dataset.v === 'lo' ? 'lo' : 'up'; renderSheet(); }
+  else if (a === 'pairJoin' && obj && mateOf(obj)) {
+    const c = joinCost(obj);
+    if (!overnightOk() || visiting || state.cash < c) { if (state.cash < c) toast(`Joining it back costs ${money(c)} for the other part’s ${c ? 'equipment' : ''}.`, true); return; }
+    pushUndo(`joining ${obj.name}`);
+    state.cash -= c; const t = joinTrail(obj); computeNetwork(); syncLabels(); updateCash(true); scheduleSave(); select({ kind: 'trail', obj: t }); renderSheet();
+    toast(`${t.name} is one trail again${c ? ` · −${money(c)}` : ''}.`);
+  }
   else if (a === 'splitCancel') { endSplit(); renderSheet(); }
   else if (a === 'splitGo' && splitPick && splitPick.t === obj) {
     const t = obj, i = splitPick.i;
@@ -9538,7 +9623,8 @@ function sheetAct(b) {
     pushUndo(`splitting ${t.name}`);
     const was = t.name, lower = splitTrail(t, i); endSplit();
     computeNetwork(); syncLabels(); labelsDirty = true; scheduleSave(); renderSheet();
-    toast(`Split ${was} into ${t.name} and ${lower.name}. Open or close each one from its panel or the Trails list.`);
+    pairTab = 'up'; void lower;
+    toast(`Split ${was} in two. Open the top or the bottom on its own, and set snow and lights for each, from its panel.`);
   }
   else if (a === 'shapeTrail' && obj) startShape(obj);
   else if (a === 'reshapePlan' && obj && obj.kind === 'shape') { const t = world.trails.find((o) => o.id === obj.trail); if (t) startShape(t); }
@@ -9737,7 +9823,7 @@ function sheetAct(b) {
     const p = world.plans.find((o) => o.id === +b.dataset.id);
     if (p) { const c = p.kind === 'trail' || p.kind === 'shape' ? p.samples[Math.floor(p.samples.length / 2)] : p.kind === 'lift' ? { x: (p.a.x + p.b.x) / 2, z: (p.a.z + p.b.z) / 2 } : p; flyTo(c.x, c.z); select({ kind: 'plan', obj: p }); listBack = 'plans'; renderSheet(); }
   }
-  else if (a === 'rerollName' && obj && ['trail', 'lift', 'bld', 'area'].includes(selected.kind)) { obj.name = suggestName(selected.kind, obj); labelsDirty = true; renderSheet(); scheduleSave(); }
+  else if (a === 'rerollName' && obj && ['trail', 'lift', 'bld', 'area'].includes(selected.kind)) { obj.name = suggestName(selected.kind, obj); if (selected.kind === 'trail' && mateOf(obj)) mateOf(obj).name = obj.name; labelsDirty = true; renderSheet(); scheduleSave(); }
   else if (a === 'hubGoals') { select(null); openGoals(); }
   else if (a === 'hubBoard') { select(null); openCommunity('board'); }
   else if (a === 'saveBlueprint') { planMode = true; try { buildDraft(); } finally { planMode = false; } }
@@ -9812,14 +9898,14 @@ function sheetAct(b) {
   else if (a === 'liftSort') { const o = ['name', 'rides', 'wait', 'status']; listView.lifts.sort = o[(o.indexOf(listView.lifts.sort) + 1) % o.length]; renderSheet(); }
   else if (a === 'trailKind') { listView.trails.ski = b.dataset.v === 'ski'; renderSheet(); }
   else if (a === 'listSort') { const o = ['status', 'popular', 'name', 'rating', 'depth']; listView.trails.sort = o[(o.indexOf(listView.trails.sort) + 1) % o.length]; renderSheet(); }
-  else if (a === 'qOpen') { const t = trailById(+b.dataset.id); if (t) setOpen('trail', t, !t.open); }
+  else if (a === 'qOpen') { const t = trailById(+b.dataset.id); if (t && mateOf(t)) setPairOpen(t, partsOf(t).some((P) => P.open) ? 'none' : 'both'); else if (t) setOpen('trail', t, !t.open); }
   else if (a === 'qGlade') { const A = areaById(+b.dataset.id); if (isGlade(A)) { pushUndo(A.closed ? 'opening a glade' : 'closing a glade'); A.closed = !A.closed; A.snowClosed = undefined; computeNetwork(); labelsDirty = true; scheduleSave(); renderSheet(); } }
   else if (a === 'bulkOpen') { const k = b.dataset.v, shown = listedItems(); setItemsOpen(k === 'bad' ? toCloseBad() : k === 'good' ? toReopen() : k === 'open' ? shown.filter((it) => !itemOpen(it)) : shown.filter(itemOpen), k === 'good' || k === 'open', k === 'bad'); }
   else if (a === 'qLift') { const L = liftById(+b.dataset.id); if (L) setOpen('lift', L, !L.open); }
   else if (a === 'fleetPlace') { const G = giftGarage(); if (G) pickBuilding('garage', G.tier); }
   else if (a === 'groomOrder') { state.groomOrder = b.dataset.v === 'busy' ? 'busy' : 'easy'; renderSheet(); scheduleSave(); }
-  else if (a === 'qGroom') { const t = trailById(+b.dataset.id); if (t) { t.groomed = !t.groomed; updateTrailSnow(t, todayWx()); renderSheet(); scheduleSave(); } }
-  else if (a === 'qSm') { const t = trailById(+b.dataset.id); if (t && t.sm) { t.sm.mode = SM_NEXT[t.sm.mode] || 'auto'; renderSheet(); scheduleSave(); } }
+  else if (a === 'qGroom') { const t = trailById(+b.dataset.id); if (t) { const v = !t.groomed; for (const P of partsOf(t)) { P.groomed = v; updateTrailSnow(P, todayWx()); } renderSheet(); scheduleSave(); } }
+  else if (a === 'qSm') { const t = trailById(+b.dataset.id), Ps = t ? partsOf(t).filter((P) => P.sm && P.sm.on) : []; if (Ps.length) { const v = SM_NEXT[Ps[0].sm.mode] || 'auto'; for (const P of Ps) P.sm.mode = v; renderSheet(); scheduleSave(); } }
   else if (a === 'bulkGroom') { for (const t of realTrails()) { t.groomed = b.dataset.v === '1'; updateTrailSnow(t, todayWx()); } renderSheet(); scheduleSave(); toast(b.dataset.v === '1' ? 'Every trail will be groomed tonight.' : 'Grooming stopped on every trail.'); }
   else if (a === 'bulkSmTarget') { const ts = smGroup(+b.dataset.r); if (ts.length) { const v = clamp(smTargetOf(ts) + +b.dataset.d, 12, 96); for (const t of ts) t.sm.target = v; renderSheet(); scheduleSave(); } }
   else if (a === 'smAll' || a === 'smHubs') {
@@ -9831,13 +9917,13 @@ function sheetAct(b) {
   else if (a === 'matchWho') openCreator(b.dataset.uid); // a rival's profile, from the standings
   else if (a === 'pastReport') { const h = (state.history || [])[+b.dataset.i]; if (h) showReport(h, true); } else if (a === 'sign' && obj) {
     const v = +b.dataset.v;
-    obj.sign = v === obj.an.rating ? null : v;
-    refreshTrailMesh(obj); labelsDirty = true; renderSheet(); scheduleSave();
+    for (const P of selected.kind === 'trail' ? partsOf(obj) : [obj]) { P.sign = v === P.an.rating ? null : v; refreshTrailMesh(P); } // a split trail is signed as one
+    labelsDirty = true; renderSheet(); scheduleSave();
   } else if (a === 'remove') { sheetConfirm = true; renderSheet(); }
   else if (a === 'removeNo') { sheetConfirm = false; renderSheet(); }
   else if (a === 'removeYes' && obj) {
     pushUndo(`removing ${obj.name}`);
-    if (selected.kind === 'trail') removeTrail(obj);
+    if (selected.kind === 'trail') { const m = mateOf(obj); removeTrail(obj); if (m) removeTrail(m); }
     else if (selected.kind === 'area') { state.cash += Math.round((obj.cost || 0) * 0.25); removeArea(obj); computeNetwork(); updateCash(true); }
     else if (selected.kind === 'pond') removePond(obj, true);
     else if (selected.kind === 'bld') { state.cash += Math.round((obj.spent || 0) * 0.25); if (obj.type === 'garage') returnGift(obj); removeBuilding(obj); updateCash(true); }
@@ -9858,7 +9944,7 @@ function suggestName(kind, o) {
 sheet.addEventListener('change', (e) => {
   if (e.target.id !== 'nameInput' || !selected) return;
   const v = e.target.value.trim().slice(0, 28);
-  if (v) { selected.obj.name = v; labelsDirty = true; renderSheet(); scheduleSave(); }
+  if (v) { selected.obj.name = v; if (selected.kind === 'trail' && mateOf(selected.obj)) mateOf(selected.obj).name = v; labelsDirty = true; renderSheet(); scheduleSave(); }
 });
 sheet.addEventListener('focusout', () => setTimeout(() => renderSheet(), 0));
 sheet.addEventListener('keydown', (e) => {
@@ -10186,6 +10272,15 @@ function lotCenter() {
   for (const s of main) { x += s.x; z += s.z; }
   return { x: x / main.length, z: z / main.length };
 }
+// A split trail's label, on its top part: one name, which part is open, and everyone skiing either part.
+function pairLabel(t, open) {
+  if (isLower(t)) return;
+  const [u, l] = partsOf(t), po = pairOpen(t), n = open ? ((u.count || 0) + (l.count || 0)) * AGENT : 0, bare = [u, l].filter((P) => P.open && P.snowOk === false).length;
+  setLabel(t.labelEl, `${ratingSymbol(Math.max(trailSign(u), trailSign(l)), 12)}<span>${esc(t.name)}</span>${po === 'none' ? '<em>Closed</em>' : po !== 'both' ? `<em>${PAIR_WORD[po]}</em>` : state.summer ? '' : bare ? '<em>Needs snow</em>' : nightNow() && !(u.lit || l.lit) ? '<em>Dark</em>' : open ? `<span class="cnt"><b>${n}</b> skiing</span>` : ''}`);
+  t.labelEl.classList.toggle('sel', trailSel(t));
+  t.labelEl.classList.toggle('off', po === 'none' || bare === 2);
+  t.labelEl._prio = 1;
+}
 function updateLabels() {
   const open = state.phase === 'open';
   const show = state.started && (cam.viewH < 150 || open);
@@ -10193,6 +10288,7 @@ function updateLabels() {
     labelsDirty = false;
     for (const t of realTrails()) {
       if (!t.labelEl) continue; // just built: its label comes with the next sync
+      if (mateOf(t)) { pairLabel(t, open); continue; }
       const n = open ? (t.count || 0) * AGENT : 0;
       setLabel(t.labelEl, `${ratingSymbol(trailSign(t), 12)}<span>${esc(t.name)}</span>${!t.open ? '<em>Closed</em>' : state.summer ? '' : t.snowOk === false ? '<em>Needs snow</em>' : nightNow() && !t.lit ? '<em>Dark</em>' : open ? `<span class="cnt"><b>${n}</b> skiing</span>` : ''}`);
       t.labelEl.classList.toggle('sel', !!(selected && selected.obj === t));
@@ -10273,7 +10369,7 @@ function updateLabels() {
   }
   for (const t of realTrails()) {
     const s = t.samples[Math.floor(t.samples.length * 0.3)];
-    placeLabel(t.labelEl, s.x, heightAt(s.x, s.z) + 0.6, s.z, (show && labelsOn.trail) || (selected && selected.obj === t));
+    placeLabel(t.labelEl, s.x, heightAt(s.x, s.z) + 0.6, s.z, !isLower(t) && ((show && labelsOn.trail) || trailSel(t)));
   }
   for (const L of world.lifts) {
     const mx = lerp(L.a.x, L.b.x, 0.55), mz = lerp(L.a.z, L.b.z, 0.55);
@@ -10522,7 +10618,7 @@ function bldFrom(b) {
 function serializeWorld() {
   return {
     nextId: world.nextId,
-    trails: realTrails().map((t) => ({ id: t.id, name: t.name, pts: t.pts, width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn == null ? undefined : t.gn, bumps: t.bumps ? Math.round(t.bumps * 100) / 100 : undefined, machine: t.machine, sm: t.sm, lit: t.lit, litCost: t.litCost, icy: t.icy, sinceSnow: t.sinceSnow, ws: t.ws || undefined, snowClosed: t.snowClosed || undefined, feats: t.feats && t.feats.length ? t.feats.map((f) => ({ id: f.id, type: f.type, at: f.at, off: f.off, rm: f.rm || undefined })) : undefined })),
+    trails: realTrails().map((t) => ({ id: t.id, name: t.name, pts: t.pts, width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn == null ? undefined : t.gn, bumps: t.bumps ? Math.round(t.bumps * 100) / 100 : undefined, machine: t.machine, sm: t.sm, lit: t.lit, litCost: t.litCost, icy: t.icy, sinceSnow: t.sinceSnow, ws: t.ws || undefined, snowClosed: t.snowClosed || undefined, mate: t.mate || undefined, part: t.part || undefined, feats: t.feats && t.feats.length ? t.feats.map((f) => ({ id: f.id, type: f.type, at: f.at, off: f.off, rm: f.rm || undefined })) : undefined })),
     lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, learn: L.learn || undefined, lane: L.lane || undefined, lessons: L.lessons || undefined })),
     buildings: world.buildings.filter((B) => !B.temp).map((B) => ({ ...bldCore(B), bare: B.bare || undefined, hue: B.hue || undefined, pts: B.pts || undefined, cats: B.cats || undefined, free: B.free || undefined, patrollers: B.type === 'patrol' ? patrolSize(B) : undefined, style: B.style || undefined, sold: B.sold || undefined, sales: B.sales || undefined, road: B.road || undefined, keep: B.keep || undefined, wear: B.wear ? Math.round(B.wear * 1000) / 1000 : undefined, crewOff: B.crewOff || undefined, instr: B.type === 'school' && Number.isFinite(B.instr) ? B.instr : undefined })),
     areas: world.areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind, cells: a.cells, cost: a.cost, sm: a.sm, fenced: a.fenced || undefined, noFence: a.noFence && a.noFence.length ? a.noFence : undefined, thin: a.thin, trees0: a.trees0, signs: a.signs, closed: a.closed || undefined, snowClosed: a.snowClosed || undefined, lessons: a.lessons || undefined })),
@@ -10555,6 +10651,7 @@ function rebuildWorld(data) {
     }
     for (const p of data.plans || []) if (BTYPES[p.type] || p.kind !== 'bld') addPlan({ ...p }); // satellite lot blueprints are gone
     for (const t of data.trails || []) addTrail(trailShell({ ...t, pts: t.pts.map((p) => ({ x: p.x, z: p.z })) }));
+    fixMates();
     for (const a of data.areas || []) addArea({ ...a });
     for (const P of data.ponds || []) addPond({ ...P }); // the ground was dug when it was made, and saved with the terrain
     // lifts were laid out before their ponds were back: lay out again any that cross one, so cabins clear the water
@@ -24350,7 +24447,7 @@ function trailNightSection(t) {
   if (visiting) return t.lit ? `<div class="field-label">Night skiing</div><p class="help">Lit for night skiing.</p>` : '';
   const closed = overnightOk() && !state.summer, cost = lightCost(t), hrs = Math.round(t.len * LIGHT_HOUR_UNIT * MOUNTAIN.costs);
   if (!t.lit) return `<div class="field-label">Night skiing</div>
-    <p class="help">Light poles along ${esc(t.name)} let it stay open after dark when your plan runs night skiing.</p>
+    <p class="help">Light poles along ${esc(partName(t))} let it stay open after dark when your plan runs night skiing.</p>
     ${scnNo('night') ? '<p class="help">No night skiing on this mountain: it’s one of the scenario’s rules.</p>' : ''}<button class="btn secondary" ${scnNo('night') ? 'hidden ' : ''}data-action="lightsInstall" ${closed && state.cash >= cost ? '' : 'disabled'}>${closed ? `Add lights · ${money(cost)}` : 'Add lights overnight'}</button>`;
   const on = OPS_KINDS.filter(([k]) => opsState().plans[k].night).map(([, l]) => l.toLowerCase());
   return `<div class="field-label">Night skiing</div>
@@ -27798,12 +27895,18 @@ const trailNeedsCare = (t) => trailStatus(t)[1] !== 'on' || t.surface === 'icy';
 const SM_NEXT = { auto: 'always', always: 'off', off: 'auto' }, SM_WORD = { auto: 'Auto', always: 'Always', off: 'Off' };
 // The Trails list holds trails and glades. A glade row stands for its hidden lines through the trees.
 function runItems() {
-  const items = realTrails().map((t) => ({ kind: 'trail', id: t.id, name: t.name, t, lines: [t] }));
+  const items = realTrails().filter((t) => !isLower(t)).map((t) => ({ kind: 'trail', id: t.id, name: t.name, t, lines: partsOf(t) })); // a split trail is one row
   for (const A of world.areas) if (isGlade(A)) items.push({ kind: 'glade', id: A.id, name: A.name, A, lines: world.trails.filter((t) => t.glade === A.id) });
   return items;
 }
-const itemOpen = (it) => (it.kind === 'glade' ? !it.A.closed : it.t.open);
+const itemOpen = (it) => (it.kind === 'glade' ? !it.A.closed : it.lines.some((l) => l.open));
+const STATUS_RANK = { on: 2, warn: 1, off: 0 };
 function itemStatus(it) {
+  if (it.kind === 'trail' && it.lines.length > 1) { // a split trail: the worse of its open parts, or which part is open
+    const po = pairOpen(it.t); if (po === 'none') return ['Closed', 'off'];
+    const worst = it.lines.filter((l) => l.open).map(trailStatus).sort((a, b) => STATUS_RANK[a[1]] - STATUS_RANK[b[1]])[0];
+    return worst[1] === 'on' && po !== 'both' ? [PAIR_WORD[po], 'on'] : worst;
+  }
   if (it.kind === 'trail') return trailStatus(it.t);
   if (it.A.closed) return ['Closed', 'off'];
   return it.lines[0] ? trailStatus(it.lines[0]) : ['No access', 'warn'];
@@ -27811,7 +27914,8 @@ function itemStatus(it) {
 const itemSurface = (it) => (it.lines[0] ? it.lines[0].surface : null);
 const itemSign = (it) => (it.lines.length ? Math.max(...it.lines.map(trailSign)) : 0);
 // Icy snow doubles the chance of a fall and thin cover adds 60%: the conditions worth closing for.
-const badSnow = (it) => it.lines[0] && (it.lines[0].snowOk === false || ['icy', 'thin'].includes(itemSurface(it)));
+const partBad = (t) => t.snowOk === false || ['icy', 'thin'].includes(t.surface);
+const badSnow = (it) => (it.kind === 'trail' ? it.lines.some((l) => l.open && partBad(l)) : it.lines[0] && (it.lines[0].snowOk === false || ['icy', 'thin'].includes(itemSurface(it))));
 const itemRunnable = (it) => itemOpen(it) && it.lines.some((t) => runnable(t) && t.reachable && t.returns);
 const itemNeedsCare = (it) => itemStatus(it)[1] !== 'on' || itemSurface(it) === 'icy';
 // Runs per trail: today's while open, otherwise the last day's (kept overnight in state.dayUse).
@@ -27824,8 +27928,13 @@ function setItemsOpen(items, open, forSnow) {
   let net = false;
   for (const it of items) {
     const o = it.kind === 'glade' ? it.A : it.t;
-    o.snowClosed = !open && forSnow ? true : undefined;
-    if (it.kind === 'glade') { o.closed = !open; net = true; } else { o.open = open; styleTrail(o); }
+    if (it.kind === 'glade') o.snowClosed = !open && forSnow ? true : undefined;
+    if (it.kind === 'glade') { o.closed = !open; net = true; continue; }
+    for (const P of it.lines) { // a split trail closes only the part with bad snow, and reopens only what was closed for it
+      if (forSnow && !open && !partBad(P)) continue;
+      if (forSnow && open && !(P.snowClosed && !partBad(P))) continue;
+      P.snowClosed = !open && forSnow ? true : undefined; P.open = open; styleTrail(P);
+    }
   }
   if (net) computeNetwork();
   const nt = items.filter((it) => it.kind === 'trail').length, ng = items.length - nt;
@@ -27840,7 +27949,7 @@ function listedItems() {
     : v.filter === 'care' ? all.filter(itemNeedsCare) : v.filter === 'glades' ? all.filter((it) => it.kind === 'glade') : all;
 }
 const toCloseBad = () => runItems().filter((it) => itemOpen(it) && badSnow(it));
-const toReopen = () => runItems().filter((it) => !itemOpen(it) && (it.kind === 'glade' ? it.A : it.t).snowClosed && it.lines[0] && !badSnow(it));
+const toReopen = () => runItems().filter((it) => (it.kind === 'glade' ? !itemOpen(it) && it.A.snowClosed && it.lines[0] && !badSnow(it) : it.lines.some((l) => !l.open && l.snowClosed && !partBad(l))));
 // In summer the Trails list shows the bike trails first (Adum888, Nov 30), with the ski trails a tap away.
 const summerList = () => !!state.summer && SUMMER_ON && world.buildings.some(isBike);
 const bikeListOn = () => summerList() && !listView.trails.ski;
@@ -27880,8 +27989,9 @@ function trailsList() {
   else if (v.sort === 'popular') list.sort((a, b) => itemRuns(b, runs) - itemRuns(a, runs) || byName(a, b));
   else list.sort(byName);
   const rows = list.map((it) => {
-    const t = it.lines[0], [word, cls] = itemStatus(it), glade = it.kind === 'glade';
-    const need = t ? needOf(t) : 1, base = t ? t.base || 0 : 0, sm = glade ? null : t.sm;
+    const [word, cls] = itemStatus(it), glade = it.kind === 'glade';
+    const t = !glade && it.lines.length > 1 ? it.lines.reduce((a, b) => ((b.base || 0) / needOf(b) < (a.base || 0) / needOf(a) ? b : a)) : it.lines[0]; // a split trail shows its thinner part
+    const need = t ? needOf(t) : 1, base = t ? t.base || 0 : 0, sm = glade ? null : (it.lines.find((l) => l.sm && l.sm.on) || t).sm;
     const pct = clamp(base / (need * 3), 0, 1) * 100;
     const dcls = base < need ? 'none' : base < need * 1.35 ? 'low' : '';
     const n = itemRuns(it, runs).toLocaleString('en-US');
@@ -27890,13 +28000,14 @@ function trailsList() {
     return `<li class="lrow" data-action="goTo" data-k="${it.kind}" data-id="${it.id}">
       <div class="l1"><span class="rsym">${t ? ratingSymbol(itemSign(it), 13) : ''}</span><b>${esc(it.name)}</b>${glade ? '<span class="muted">Glade</span>' : ''}<span class="pill ${cls}">${word}</span></div>
       <div class="l2">${snow}${use}</div>
-      <div class="l3">${chip(glade ? 'qGlade' : 'qOpen', it.id, itemOpen(it), itemOpen(it) ? 'Open' : 'Closed')}${glade ? '<span class="muted">Not groomed</span>' : `${chip('qGroom', it.id, t.groomed, 'Groom')}${sm && sm.on ? chip('qSm', it.id, sm.mode !== 'off', `Snow guns: ${SM_WORD[sm.mode]}`) : '<span class="muted">No snowmaking</span>'}`}</div>
+      <div class="l3">${chip(glade ? 'qGlade' : 'qOpen', it.id, itemOpen(it), itemOpen(it) ? (it.lines.length > 1 && !glade ? PAIR_WORD[pairOpen(it.t)] : 'Open') : 'Closed')}${glade ? '<span class="muted">Not groomed</span>' : `${chip('qGroom', it.id, it.t.groomed, 'Groom')}${sm && sm.on ? chip('qSm', it.id, sm.mode !== 'off', `Snow guns: ${SM_WORD[sm.mode]}${it.lines.length > 1 && !it.lines.every((l) => l.sm && l.sm.on) ? (it.lines[0].sm && it.lines[0].sm.on ? ' (top)' : ' (bottom)') : ''}`) : '<span class="muted">No snowmaking</span>'}`}</div>
     </li>`;
   }).join('');
   const sorts = { status: 'Status', name: 'Name', rating: 'Difficulty', depth: 'Snow depth', popular: 'Popular' };
   const bad = toCloseBad(), back = toReopen(), shownOpen = list.filter(itemOpen).length;
   const word = (n) => (list.every((it) => it.kind === 'glade') ? (n === 1 ? 'glade' : 'glades') : n === 1 ? 'trail' : 'trails');
-  return `${trailKindTabs()}<p class="lsum"><b>${open.length}</b> of ${ts.length} trails open${glades.length ? ` · ${glades.filter((it) => itemOpen(it)).length} of ${glades.length} glades` : ''} · average base <b>${inch(avgBase())}</b>${GROOM_ON ? '' : ` · grooming tonight <b>${money(groomTonight)}</b>`}</p>
+  const runs0 = all.filter((it) => it.kind === 'trail');
+  return `${trailKindTabs()}<p class="lsum"><b>${runs0.filter(itemRunnable).length}</b> of ${runs0.length} trails open${glades.length ? ` · ${glades.filter((it) => itemOpen(it)).length} of ${glades.length} glades` : ''} · average base <b>${inch(avgBase())}</b>${GROOM_ON ? '' : ` · grooming tonight <b>${money(groomTonight)}</b>`}</p>
     <div class="lbar">${listTabs('trails', [['all', `All ${all.length}`], ['open', `Open ${openN}`], ['care', `Needs attention ${care.length}`], ...(glades.length ? [['glades', `Glades ${glades.length}`]] : [])])}
       <button class="chip sort" data-action="listSort">Sort: ${sorts[v.sort]}</button></div>
     ${visiting || !(bad.length || back.length) ? '' : `<div class="lbulk">${bad.length ? `<button class="btn secondary" data-action="bulkOpen" data-v="bad">Close icy and thin (${bad.length})</button>` : ''}${back.length ? `<button class="btn secondary" data-action="bulkOpen" data-v="good">Reopen good ones (${back.length})</button>` : ''}</div>`}
@@ -28234,7 +28345,7 @@ function eveningsPanel() {
     ${apresOpsHtml(P)}
     ${nightOpsHtml(P)}
     ${lit.length ? `${priceStepper('night')}
-      <ul class="llist">${lit.map((t) => `<li class="lrow" data-action="goTo" data-k="trail" data-id="${t.id}"><div class="l1"><b>${esc(t.name)}</b><span class="pill on">Lit</span></div><div class="l2"><span>About ${money(Math.round(t.len * LIGHT_HOUR_UNIT * MOUNTAIN.costs))} an hour in power</span></div></li>`).join('')}</ul>` : ''}
+      <ul class="llist">${lit.map((t) => `<li class="lrow" data-action="goTo" data-k="trail" data-id="${t.id}"><div class="l1"><b>${esc(partName(t))}</b><span class="pill on">Lit</span></div><div class="l2"><span>About ${money(Math.round(t.len * LIGHT_HOUR_UNIT * MOUNTAIN.costs))} an hour in power</span></div></li>`).join('')}</ul>` : ''}
     <div class="field-label">Lights and fire pits</div>
     <p class="help">${tls ? `${tls} trail light${tls === 1 ? '' : 's'} filling dark stretches. ` : ''}${floods ? `${floods} floodlight${floods === 1 ? '' : 's'} lighting wide trails. ` : ''}${strs ? `${[plural(strl, 'string of lights', 'strings of lights'), plural(strs - strl, 'holiday tree', 'holiday trees')].filter(Boolean).join(' and ')}${strNear ? `, ${strNear} by an après venue` : ''}. ` : ''}${lamps || fires.length ? `${lamps ? `${lamps} lamp post${lamps === 1 ? '' : 's'}` : ''}${lamps && fires.length ? ' and ' : ''}${fires.length ? `${fires.length} fire pit${fires.length === 1 ? '' : 's'}` : ''}. ` : ''}Lamp posts light up the base and paths after dark. Fire pits give free warm-ups by day and draw an après crowd${near ? `; ${near} sit${near === 1 ? 's' : ''} by a bar, lodge or restaurant, which helps most` : ', most of all beside a bar, lodge or restaurant'}.</p>
     ${visiting ? '' : `<button class="btn secondary" data-action="buildDecor">Place lights and fire pits</button>`}
@@ -32139,6 +32250,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.43.0', date: 'Dec 7, 2026', title: 'A split trail stays one trail', items: [
+    'A trail you split keeps its name and stays one trail on the map and in the Trails list. Its panel has Both, Top, Bottom and Closed, so you can open just the top or just the bottom. Thanks James!',
+    'Pick Top or Bottom in the panel to set that part’s snowmaking, grooming and night lights, so you can make snow on the top, the bottom or both.',
+    'Close icy and thin in the Trails list closes only the part of a split trail with bad snow, and Reopen good ones brings back just that part.',
+    'Join back into one trail, overnight, when you want to change its route or width again.',
+  ] },
   { v: '4.42.0', date: 'Dec 7, 2026', title: 'Split a trail in two', items: [
     'Select a trail overnight and choose Split in two. Drag the slider or tap the trail to pick the spot, and it becomes an upper and a lower trail, so you can open or close each part on its own. Thanks James!',
     'Skiers on the upper part carry on down the lower one as before. Split it beside a lift’s bottom station, and they can ride that lift or carry on down.',
