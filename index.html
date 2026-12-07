@@ -1296,6 +1296,8 @@ a.vtag { text-decoration: none; }
 .b-rotation { display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; }
 .b-rotation input[type=range] { flex: 1; min-width: 0; min-height: 34px; accent-color: var(--accent); }
 .b-rotation label { display: flex; align-items: center; gap: 3px; }
+.split-range { display: block; width: 100%; min-height: 34px; margin: 6px 0 4px; accent-color: var(--accent); }
+.split-parts .conn { margin: 2px 0; }
 .b-rotation input[type=number] { width: 66px; min-height: 34px; padding: 5px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: 600 15px var(--ui); background: #fff; }
 .btn.secondary { background: rgba(20, 36, 58, 0.07); color: var(--ink); box-shadow: none; font-size: 13.5px; padding: 9px 10px; }
 .btn.secondary:hover { background: rgba(20, 36, 58, 0.12); }
@@ -8072,6 +8074,102 @@ function moveTrailDraft() {
   scheduleSave();
 }
 
+/* ---------- Splitting a trail in two ----------
+   Overnight, a trail can be cut at any point into an upper and a lower trail, so either part can open and close on its
+   own (James Rothman, Dec 7: "Open only the lower/upper portion of a trail"). The upper part keeps the trail (its id,
+   history and stats) and flows into the lower one, so skiers carry on as before. Each part keeps the snow, grooming,
+   lights, snowmaking and park features it had. Free: it's only new signs. */
+const SPLIT_MIN = 16; // samples (8 units) each part keeps at least: the shortest trail you can build
+let splitPick = null; // { t, i }: the trail being split and the sample it's cut at
+const splitMark = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.35, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff6a2b, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }));
+splitMark.renderOrder = 12; splitMark.visible = false; scene.add(splitMark);
+const canSplit = (t) => !!t && !t.virtual && !t.link && t.samples.length > SPLIT_MIN * 2 + 1;
+function splitProblem(t, i) {
+  const c = t.samples[i];
+  if (world.plans.some((p) => p.trail === t.id)) return 'A blueprint is planned on this trail. Build or cancel it first (Plans).';
+  // Beside a lift's bottom station is a good place: the upper part ends at the lift, and skiers ride it or carry on down.
+  // At a top or mid-station the parts would hang off the lift instead of each other.
+  const near = world.lifts.find((L) => !isVillage(L) && [L.b, L.midUp && L.midUp.a].some((q) => q && distXZ(c, q) < STATION_R + 1));
+  if (near) return `Too close to ${near.name}’s ${distXZ(c, near.b) < STATION_R + 1 ? 'top' : 'mid'} station. Move the cut a little up or down the trail.`;
+  if (hubAt(c)) return 'That spot is in a guest area. Move the cut a little up or down the trail.';
+  const u = i * 0.5, F = (t.fx || []).find((sp) => u > sp.s0 - 2 && u < sp.s1 + 2);
+  if (F) return `That cuts through the ${F.F.name.toLowerCase()}. Move the cut a little up or down the trail.`;
+  return '';
+}
+const splitLift = (t, i) => world.lifts.find((L) => !isVillage(L) && distXZ(t.samples[i], L.a) < STATION_R);
+function startSplit(t) {
+  if (!canSplit(t) || visiting || !overnightOk()) return;
+  splitPick = { t, i: splitAuto(t) };
+  const c = t.samples[splitPick.i]; flyTo(c.x, c.z);
+  showSplitMark(); renderSheet();
+}
+// Start in the middle, or the nearest spot to it that can be cut.
+function splitAuto(t) {
+  const n = t.samples.length, mid = Math.round((n - 1) / 2);
+  for (let d = 0; d < n; d += 2) for (const i of [mid - d, mid + d]) if (i >= SPLIT_MIN && i <= n - 1 - SPLIT_MIN && !splitProblem(t, i)) return i;
+  return mid;
+}
+function endSplit() { splitPick = null; splitMark.visible = false; }
+function showSplitMark() {
+  if (!splitPick) { splitMark.visible = false; return; }
+  const c = splitPick.t.samples[splitPick.i];
+  splitMark.position.set(c.x, (c.y != null ? c.y : heightAt(c.x, c.z)) + 0.15, c.z);
+  const hw = sampleHW(splitPick.t, c); splitMark.scale.setScalar(Math.max(1, hw / 1.35));
+  splitMark.visible = true;
+}
+function setSplitAt(i) {
+  if (!splitPick) return;
+  const n = splitPick.t.samples.length;
+  splitPick.i = clamp(Math.round(i), SPLIT_MIN, n - 1 - SPLIT_MIN);
+  showSplitMark();
+}
+const splitNames = (name) => {
+  const base = name.replace(/^(Upper|Lower) /, ''), used = new Set(realTrails().map((o) => o.name));
+  const free = (n) => { n = n.slice(0, 28); if (!used.has(n) || n === name) return n; for (let k = 2; ; k++) { const m = `${n.slice(0, 25)} ${k}`; if (!used.has(m)) return m; } };
+  return [free(`Upper ${base}`), free(`Lower ${base}`)];
+};
+function splitSheet(t) {
+  const n = t.samples.length, i = splitPick.i, why = splitProblem(t, i), [up, lo] = splitNames(t.name);
+  const part = (a, b) => analyzeTrail(t.samples.slice(a, b + 1));
+  const A = part(0, i), B = part(i, n - 1);
+  return `<div class="field-label">Split ${esc(t.name)}</div>
+    <p class="help">Cut it in two, so the upper and lower parts open and close on their own. Drag the slider, or tap the trail on the map. Skiers on the upper part carry on down the lower one as before. Each part keeps its snow, grooming, lights and snowmaking. Free.</p>
+    <input type="range" class="split-range" data-split="range" min="${SPLIT_MIN}" max="${n - 1 - SPLIT_MIN}" step="1" value="${i}" aria-label="Where to split the trail">
+    <div class="split-parts"><p class="conn"><span class="rsym">${ratingSymbol(A.rating)}</span> <b>${esc(up)}</b> · ${fmtFt(trailLenFt(A))}</p>
+    <p class="conn"><span class="rsym">${ratingSymbol(B.rating)}</span> <b>${esc(lo)}</b> · ${fmtFt(trailLenFt(B))}</p>
+    ${!why && splitLift(t, i) ? `<p class="help">Beside ${esc(splitLift(t, i).name)}: skiers on the upper part can ride it or carry on down.</p>` : ''}</div>
+    ${why ? `<ul class="problems soft"><li>${esc(why)}</li></ul>` : ''}
+    <div class="row"><button class="btn" data-action="splitGo" ${why ? 'disabled' : ''}>Split here</button><button class="btn secondary" data-action="splitCancel">Cancel</button></div>`;
+}
+// Cut t at sample i: t becomes the upper part, and a new trail the lower.
+function splitTrail(t, i) {
+  const S = t.samples, n = S.length, c = S[i], L0 = t.len, u = i * 0.5;
+  // The drawn points each side, with the cut point between them; points within a unit of it are dropped.
+  const at = t.pts.map((p) => { let bi = 0, bd = Infinity; S.forEach((q, k) => { const d = distXZ(p, q); if (d < bd) { bd = d; bi = k; } }); return bi; });
+  const C = { x: c.x, z: c.z };
+  const upPts = [...t.pts.filter((p, k) => k === 0 || at[k] < i - 2).map((p) => ({ x: p.x, z: p.z })), C];
+  const loPts = [{ ...C }, ...t.pts.filter((p, k) => k === t.pts.length - 1 || at[k] > i + 2).map((p) => ({ x: p.x, z: p.z }))];
+  // A shaped trail keeps its widths: each part gets stations of its own, read off the old samples.
+  const wsOf = (a, b) => {
+    if (!t.ws) return undefined;
+    const m = clamp(Math.round((t.ws.length - 1) * (b - a) / (n - 1)), 1, 23);
+    return Array.from({ length: m + 1 }, (_, k) => Math.round(sampleHW(t, S[Math.round(a + (b - a) * k / m)]) * 100) / 100);
+  };
+  const feats = (t.feats || []).map((f) => ({ ...f, sc: f.at * L0 }));
+  const [upName, loName] = splitNames(t.name);
+  const keep = { width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn, bumps: t.bumps, machine: t.machine, icy: t.icy, sinceSnow: t.sinceSnow, snowClosed: t.snowClosed, lit: t.lit };
+  const lower = trailShell({ ...keep, id: world.nextId++, name: loName, pts: loPts, ws: wsOf(i, n - 1), sm: t.sm ? { ...t.sm } : undefined,
+    litCost: t.litCost ? Math.round(t.litCost * (L0 - u) / L0) : undefined,
+    feats: feats.filter((f) => f.sc > u).map(({ sc, ...f }) => ({ ...f, at: (sc - u) / Math.max(1, L0 - u) })) });
+  removeTrail(t);
+  Object.assign(t, { name: upName, pts: upPts, ws: wsOf(0, i), litCost: t.litCost ? t.litCost - (lower.litCost || 0) : t.litCost,
+    feats: feats.filter((f) => f.sc <= u).map(({ sc, ...f }) => ({ ...f, at: sc / Math.max(1, u) })) });
+  addTrail(t); addTrail(lower);
+  // the new parts' lengths differ a little from the cut: put the features back where they stood
+  for (const T of [t, lower]) if (T.feats && T.feats.length) { const len = T === t ? u : L0 - u; for (const f of T.feats) f.at = clamp(f.at * len / T.len, 0, 1); buildFeats(T); }
+  return lower;
+}
+
 function evalLift(a0, b0, type, allowPlans, self) {
   let a = a0, b = b0;
   if (heightAt(a.x, a.z) > heightAt(b.x, b.z)) [a, b] = [b, a];
@@ -8739,6 +8837,7 @@ function select(feat) {
   const prev = selected;
   if (follow && (!feat || feat.obj !== follow)) follow = null; // following ends with the guest's card
   if (!feat || !prev || feat.obj !== prev.obj) liftUpFor = null; // the upgrade choices close with the panel
+  if (splitPick && (!feat || feat.obj !== splitPick.t)) endSplit();
   selected = feat;
   if (prev && prev.kind === 'trail' && world.trails.includes(prev.obj)) styleTrail(prev.obj);
   if (feat && feat.kind === 'trail') styleTrail(feat.obj);
@@ -9301,10 +9400,12 @@ function areaSheet(A) {
 }
 function trailSheet(t) {
   const an = t.an, sign = trailSign(t);
+  if (splitPick && splitPick.t === t) return `<div class="sheet-title"><span class="rsym big">${ratingSymbol(sign, 18)}</span><b class="name">${esc(t.name)}</b><button class="x" data-action="close" aria-label="Close">✕</button></div>${splitSheet(t)}`;
   const from = describeConn(t.from, 'start'), to = describeConn(t.to, 'end');
   const notes = [];
   if (!t.reachable) notes.push(t.from ? 'Guests can’t reach this trail yet. Connect it to a lift that starts at the base.' : 'This trail doesn’t start at a lift or another trail, so nobody can reach it.');
   if (!t.returns) notes.push('This trail doesn’t lead back to the base area. Skiers who take it will be stranded.');
+  if (t.open && t.to && t.to.kind === 'trail' && !t.to.obj.open && !t.branches.some((b) => runnable(b.trail))) notes.push(`It carries on down ${t.to.obj.name}, which is closed. With no other way off, skiers keep away from it.`);
   if (sign < an.rating && !t.glade) notes.push(`Signed easier than its terrain. The steepest pitch is ${Math.round(an.maxGrade * 100)}%. Skiers who trust the sign find it too steep: they go slower, fall more and aren’t happy about it.`);
   return `<div class="sheet-title">
       <span class="rsym big">${ratingSymbol(sign, 18)}</span>
@@ -9331,7 +9432,7 @@ function trailSheet(t) {
     <p class="conn">${esc(from)}<br>${esc(to)}</p>
     ${notes.length ? `<ul class="problems soft">${notes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     ${shapePlanFor(t) ? `<p class="conn">A new width is planned. <button class="link" data-action="planGo" data-id="${shapePlanFor(t).id}">See the blueprint</button></p>` : ''}
-    ${!visiting && !t.virtual ? `<div class="row">${overnightOk() ? `<button class="btn secondary" data-action="moveTrail">Edit route</button>` : ''}<button class="btn secondary" data-action="shapeTrail">Widen or narrow</button></div>` : ''}
+    ${!visiting && !t.virtual ? `<div class="row">${overnightOk() ? `<button class="btn secondary" data-action="moveTrail">Edit route</button>` : ''}<button class="btn secondary" data-action="shapeTrail">Widen or narrow</button>${overnightOk() && canSplit(t) ? `<button class="btn secondary" data-action="splitTrail">Split in two</button>` : ''}</div>` : ''}
     ${state.phase !== 'closed' ? '' : removeBlock('trail', 'Removing this trail won’t regrow its trees or refund its cost.')}`;
 }
 
@@ -9429,6 +9530,16 @@ function sheetAct(b) {
   else if (a === 'cancel') { resetDraft(); renderSheet(); }
   else if (a === 'liftMoveReset' && draft.movingLift) { const L = draft.movingLift; draft.pts = [{ x: L.a.x, z: L.a.z }, { x: L.b.x, z: L.b.z }]; draft.dirty = true; syncHandles(); }
   else if (a === 'moveTrail' && obj) startTrailMove(obj);
+  else if (a === 'splitTrail' && obj) startSplit(obj);
+  else if (a === 'splitCancel') { endSplit(); renderSheet(); }
+  else if (a === 'splitGo' && splitPick && splitPick.t === obj) {
+    const t = obj, i = splitPick.i;
+    if (!overnightOk() || visiting || !world.trails.includes(t) || splitProblem(t, i)) return;
+    pushUndo(`splitting ${t.name}`);
+    const was = t.name, lower = splitTrail(t, i); endSplit();
+    computeNetwork(); syncLabels(); labelsDirty = true; scheduleSave(); renderSheet();
+    toast(`Split ${was} into ${t.name} and ${lower.name}. Open or close each one from its panel or the Trails list.`);
+  }
   else if (a === 'shapeTrail' && obj) startShape(obj);
   else if (a === 'reshapePlan' && obj && obj.kind === 'shape') { const t = world.trails.find((o) => o.id === obj.trail); if (t) startShape(t); }
   else if (a === 'shapeAll' && draft.shaping) { draft.ws = draft.ws.map(() => TRAIL_WIDTHS[b.dataset.v].hw); draft.dirty = true; }
@@ -21747,6 +21858,14 @@ function setDraftDegrees(value, redraw = true) {
   recomputeBldDraft();
   if (redraw) renderSheet(); else refreshRotationResult();
 }
+// While dragging the split slider, swap in the new lengths and problems without redrawing the slider itself.
+function refreshSplitSheet() {
+  if (!splitPick) return;
+  const next = document.createElement('div'); next.innerHTML = splitSheet(splitPick.t);
+  for (const sel of ['.split-parts', '[data-action=splitGo]']) { const a = sheet.querySelector(sel), b = next.querySelector(sel); if (a && b) a.replaceWith(b); }
+  const a = sheet.querySelector('.problems'), b = next.querySelector('.problems'), parts = sheet.querySelector('.split-parts');
+  if (a) a.remove(); if (b && parts) parts.after(b);
+}
 function refreshRotationResult() {
   const current = sheet.querySelector('.b-preview-result');
   if (!current) return;
@@ -21756,6 +21875,7 @@ function refreshRotationResult() {
 }
 // Keep the input alive while dragging or typing; update costs and validation beside it.
 sheet.addEventListener('input', (e) => {
+  if (e.target.dataset.split && splitPick) { setSplitAt(+e.target.value); refreshSplitSheet(); return; }
   if (!e.target.dataset.rotation || e.target.value === '') return;
   setDraftDegrees(Number(e.target.value), false);
   for (const el of sheet.querySelectorAll('[data-rotation]')) if (el !== e.target) el.value = Math.round(draft.rot * 90);
@@ -28639,6 +28759,11 @@ function onTap(x, y, ptype) {
     // a second tap in the same spot, straight after the first, zooms in there
     const now = performance.now(), last = lastTap; lastTap = { x, y, t: now };
     if (ptype !== 'mouse' && last && now - last.t < 320 && Math.hypot(x - last.x, y - last.y) < 30) { lastTap = null; zoomCenter(1 / 1.8, x, y); return; }
+    if (splitPick && p) { // splitting: a tap on (or right beside) the trail moves the cut there
+      const T = splitPick.t; let bi = -1, bd = sampleHW(T) + 1.5;
+      T.samples.forEach((q, k) => { const d = distXZ(p, q); if (d < bd) { bd = d; bi = k; } });
+      if (bi >= 0) { setSplitAt(bi); renderSheet(); return; }
+    }
     const g = state.phase === 'open' ? pickGuest(x, y) : null;
     const B = g ? null : pickBldAt(x, y);
     const pf = !g && !B && !visiting ? parkFeatAt(p) : null; // a park feature: its card, to move or remove it
@@ -32014,6 +32139,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.42.0', date: 'Dec 7, 2026', title: 'Split a trail in two', items: [
+    'Select a trail overnight and choose Split in two. Drag the slider or tap the trail to pick the spot, and it becomes an upper and a lower trail, so you can open or close each part on its own. Thanks James!',
+    'Skiers on the upper part carry on down the lower one as before. Split it beside a lift’s bottom station, and they can ride that lift or carry on down.',
+    'Each part keeps the snow, grooming, lights, snowmaking and park features it had. Splitting is free, and Undo straight after puts the trail back together.',
+  ] },
   { v: '4.41.0', date: 'Dec 7, 2026', title: 'Snow guns for learning areas', items: [
     'Learning areas can have snowmaking. Select one overnight and choose Add snowmaking: its guns stand round the edge, out of the beginners’ way, and keep the bunny hill open when natural snow is thin. Choose Auto, Always or Off like on a guest area, and All snow guns in Manage › Snow includes them. Thanks James!',
     'You can close a learning area from its panel, and open it again. While it’s closed, first-timers start on a real trail or sign up for a lesson.',
