@@ -6652,7 +6652,7 @@ world.areas = [];
 world.ponds = []; // snowmaking ponds: kept apart from areas, which code treats as learning areas unless hub or glade
 const areaGroup = new THREE.Group();
 scene.add(areaGroup);
-const AREA_CELL_COST = 450, AREA_MAX_GRADE = 0.24, AREA_MIN_CELLS = 25, AREA_GROOM_CELL = 2, AREA_LINES = 4;
+const AREA_CELL_COST = 450, AREA_MAX_GRADE = 0.24, AREA_MIN_CELLS = 25, AREA_GROOM_CELL = 2, AREA_LINES = 4, LEARN_SM_TARGET = 24;
 const AREA_NAMES = ['Bunny Hill', 'Little Bear Slope', 'Learning Area', 'Snowflake Hill', 'First Tracks', 'Cub Run', 'Discovery Zone', 'Tenderfoot', 'Easy Acres', 'Pizza Slice Park', 'Snow Play', 'Beginner Basin'];
 const cellKey = (x, z) => x * 4096 + z, keyX = (k) => Math.round(k / 4096), keyZ = (k) => k - Math.round(k / 4096) * 4096;
 const acresOf = (n) => n * 100 / 4046.86;
@@ -6744,7 +6744,7 @@ function fenceTrailCells() {
   return out;
 }
 const fenceKey = (ax, az, bx, bz) => ax < bx || (ax === bx && az < bz) ? `${Math.round(ax * 2)},${Math.round(az * 2)}:${Math.round(bx * 2)},${Math.round(bz * 2)}` : `${Math.round(bx * 2)},${Math.round(bz * 2)}:${Math.round(ax * 2)},${Math.round(az * 2)}`;
-const gunModelKey = (o, x, z) => `${isHub(o) ? 'a' : 't'}${o.id}:${Math.round(x * 10)},${Math.round(z * 10)}`;
+const gunModelKey = (o, x, z) => `${o.cells ? 'a' : 't'}${o.id}:${Math.round(x * 10)},${Math.round(z * 10)}`;
 function refreshHubEdges() {
   const hubs = world.areas.filter(isHub);
   if (!hubs.length) return;
@@ -6895,7 +6895,9 @@ function areaDraftInfo() {
   if (old) for (const L of areaLifts(old)) if (!nearCell({ set: areaDraft.cells }, L.a, 3) || !nearCell({ set: areaDraft.cells }, L.b, 3)) problems.push(`Keep both stations of ${L.name} inside the learning area.`);
   const lotWarn = lotReserve().some((r) => added.some((k) => boxDist({ x: keyX(k), z: keyZ(k) }, r) < 0.5));
   const prep = added.length * AREA_CELL_COST;
-  return { n, treeSet, problems, lotWarn, prep, cost: prep + treeSet.size * TREE_COST, old, added: added.length };
+  // Enlarging installed snowmaking also pays for the extra guns and pipes, as on a guest area.
+  const smExtra = old && old.sm && old.sm.on ? Math.max(0, snowmakingCost({ cells: [...areaDraft.cells] }) - snowmakingCost(old)) : 0;
+  return { n, treeSet, problems, lotWarn, prep, smExtra, cost: prep + treeSet.size * TREE_COST + smExtra, old, added: added.length };
 }
 function commitArea() {
   const info = areaDraftInfo();
@@ -7076,6 +7078,13 @@ function hubLevelRow() {
 // Valley floor that isn't base ground: as low as the base, but no lot reaches it without a climb (Ridgeback's back valley).
 const hubLowland = (A) => A.cells.some((k) => trueY(keyX(k), keyZ(k)) < MOUNTAIN.baseH + 3.5);
 function hubDepth(A) { return A.cells.reduce((n, k) => n + sampleGrid(NS, keyX(k) + HALF, keyZ(k) + HALF), 0) / Math.max(1, A.cells.length); }
+// Snow guns on a guest or learning area: add them overnight, then Auto, Always or Off.
+function areaSnowSection(A, pitch) {
+  const sm = A.sm, closed = overnightOk() && !visiting;
+  if (visiting) return '';
+  return `<div class="field-label">Snowmaking</div>
+    ${sm && sm.on ? `<div class="seg" role="group" aria-label="Snowmaking mode">${[['auto', 'Auto'], ['always', 'Always'], ['off', 'Off']].map(([k, label]) => `<button data-action="smMode" data-v="${k}" aria-pressed="${sm.mode === k}">${label}</button>`).join('')}</div><p class="help">${gunCount(A)} guns · about ${money(gunCount(A) * GUN_NIGHT)} per cold night. Auto keeps ${inch(sm.target)} underfoot.${A.smRanTonight ? ' Ran last night.' : ''}</p>` : `<p class="help">${pitch}: ${gunCount(A)} guns, about ${money(gunCount(A) * GUN_NIGHT)} per cold night.</p>${scnNo('snow') ? '<p class="help">No snowmaking on this mountain: it’s one of the scenario’s rules.</p>' : `<button class="btn secondary" data-action="smInstall" ${closed && state.cash >= snowmakingCost(A) ? '' : 'disabled'}>${closed ? `Add snowmaking · ${money(snowmakingCost(A))}` : 'Add snowmaking overnight'}</button>`}`}`;
+}
 function hubSheet(A) {
   const closed = overnightOk() && !visiting, sm = A.sm;
   return `<div class="sheet-title"><input class="name" id="nameInput" value="${esc(A.name)}" maxlength="28" aria-label="Area name" ${visiting ? 'readonly' : ''}>${NAME_DICE}<button class="x" data-action="close" aria-label="Close">✕</button></div>
@@ -7084,8 +7093,7 @@ function hubSheet(A) {
     <dl class="kv"><div><dt>Lift stations</dt><dd>${A.loads.length + A.tops.length}</dd></div><div><dt>Trail entrances</dt><dd>${A.starts.length}</dd></div><div><dt>Buildings</dt><dd>${A.buildings.length}</dd></div><div><dt>Snow underfoot</dt><dd>${inch(hubDepth(A))}</dd></div></dl>
     ${!state.summer && hubDepth(A) < BASE_NEED ? `<ul class="problems soft"><li>Bare: it needs ${inch(BASE_NEED)} of snow. Guests carry their skis across the dirt, slowly, and it spoils their day a little.</li></ul>` : ''}
     <p class="help">To fence it off, place a mesh fence (Build › Decor) along its edge.</p>
-    <div class="field-label">Snowmaking</div>
-    ${sm && sm.on ? `<div class="seg" role="group" aria-label="Snowmaking mode">${[['auto', 'Auto'], ['always', 'Always'], ['off', 'Off']].map(([k, label]) => `<button data-action="smMode" data-v="${k}" aria-pressed="${sm.mode === k}">${label}</button>`).join('')}</div><p class="help">${gunCount(A)} guns · about ${money(gunCount(A) * GUN_NIGHT)} per cold night. Auto keeps ${inch(sm.target)} underfoot.</p>` : `<p class="help">Works on natural snow. Optional snowmaking keeps the ground white: ${gunCount(A)} guns, about ${money(gunCount(A) * GUN_NIGHT)} per cold night.</p>${scnNo('snow') ? '<p class="help">No snowmaking on this mountain: it’s one of the scenario’s rules.</p>' : `<button class="btn secondary" data-action="smInstall" ${closed && state.cash >= snowmakingCost(A) ? '' : 'disabled'}>Add snowmaking · ${money(snowmakingCost(A))}</button>`}`}
+    ${areaSnowSection(A, 'Works on natural snow. Optional snowmaking keeps the ground white')}
     ${closed ? '<button class="btn secondary" data-action="editArea">Edit painted area</button>' + removeBlock('this guest area', `Remove ${esc(A.name)}? You get back ${money((A.cost || 0) * 0.25)}.`) : ''}`;
 }
 // A lift station at the very edge of a guest area belongs to it. A station counts as in an area by the one square
@@ -7272,6 +7280,9 @@ const GLADE_THIN = {
 const GLADE_CELL_COST = 90, GLADE_THIN_TREE = 120, GLADE_LINES = 4, GLADE_MIN_TREES = 0.35; // trees per cell needed to call it forest
 const GLADE_NAMES = ['Fox Glade', 'Hemlock Glade', 'The Woods', 'Spruce Trap', 'Owl Hollow', 'Timber Tumble', 'Birch Bowl', 'Deer Run Glade', 'Shadow Woods', 'Needle Drop', 'Pine Box', 'Lost Woods'];
 const isGlade = (A) => !!A && A.kind === 'glade';
+const isLearn = (A) => !!A && !isHub(A) && !isGlade(A); // older learning areas may have no kind
+// Areas that can have snow guns: guest areas, and learning areas (James Rothman's idea, Dec 4 and 7).
+const smArea = (A) => isHub(A) || isLearn(A);
 const areaById = (id) => world.areas.find((a) => a.id === id);
 function gladeTreeCount(cells) { let n = 0; for (const k of cells) treesInBrush({ x: keyX(k), z: keyZ(k) }, 0.5, () => n++); return n; }
 // How tight a glade is now: the trees standing against the forest it was cut from (replanting tightens it).
@@ -7577,7 +7588,7 @@ function computeNetwork() {
   cacheHubs();
   for (const t of world.trails) {
     if (t.link) { t.from = t.link === 'top' ? { kind: 'lift', obj: t.L } : { kind: 'trail', obj: t.parent }; t.to = t.link === 'top' ? { kind: 'trail', obj: t.parent } : { kind: 'lift', obj: t.L }; continue; }
-    if (t.virtual && !t.glade) { const L = liftById(t.lift); t.from = t.to = L ? { kind: 'lift', obj: L } : null; continue; }
+    if (t.virtual && !t.glade) { const L = liftById(t.lift), A = areaById(t.area); t.from = t.to = L ? { kind: 'lift', obj: L } : null; t.open = !(A && A.closed); continue; }
     if (t.glade) { const A = areaById(t.glade), G = GLADE_THIN[A ? gladeLevel(A) : 'classic']; t.sign = Math.min(3, Math.max(t.an.rating + G.bump, G.floor)); t.gladeRisk = G.risk; t.gladeSevere = G.severe; t.open = !(A && A.closed); }
     t.from = connAt(t.samples[0], t, 'start');
     t.to = connAt(t.samples[t.samples.length - 1], t, 'end');
@@ -9271,15 +9282,20 @@ function areaSheet(A) {
   return `<div class="sheet-title"><span class="swatch" style="background:${hexOf(0x2f9e6a)}"></span>
       <input class="name" id="nameInput" value="${esc(A.name)}" maxlength="28" aria-label="Area name">${NAME_DICE}
       <button class="x" data-action="close" aria-label="Close">✕</button></div>
+    <div class="status"><span class="pill ${A.closed ? 'off' : 'on'}">${A.closed ? 'Closed' : 'Open'}</span>${visiting ? '' : `<button class="link" data-action="learnOpen">${A.closed ? 'Open learning area' : 'Close learning area'}</button>`}</div>
     <p class="help">Learning area · ${fmtAcres(acresOf(A.cells.length), 1)} of gentle, groomed snow where first-timers find their feet.</p>
+    ${A.closed ? '<p class="conn warn">Closed: first-timers start on a real trail or sign up for a lesson, and ski school classes for first-timers can’t go out.</p>' : ''}
     ${lifts.length ? `<p class="conn">Served by ${lifts.map((L) => esc(L.name)).join(', ')}.</p>`
       : '<p class="conn warn">No lift serves it yet. Build a magic carpet or T-bar with both stations inside it.</p>'}
     <dl class="kv">
       ${open ? `<div><dt>Skiing now</dt><dd>${skiing}</dd></div><div><dt>Runs today</dt><dd>${runs}</dd></div>` : ''}
       <div><dt>Grooming</dt><dd>${money(A.cells.length * AREA_GROOM_CELL)}/night</dd></div>
+      ${state.summer ? '' : `<div><dt>Snow underfoot</dt><dd>${inch(hubDepth(A))}</dd></div>`}
     </dl>
+    ${!state.summer && lines.length && lines.every((t) => t.snowOk === false) ? `<ul class="problems soft"><li>Not enough snow to learn on: it needs ${inch(OPEN_NEED[0])}. Until it snows, or you make some, first-timers start on a real trail.</li></ul>` : ''}
     <div class="toggle-row"><div><b>Lessons only</b><span>${A.lessons ? 'Kept for ski school classes. First-timers on their own sign up for a lesson or start on a real trail, and some grumble.' : 'Everyone can learn here. Switch on to keep it for ski school classes.'}</span></div>
       <button class="switch" role="switch" aria-checked="${!!A.lessons}" data-action="areaLessons" aria-label="Lessons only" ${visiting ? 'disabled' : ''}><i></i></button></div>
+    ${state.summer ? '' : areaSnowSection(A, 'Natural snow only. Snowmaking keeps it white when the rest of the mountain is thin')}
     ${shut() && !visiting ? `<button class="btn secondary" data-action="editArea">Edit learning area</button>` : ''}
     ${state.phase === 'closed' ? removeBlock('this learning area', `Remove ${esc(A.name)}? You get back ${money((A.cost || 0) * 0.25)}.`) : ''}`;
 }
@@ -9407,6 +9423,7 @@ function sheetAct(b) {
   else if (a === 'laneLift' && obj && obj.chairCount != null && !visiting) { obj.lane = !obj.lane || undefined; renderSheet(); scheduleSave(); }
   else if (a === 'learnLift' && obj && obj.chairCount != null && LIFT_TYPES[obj.type].surface) { obj.learn = !obj.learn || undefined; renderSheet(); scheduleSave(); }
   else if (a === 'liftWho' && obj && obj.chairCount != null && LIFT_TYPES[obj.type].surface) { const v = b.dataset.v; obj.learn = v === 'learn' || undefined; obj.lessons = v === 'lessons' || undefined; loReset(); renderSheet(); scheduleSave(); }
+  else if (a === 'learnOpen' && isLearn(obj) && !visiting) { pushUndo(obj.closed ? 'opening a learning area' : 'closing a learning area'); obj.closed = !obj.closed || undefined; obj.snowClosed = undefined; computeNetwork(); loReset(); labelsDirty = true; scheduleSave(); renderSheet(); }
   else if (a === 'areaLessons' && obj && obj.kind === 'learn') { obj.lessons = !obj.lessons || undefined; loReset(); renderSheet(); scheduleSave(); }
   else if (a === 'undo') draftUndo();
   else if (a === 'cancel') { resetDraft(); renderSheet(); }
@@ -9553,8 +9570,8 @@ function sheetAct(b) {
     const cost = snowmakingCost(obj);
     if (!shut() || state.cash < cost || (obj.sm && obj.sm.on)) return;
     pushUndo(`snowmaking on ${obj.name}`);
-    state.cash -= cost; obj.sm = { on: true, mode: 'auto', target: isHub(obj) ? 18 : Math.max(needOf(obj) + 12, 30) };
-    if (isHub(obj)) obj.cost = (obj.cost || 0) + cost;
+    state.cash -= cost; obj.sm = { on: true, mode: 'auto', target: isHub(obj) ? 18 : isLearn(obj) ? LEARN_SM_TARGET : Math.max(needOf(obj) + 12, 30) };
+    if (obj.cells) obj.cost = (obj.cost || 0) + cost;
     rebuildGuns(); updateCash(true); renderSheet(); scheduleSave();
     toast(`Snowmaking added to ${obj.name} · −${money(cost)}`);
   }
@@ -10110,7 +10127,7 @@ function updateLabels() {
       } else if (isGlade(A)) {
         const signs = world.trails.filter((t) => t.glade === A.id).map(trailSign), sg = signs.length ? Math.max(...signs) : null;
         setLabel(A.labelEl, `${sg != null ? `<span class="rsym">${ratingSymbol(sg, 12)}</span>` : '<i class="bdot" style="background:#2f7d55"></i>'}<span>${esc(A.name)}</span>${A.closed ? '<em>Closed</em>' : open ? `<span class="cnt"><b>${n}</b> in the trees</span>` : ''}`);
-      } else setLabel(A.labelEl, `<i class="bdot" style="background:#2f9e6a"></i><span>${esc(A.name)}</span>${open ? `<span class="cnt"><b>${n}</b> learning</span>` : ''}`);
+      } else setLabel(A.labelEl, `<i class="bdot" style="background:#2f9e6a"></i><span>${esc(A.name)}</span>${A.closed ? '<em>Closed</em>' : open ? `<span class="cnt"><b>${n}</b> learning</span>` : ''}`);
       A.labelEl.classList.toggle('sel', !!(selected && selected.obj === A));
       A.labelEl._prio = 1;
     }
@@ -15684,7 +15701,7 @@ const lampGlow = glowPoints(MAX_LIGHTS, 6, 0xfff0c8);
 const litPools = new THREE.Group();
 scene.add(litPools);
 const POOL_MAT = new THREE.MeshBasicMaterial({ color: 0xfff1cf, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-let lampSpots = [], autoPoles = [];
+let lampSpots = [], autoPoles = [], lampsOn = [], lampOnSig = null;
 function rebuildLights() {
   lampSpots = []; autoPoles = [];
   const gone = world.noPoles || [];
@@ -15729,17 +15746,26 @@ function rebuildLights() {
   }
   lightMesh.count = lampSpots.length;
   lightMesh.instanceMatrix.needsUpdate = true;
-  const pos = lampGlow.geometry.attributes.position.array;
-  lampSpots.forEach((p, i) => pos.set([p.x, p.y, p.z], i * 3));
-  lampGlow.geometry.attributes.position.needsUpdate = true;
+  lampOnSig = null;
   renderer.shadowMap.needsUpdate = true;
+}
+// A closed trail's lights stay off: only open trails' lamps glow and light the snow, as only they're on the bill
+// (`nightCost`). They used to glow on a closed trail too (James Rothman, Dec 7).
+function syncLampsOn() {
+  const sig = `${lampSpots.length}:${realTrails().filter((t) => t.lit && !t.open).map((t) => t.id).join(',')}`;
+  if (sig === lampOnSig) return;
+  lampOnSig = sig; lampsOn = lampSpots.filter((p) => p.t.open);
+  const pos = lampGlow.geometry.attributes.position.array;
+  lampsOn.forEach((p, i) => pos.set([p.x, p.y, p.z], i * 3));
+  lampGlow.geometry.attributes.position.needsUpdate = true;
 }
 // After dark, lit trails glow when the night plan is running (and always in the night preview).
 function updateNightLights() {
   const on = duskK > 0.15 && trailLightsShow();
   const k = on ? duskK : 0;
+  syncLampsOn();
   litPools.visible = false; // lit trails are lit by the light map, from their poles
-  lampGlow.geometry.setDrawRange(0, k > 0 ? lampSpots.length : 0);
+  lampGlow.geometry.setDrawRange(0, k > 0 ? lampsOn.length : 0);
   lampGlow.material.opacity = k;
 }
 
@@ -15815,7 +15841,7 @@ function drawLightMap() {
   if (open) for (const p of lotPoleList) if (poleOn(p)) spot(p.x, p.z, 6.5, LAMP, 0.7);
   // floodlights on the lift terminals light the loading and unloading areas
   for (const L of world.lifts) if (liftLightOn(L)) for (const p of [L.a, L.b]) spot(p.x, p.z, 6, LAMP, 0.8);
-  if (trailLightsShow()) for (const sp of lampSpots) spot(sp.x, sp.z, 5.5, LAMP, 0.75);
+  if (trailLightsShow()) for (const sp of lampsOn) spot(sp.x, sp.z, 5.5, LAMP, 0.75);
   lightTex.needsUpdate = true;
 }
 
@@ -15956,7 +15982,7 @@ function updateEveningGlow() {
   if (sig !== lightSig) { lightSig = sig; rebuildGlows(); }
   const dark = duskK, open = state.phase === 'open' || lookLit();
   // windows and which pools are on, when something changes
-  const lit = (lookNow || '') + (state.phase === 'open' ? Math.round(sstep(EVENING[0] - 25, EVENING[0] + 15, state.time) * 8) : 0) + ':' + world.buildings.map((B) => (bldLitNow(B) ? 1 : 0)).join('') + world.lifts.map((L) => (liftLightOn(L) ? 1 : 0)).join('') + (open ? lotsOpen() : 'c') + (dark > 0.1 ? 'd' : '') + (trailLightsShow() ? 'n' + lampSpots.length : '') + (state.phase === 'report' ? 'r' + Math.round(nightK() * 8) : '');
+  const lit = (lookNow || '') + (state.phase === 'open' ? Math.round(sstep(EVENING[0] - 25, EVENING[0] + 15, state.time) * 8) : 0) + ':' + world.buildings.map((B) => (bldLitNow(B) ? 1 : 0)).join('') + world.lifts.map((L) => (liftLightOn(L) ? 1 : 0)).join('') + (open ? lotsOpen() : 'c') + (dark > 0.1 ? 'd' : '') + (trailLightsShow() ? 'n' + lampOnSig : '') + (state.phase === 'report' ? 'r' + Math.round(nightK() * 8) : '');
   if (lit !== litSig) {
     litSig = lit;
     // by day windows look like glass; as dusk falls they turn lit or dark
@@ -23270,8 +23296,8 @@ function refreshSnowState(w) {
 }
 
 /* ---------- Snowmaking ---------- */
-function gunCount(t) { return isHub(t) ? Math.max(1, Math.ceil(t.cells.length / 60)) : Math.max(2, Math.ceil(t.an.len / GUN_SPACING * widthFactor(t) - 0.001)); }
-function snowmakingCost(t) { return gunCount(t) * GUN_COST + Math.round((isHub(t) ? t.cells.length : t.an.len) * PIPE_PER_UNIT / 100) * 100; }
+function gunCount(t) { return t.cells ? Math.max(1, Math.ceil(t.cells.length / 60)) : Math.max(2, Math.ceil(t.an.len / GUN_SPACING * widthFactor(t) - 0.001)); }
+function snowmakingCost(t) { return gunCount(t) * GUN_COST + Math.round((t.cells ? t.cells.length : t.an.len) * PIPE_PER_UNIT / 100) * 100; }
 function smWants(t) {
   const sm = t.sm;
   if (!sm || !sm.on) return false;
@@ -23292,7 +23318,7 @@ function runSnowmaking(lo) {
     if (eff <= 0) { tooWarm++; continue; }
     run.push({ t, eff, g: gunCount(t) });
   }
-  for (const A of world.areas.filter(isHub)) {
+  for (const A of world.areas.filter(smArea)) {
     A.smRanTonight = false;
     const sm = A.sm;
     if (!sm || !sm.on || sm.mode === 'off' || gunsPacked() || (sm.mode === 'auto' && hubDepth(A) >= sm.target)) continue;
@@ -23335,7 +23361,7 @@ const waterGuns = () => villageGuns() + pondGuns();
 function smGunsInstalled() {
   let n = 0;
   for (const t of realTrails()) if (t.sm && t.sm.on) n += gunCount(t);
-  for (const A of world.areas) if (isHub(A) && A.sm && A.sm.on) n += gunCount(A);
+  for (const A of world.areas) if (smArea(A) && A.sm && A.sm.on) n += gunCount(A);
   if (state.baseSm) n += baseGuns();
   return n;
 }
@@ -23721,10 +23747,13 @@ function rebuildGuns() {
       gunSpots.push({ x, y: heightAt(x, z), z, aim: Math.atan2(dz * side, -dx * side), t });
     }
   }
-  for (const A of world.areas.filter(isHub)) if (A.sm && A.sm.on) {
-    const n = gunCount(A);
+  for (const A of world.areas.filter(smArea)) if (A.sm && A.sm.on) {
+    const n = gunCount(A), set = A.set || new Set(A.cells);
+    // a learning area's guns stand round its edge, out of the beginners' way
+    const edge = isLearn(A) ? A.cells.filter((k) => { const x = keyX(k), z = keyZ(k); return !set.has(cellKey(x + 1, z)) || !set.has(cellKey(x - 1, z)) || !set.has(cellKey(x, z + 1)) || !set.has(cellKey(x, z - 1)); }) : [];
+    const from = edge.length >= n ? edge : A.cells;
     for (let i = 0; i < n && gunSpots.length < MAX_GUNS; i++) {
-      const k = A.cells[Math.floor(i * A.cells.length / n)], x = keyX(k), z = keyZ(k);
+      const k = from[Math.floor(i * from.length / n)], x = keyX(k), z = keyZ(k);
       gunSpots.push({ x, y: heightAt(x, z), z, aim: i * 2.4, t: A });
     }
   }
@@ -23890,7 +23919,7 @@ const baseBare = () => baseZone().length > 0 && baseDepth() < BASE_NEED;
 // was counted (and paid for) twice (Adum888, Nov 27).
 let baseGunMemo = { key: '', z: null };
 function baseGunZone() {
-  const z = baseZone(), H = world.areas.filter((A) => isHub(A) && A.sm && A.sm.on);
+  const z = baseZone(), H = world.areas.filter((A) => smArea(A) && A.sm && A.sm.on);
   if (!H.length) return z;
   const key = `${baseZoneKey}#${H.map((A) => `${A.id}:${A.cells.length}:${A.cells[0]}`).join(',')}`;
   if (baseGunMemo.key === key && baseGunMemo.z) return baseGunMemo.z;
@@ -23905,14 +23934,15 @@ const baseSmCost = () => baseGuns() * GUN_COST + BASE_PIPE;
 // Every snow gun at once, trails, guest areas and the base, plus all the guest areas on their own (Adum888's idea, Nov 30).
 const smHubs = () => world.areas.filter((A) => isHub(A) && A.sm && A.sm.on);
 const smTrailsOn = () => world.trails.filter((t) => t.sm && t.sm.on);
-const smAll = () => [...smTrailsOn().map((t) => t.sm), ...smHubs().map((A) => A.sm), ...(state.baseSm ? [state.baseSm] : [])];
+const smLearn = () => world.areas.filter((A) => isLearn(A) && A.sm && A.sm.on);
+const smAll = () => [...smTrailsOn().map((t) => t.sm), ...smHubs().map((A) => A.sm), ...smLearn().map((A) => A.sm), ...(state.baseSm ? [state.baseSm] : [])];
 const smShared = (sms) => (sms.length && sms.every((m) => m.mode === sms[0].mode) ? sms[0].mode : null);
 const smSeg = (act, mode, label) => `<div class="seg" role="group" aria-label="${label}">${[['auto', 'Auto', 'each to its target'], ['always', 'Always', 'every cold night'], ['off', 'Off', 'guns idle']]
   .map(([k, l, sub]) => `<button data-action="${act}" data-v="${k}" aria-pressed="${mode === k}">${l}<small>${sub}</small></button>`).join('')}</div>`;
 function allSnowSection() {
   const all = smAll(), hubs = smHubs();
   if (visiting || !all.length) return '';
-  const nT = smTrailsOn().length, parts = [nT ? `${nT} ${nT === 1 ? 'trail' : 'trails'}` : '', hubs.length ? `${hubs.length} guest ${hubs.length === 1 ? 'area' : 'areas'}` : '', state.baseSm ? 'the base area' : ''].filter(Boolean);
+  const nT = smTrailsOn().length, nL = smLearn().length, parts = [nT ? `${nT} ${nT === 1 ? 'trail' : 'trails'}` : '', hubs.length ? `${hubs.length} guest ${hubs.length === 1 ? 'area' : 'areas'}` : '', nL ? `${nL} learning ${nL === 1 ? 'area' : 'areas'}` : '', state.baseSm ? 'the base area' : ''].filter(Boolean);
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
   return `<div class="field-label">All snow guns</div>${smSeg('smAll', smShared(all), 'All snow guns')}
     <p class="help">Sets the guns on ${list} at once${smShared(all) ? '' : ' (right now they’re mixed)'}. Always makes snow every cold night, even with plenty already down: more snow, a bigger bill. You can still change any one on its own card.</p>
@@ -31984,6 +32014,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.41.0', date: 'Dec 7, 2026', title: 'Snow guns for learning areas', items: [
+    'Learning areas can have snowmaking. Select one overnight and choose Add snowmaking: its guns stand round the edge, out of the beginners’ way, and keep the bunny hill open when natural snow is thin. Choose Auto, Always or Off like on a guest area, and All snow guns in Manage › Snow includes them. Thanks James!',
+    'You can close a learning area from its panel, and open it again. While it’s closed, first-timers start on a real trail or sign up for a lesson.',
+    'A learning area’s panel shows the snow underfoot, and says when there isn’t enough to learn on.',
+    'Fixed: the lights on a closed trail stayed on at night. They now switch off while the trail is closed, matching the night bill, which already left closed trails out. Thanks James!',
+  ] },
   { v: '4.40.0', date: 'Dec 5, 2026', title: 'Faster days', items: [
     'Busy resorts now work out their day up to almost twice as fast, so the top speeds and skipping to the day report are much quicker. Your guests make the same choices as before: the game just thinks faster.',
     'Skip to the day report keeps going while you look at another tab. Before, it almost stopped until you came back.',
