@@ -554,6 +554,7 @@ One row per active branch, so nobody edits the same thing at once. Remove the ro
 
 | Branch | Who | What | Started |
 |---|---|---|---|
+| `ccr-7e5b052a-sbf8wu` | Claude | **4.43.2 Ski school routes overnight (feedback Dec 8 at Grand Hare: "trying to connect a green beginner trail to a ski school… it will not recognize the connection"). Not published yet.** Quick-fix tier: 276-ski-classes. See the Dec 8 ski school note. | Dec 8 |
 | `ccr-35438940-mjunqs` | Claude | **4.43.1 Fewer false save warnings (Phil, Dec 8: "look into the save errors"). Published Dec 8 on Phil's "Publish when green" (all six groups green on a6df909).** See the Dec 8 note. Before it on this branch, **4.43.0 A split trail stays one trail (Phil, Dec 7: "Yes, build it", from James's next note: "keep it under one trail… control wether u make snow on the top/bottom/or both"). Published Dec 7 on Phil's "Publish." (all six groups green on 7942d1c).** See the Dec 7 linked-parts note. Before it on this branch, **4.42.0 Split a trail in two (Phil, Dec 7: "1. Sounds great", James Rothman's idea at Elk Bowl: "Open only the lower/upper portion of a trail"). Published Dec 7 on Phil's "Publish" (all six groups green on ceb99eb).** See the Dec 7 split note. Before it on this branch, **4.41.0 Snow guns for learning areas, closed trails' lights off (Phil, Dec 7: "fix the trail lights and do snowmaking for learning areas", from James Rothman's feedback at Elk Bowl, Dec 4 and Dec 7). Published Dec 7 on Phil's "Publish when green" (all six groups green on a0f4dc3).** See the Dec 7 note. | Dec 7 |
 | `ccr-15ed5236-9y8vh9` | Claude | **4.40 Faster days (Phil, Dec 5: "Let's do all we can to increase speeds"), published Dec 5.** The guest sim is 31–48% quicker (same results), and a skipped day keeps going in a hidden tab. See the Dec 5 note. | Dec 5 |
 | `claude/resort-save-compatibility-4gc1nm` | Claude | **Old-save safety net (Phil, Dec 4: worried a resort saved weeks ago won't load after updates).** **4.39.1**, test-tier: feature (saves). The safety net had no saves newer than 2.64.1 (Oct 30), so nothing checked 3.x/4.x saves, and no test loaded a resort file made by an older version. Now: `tests/fixtures/saves` has 3.0, 4.0, 4.10, 4.31, 4.39 (capture-saves.mjs builds what each version can: the 4.x buildings, a truck menu, a lesson lane, a gondola mid-station, an event; types a version lacks are skipped), `32-old-saves` covers 2.x/3.x and new `284-old-saves-4` the rest (shared `oldSaves`). New `tests/capture-files.mjs` + `tests/fixtures/files`: resort files from 4.31 and 4.39 on Juniper, a builder mountain (`c:79631382621k3p`, `CUSTOM_OFF = false` to start it) and a hand-shaped copy of Juniper; `285-old-resort-files` loads each through Your mountains › Load a file on a fresh device, checks it before Play (a day in progress moves on once Play is pressed), then plays on. Checked it fails when the loader is broken. `SAVE_V` (3) in `saveData`; `readResortFile` accepts `3 <= v <= SAVE_V` instead of exactly 3. RELEASING.md says how to add a release's saves and files. Old-version events didn't book in capture (old `bookEvent` returned nothing at midwinter); `migrateEvents` stays covered by 272. Published Dec 4 on Phil's "Publish" (all six groups green on 80c1b1a). | Dec 4 |
@@ -1093,6 +1094,17 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
   Skip run at the same pace, which is what a Firefox player reported.
 
 ## AI collaboration notes
+
+### 2026-12-08 · Claude · 4.43.2 Ski school routes overnight (branch `ccr-7e5b052a-sbf8wu`, not published)
+
+Feedback Dec 8 from Grand Hare (custom mountain, season 2, 2 schools, 9 lifts): couldn't get a green trail to "connect" to the school.
+Replayed their save: in the day both schools did send Level 2 (Gateway Express, 2 greens), Level 3 and private lessons out, but
+overnight the card said "none yet" for every level, because `findRoute`/`tourEdges` used `canLoad` (false whenever the resort is
+shut). Level 1 really stayed in the yard: Cub Conveyor and Meadow T-bar/Little Lift stand 40–60 m from the schools on ordinary
+green trails, with no learning area. Now `classLift(L)` is `canLoad` while open and `L.open` otherwise; `classRoute` re-checks its
+signature on every call while shut (the clock stands still overnight) and keys on `netGen` and the phase. `yardWhy(B)` names a
+carpet or T-bar within Level 1 reach that serves no learning area. During the day nothing changes (netGen didn't move in a full
+day at Grand Hare). Scenario 276 checks the overnight card and the named carpet. (Claude, Dec 8)
 
 ### 2026-12-08 · Claude · 4.43.1 Fewer false "hasn't saved online" warnings (branch `ccr-35438940-mjunqs`, published Dec 8 on Phil's "Publish when green"; GitHub run green on a6df909)
 - Phil asked about the 'A resort hasn’t saved online for over an hour' reports (116 from 56 players in 8 days). Most of them, 251 of 292 in 14 days, came from pages older than 4.30.1 (still open in a tab); since 4.30.1 there have been 41 reports from 29 players, about 5 a day.

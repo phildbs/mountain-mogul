@@ -23,6 +23,12 @@ export default async function ({ browser, url }) {
     return 'no school spot'; })()`);
   eq(built, 'ok', 'built the area, carpet and school');
 
+  // overnight, while you build, the card already says where tomorrow's classes go; a carpet on a plain trail is named
+  const night = await g.ev(`(() => { const S = world.buildings.find((o) => o.type === 'school'), w = classWhere(S).split('<br>'), keep = world.areas;
+    world.areas = []; const yard = yardWhy(S); world.areas = keep; return { phase: state.phase, l1: w[0], l3: w[2], yard, area: keep[0].name }; })()`);
+  assert(night.phase !== 'open' && night.l1.includes(night.area) && /, then /.test(night.l3), `the card shows the routes overnight (${night.l1} / ${night.l3})`);
+  assert(/is close by, but it serves a trail/.test(night.yard), `a carpet by the school without a learning area is named (${night.yard})`);
+
   // more private lessons than usual today, so the test sees some
   await g.ev(`window.keepPrivWant = privWant; privWant = (ab) => (ab >= 1 ? 0.25 : 0); state.day = 40; openDay()`);
   const routes = await g.ev(`(() => { const S = world.buildings.find((o) => o.type === 'school'), r = [1, 2, 3].map((lv) => classRoute(S, lv));
