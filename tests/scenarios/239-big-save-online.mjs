@@ -60,7 +60,7 @@ export default async function ({ browser, url }) {
     const realFit = fitSave, realToast = toast; let told = '';
     fitSave = () => 0; toast = (m) => { told = m; };
     state.history = Array.from({ length: 14 }, (_, i) => ({ day: 30 + i, note: 'x'.repeat(150000) }));
-    try { CLOUD.lastUp = 0; CLOUD.sentJson = ''; CLOUD.bigWarned = null; await cloudSave(false); } finally { fitSave = realFit; toast = realToast; }
+    try { for (const i of [1, 2]) { CLOUD.lastUp = 0; CLOUD.sentJson = ''; CLOUD.bigWarned = null; await cloudSave(false); } } finally { fitSave = realFit; toast = realToast; }
     return { err: CLOUD.error, told };
   })()`);
   eq(refused.err, 'Your resort is too big to save online right now.', 'the database’s size refusal reads as too big');

@@ -21,15 +21,25 @@ export default async function ({ browser, url }) {
   })()`);
   eq(quiet, { warned: 0, badge: false, pend: false }, 'progress waiting since an earlier visit goes online without a warning');
 
-  // an upload that fails after progress has waited over an hour is still said out loud, and on the card
+  // 4.43.1: back after a day away, the first upload fails (a laptop just waking) and the next goes up: no warning, though
+  // the progress has waited over an hour. About half the reports were this (Dec 8).
+  const fail = `async () => { localStorage.setItem('FAKE_OFFLINE', '1'); try { CLOUD.lastUp = 0; CLOUD.sentJson = ''; await cloudSave(false); } finally { localStorage.removeItem('FAKE_OFFLINE'); } clearTimeout(CLOUD.upTimer); }`;
+  const waking = await g.ev(`(async () => {
+    const s = activeSlot(); state.cash += 1; saveNow(); s.pendSince = Date.now() - 20 * 3600000; behindWarned = null; __told = [];
+    await (${fail})(); const err = CLOUD.error; saveNow();
+    CLOUD.lastUp = 0; CLOUD.sentJson = ''; await cloudSave(false);
+    return { err, warned: __told.filter((m) => /hasn’t saved online/.test(m)).length, pend: !!s.pendSince, streak: upStreak };
+  })()`);
+  eq(waking, { err: 'Can’t reach the server. Check your connection.', warned: 0, pend: false, streak: null }, 'one failed upload on return, then saved: no warning');
+
+  // uploads still failing on a second try, after progress has waited over an hour: said out loud once, and on the card
   const loud = await g.ev(`(async () => {
     const s = activeSlot(); state.cash += 1; saveNow(); s.pendSince = Date.now() - 2 * 3600000; behindWarned = null; __told = [];
-    localStorage.setItem('FAKE_OFFLINE', '1');
-    try { CLOUD.lastUp = 0; CLOUD.sentJson = ''; await cloudSave(false); } finally { localStorage.removeItem('FAKE_OFFLINE'); }
-    clearTimeout(CLOUD.upTimer);
-    return { warned: __told.filter((m) => /hasn’t saved online/.test(m)).length, badge: slotRows().find((r) => r.id === s.id).behind };
+    await (${fail})(); const first = __told.filter((m) => /hasn’t saved online/.test(m)).length;
+    await (${fail})(); await (${fail})(); saveNow();
+    return { first, warned: __told.filter((m) => /hasn’t saved online/.test(m)).length, badge: slotRows().find((r) => r.id === s.id).behind };
   })()`);
-  eq(loud, { warned: 1, badge: true }, 'a failed upload after an hour warns once and marks the card');
+  eq(loud, { first: 0, warned: 1, badge: true }, 'a second failed upload after an hour warns once and marks the card');
   await g.ev(`(async () => { CLOUD.lastUp = 0; CLOUD.sentJson = ''; await cloudSave(true); })()`);
 
   // Save to a file, from the mountain's ⋯ on the title screen
