@@ -12976,7 +12976,7 @@ function lotSheet(P) {
   const i = parks().indexOf(P); if (i < 0) return '<p class="help">This lot is gone.</p>';
   const live = state.phase === 'open', used = stalls.filter((s) => s.lot === i && s.car).length;
   return `<div class="sheet-title"><span class="swatch" style="background:#2565d4"></span><h3>${esc(P.name)}</h3><button class="x" data-action="close" aria-label="Close">✕</button></div>
-    <p class="help">${isGarage(P) ? `A parking garage: ${parkSpaces(P)} spaces on ${parkLv(P)} levels` : `${parkSpaces(P)} spaces in ${P.R} ${P.R === 1 ? 'aisle' : 'aisles'}`}${live ? ` · <b>${used}</b> in use` : ''}. ${parkReached(i) ? (lotOpenNow(i) ? 'Open today.' : 'Closed today in Operations.') : '<b>No road reaches an entrance</b>, so no cars park here.'}</p>
+    <p class="help">${isGarage(P) ? `A parking garage: ${parkSpaces(P)} spaces on ${parkLv(P)} levels` : `${parkSpaces(P)} spaces in ${P.R} ${P.R === 1 ? 'aisle' : 'aisles'}`}${live ? ` · <b>${used}</b> in use` : ''}. ${parkReached(i) ? (lotOpenNow(i) ? 'Open today.' : 'Closed today in Operations.') : '<b>No road reaches an entrance</b>, so no cars park here. It costs nothing to run until one does.'}</p>
     ${roadsOk() ? `<button class="btn secondary wide" data-action="lotEdit">${lotBuildable() ? 'Change it' : 'Change it overnight'}</button>` : ''}
     <button class="link" data-action="manage" data-v="parking">Parking ›</button>`;
 }
@@ -12993,7 +12993,14 @@ function proadSheet(R) {
 // A lot is open today unless today's plan closes it (Operations).
 const lotOpenNow = (i) => { const P = parks()[i]; return !P || !runOps || !(runOps.lotsOff || []).includes(P.id); };
 const stallOk = (i) => (newLots() ? lotOpenNow(stalls[i].lot) && parkReached(stalls[i].lot) : i < lotsOpen() * SPACES_PER_SECTION);
-const openRun = (P) => parks().reduce((a, Q) => a + (P && (P.lotsOff || []).includes(Q.id) ? 0 : parkRunOf(Q)), 0); // your lots open on plan P, a day
+// Turned away while a lot no road reaches stood empty (Aspen Crest, Dec 9: "my other parking lots weren't filled up"):
+// say which, rather than calling the parking full.
+function noRoadNote(r, plain, short) { // HTML, or plain text for the report's tip (escaped where it's drawn); short: no how-to
+  const L = r && r.turnedAway && r.noRoad; if (!L || !L.length) return '';
+  const n = L.reduce((a, x) => a + x[1], 0), names = L.map((x) => (plain ? x[0] : esc(x[0])));
+  return `${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`} ${L.length === 1 ? 'has' : 'have'} no road to ${L.length === 1 ? 'its' : 'their'} entrance, so ${n.toLocaleString('en-US')} spaces stayed empty${short ? '.' : ` while ${r.turnedAway.toLocaleString('en-US')} guests were turned away. Tap ${L.length === 1 ? 'its' : 'an'} edge beside a road to add an entrance, or draw a road to one (Roads), and cars can park there.`}`;
+}
+const openRun = (P) => parks().reduce((a, Q, i) => a + ((P && (P.lotsOff || []).includes(Q.id)) || !parkReached(i) ? 0 : parkRunOf(Q)), 0); // your lots open on plan P, a day (one no road reaches costs nothing: no cars to plow for)
 const openSpaces = (P) => (newLots() ? parks().reduce((a, Q) => a + (P && (P.lotsOff || []).includes(Q.id) ? 0 : parkSpaces(Q)), 0) : lotsIn(P) * SPACES_PER_SECTION);
 // Spaces at a base's lots (for the two-base goals): the map's own lot there, or any of yours nearest it.
 const baseSpaces = (k) => (newLots() ? stalls.filter((s) => baseOfLot(s.lot) === k).length : lotSize(k) * SPACES_PER_SECTION);
@@ -15150,6 +15157,7 @@ function endDay() {
     event: evToday ? evToday.type : null, evGrade, sev: today.sevOut && today.sevOut.length ? today.sevOut : null,
     liftRides: Object.fromEntries(world.lifts.map((L) => [L.id, today.liftRiders[L.id] || 0])), // favourites, for which lot guests choose
     lotCars: today.lotCars || null,
+    noRoad: newLots() && parks().some((P, i) => !parkReached(i)) ? parks().map((P, i) => (parkReached(i) ? null : [P.name, parkSpaces(P)])).filter(Boolean) : undefined, // empty all day, whatever the crowd
     bases: baseCount() > 1 ? { lots: Array.from({ length: baseCount() }, (_, k) => (today.lotCars || {})[k] || 0), names: Array.from({ length: baseCount() }, (_, k) => baseName(k)), crossings: today.crossings || 0, stranded: today.crossStranded || 0,
       gondola: crossSites().lifts.some((e) => e.L.open), shuttle: crossSites().stns.filter((S) => S && S.some(bldOpenNow)).length > 1 } : null, // more than one base: who parked where, and getting between them
     liftWaits: Object.fromEntries(world.lifts.filter((L) => (today.liftRiders[L.id] || 0) >= 10).map((L) => [L.id, Math.round(today.liftWait[L.id] / today.liftRiders[L.id] * 10) / 10])), // for Upgrade lift
@@ -24318,7 +24326,7 @@ function advice() {
   if (r && !state.summer) {
     const c = r.complaints || {};
     if (r.avgWait > 12) add(false, `Lift lines averaged ${Math.round(r.avgWait)} minutes last time you opened. Another lift, or a faster one, would spread guests out.`, 'Build a lift', () => setTool('lift'));
-    if (r.turnedAway > 0) add(false, `${r.turnedAway} guests were turned away because the parking was full.`, 'Parking', () => openManage('blds'));
+    if (r.turnedAway > 0) add(false, noRoadNote(r) || `${r.turnedAway} guests were turned away because the parking was full.`, 'Parking', () => (noRoadNote(r) ? openRoads('parking') : openManage('blds')));
     if ((c.noRental || 0) > 0 && !world.buildings.some((B) => RENTS.includes(B.type))) add(false, `${c.noRental} guests wanted to rent skis. A rental shop at the base pays for itself.`, 'Build a rental shop', () => pickBuilding('rental'));
     if ((c.food || 0) > 20) hungerAdvice(r, add);
     parkAdvice(r, add);
@@ -27356,7 +27364,7 @@ function adviceFor(r) {
   const c = r.complaints || {}, has = (t) => world.buildings.some((B) => B.type === t), P = state.prices;
   const greens = realTrails().some((t) => runnable(t) && t.reachable && t.returns && trailSign(t) === 0);
   const tips = [
-    [r.turnedAway * (ticketOn(r.day) + 20), `${r.turnedAway} guests were turned away at the full parking lot, about ${money(r.turnedAway * ticketOn(r.day))} in tickets. ${!offsiteSpec() ? 'Set up off-site parking (Parking) with a shuttle station' : OFFSITE[state.offsite + 1] ? 'Upgrade off-site parking (Parking)' : 'Grow the main lot or add a second shuttle station'}, or let town buses bring more guests with a transit center.${state.ticketPeak == null && peakDay(r.day) ? ' On busy weekends you could also charge more for tickets.' : ''}`],
+    [r.turnedAway * (ticketOn(r.day) + 20), noRoadNote(r, true) || `${r.turnedAway} guests were turned away at the full parking lot, about ${money(r.turnedAway * ticketOn(r.day))} in tickets. ${!offsiteSpec() ? 'Set up off-site parking (Parking) with a shuttle station' : OFFSITE[state.offsite + 1] ? 'Upgrade off-site parking (Parking)' : 'Grow the main lot or add a second shuttle station'}, or let town buses bring more guests with a transit center.${state.ticketPeak == null && peakDay(r.day) ? ' On busy weekends you could also charge more for tickets.' : ''}`],
     [(c.noRental || 0) * P.rental, !has('rental') && !has('tuning') ? `${c.noRental} guests rented gear in town. A rental shop would have earned about ${money(c.noRental * P.rental)} today.` : ''],
     [(c.rentOut || 0) * P.rental, `Your rental shops ran out of skis for ${c.rentOut} guests (${money(c.rentOut * P.rental)}). Upgrade one, or build another, for more pairs.`],
     [(c.noLearn || 0) * 10, `${c.noLearn} first-timers had nowhere gentle to learn. Paint a learning area at the base (Landscape › Learning area) and add a magic carpet.`],
@@ -27439,7 +27447,7 @@ function whyToday(r) {
   }
   // The biggest leak: guests (and their money) lost to something you can fix.
   const c = r.complaints || {}, leaks = [];
-  if (r.turnedAway) leaks.push([r.turnedAway, `the lot filled and ${r.turnedAway.toLocaleString('en-US')} guests were turned away`]);
+  if (r.turnedAway) leaks.push([r.turnedAway, noRoadNote(r) ? `${r.turnedAway.toLocaleString('en-US')} guests were turned away while a lot with no road in stood empty` : `the lot filled and ${r.turnedAway.toLocaleString('en-US')} guests were turned away`]);
   if (r.offsite && r.offsite.full) leaks.push([r.offsite.full, `off-site parking filled too, turning away ${r.offsite.full.toLocaleString('en-US')}`]);
   if (r.leftLines) leaks.push([r.leftLines, `lift lines sent ${r.leftLines.toLocaleString('en-US')} guests home early${r.busiest && r.busiest.wait >= 10 ? ` (${r.busiest.name} averaged ${Math.round(r.busiest.wait)} min)` : ''}`]);
   if (r.refunded) leaks.push([r.refunded, `${r.refunded.toLocaleString('en-US')} guests never got on a lift and were refunded`]);
@@ -27488,7 +27496,8 @@ function showReport(r = state.lastReport, past = false) {
   }
   if (r.leftLines) note(4, `${r.leftLines} guests left early, fed up with lift lines.${r.lostSpend >= 100 ? ` They’d likely have spent about ${money(r.lostSpend)} more on food and shopping.` : ''}`);
   if (r.refunded) note(4, `${r.refunded} ${r.refunded === 1 ? 'guest' : 'guests'} never got on a lift and ${r.refunded === 1 ? 'was' : 'were'} refunded ${money(rv.refunds)}.`);
-  if (r.turnedAway && !(r.offsite && r.offsite.full)) note(4, `The parking lot filled up and ${r.turnedAway} guests were turned away. ${offsiteSpec() ? 'More' : 'Off-site parking with a shuttle'} would let them in.`);
+  if (noRoadNote(r)) note(4, noRoadNote(r, false, true));
+  else if (r.turnedAway && !(r.offsite && r.offsite.full)) note(4, `The parking lot filled up and ${r.turnedAway} guests were turned away. ${offsiteSpec() ? 'More' : 'Off-site parking with a shuttle'} would let them in.`);
   if (r.busiest) note(0, `${esc(r.busiest.name)} was the busiest lift: ${r.busiest.n} rides, ${r.busiest.wait < 1 ? 'under a minute' : Math.round(r.busiest.wait) + ' min'} average wait.`);
   if (r.popular) note(0, `${esc(r.popular.name)} was the most popular trail, skied ${r.popular.n} times.`);
   if (r.lunchPeak && r.lunchPeak.n) note(0, `The lunch rush peaked at ${clockLabel(r.lunchPeak.t)} with ${r.lunchPeak.n} guests eating.`);
@@ -28111,7 +28120,7 @@ function parkingPanel() {
   }).join('');
   const rows = parks().map((P, i) => { const used = stalls.filter((x) => x.lot === i && x.car).length, open = lotOpenNow(i), in_ = parkReached(i);
     return `<li class="lrow" data-action="goLot" data-i="${i}"><div class="l1"><span class="swatch" style="background:#2565d4"></span><b>${esc(P.name)}</b><span class="pill ${!in_ ? 'warn' : open ? 'on' : 'off'}">${!in_ ? 'No way in' : open ? 'Open' : 'Closed today'}</span></div>
-      <div class="l2"><span>${live && open ? `<b>${used}</b> of ` : ''}${parkSpaces(P)} spaces${live && open ? ' in use' : ''}</span><span>${isGarage(P) ? `Garage, ${parkLv(P)} levels · ` : ''}${money(Math.round(parkRunOf(P) * MOUNTAIN.costs))} a day open</span></div></li>`; }).join('');
+      <div class="l2"><span>${live && open ? `<b>${used}</b> of ` : ''}${parkSpaces(P)} spaces${live && open ? ' in use' : ''}</span><span>${isGarage(P) ? `Garage, ${parkLv(P)} levels · ` : ''}${in_ ? `${money(Math.round(parkRunOf(P) * MOUNTAIN.costs))} a day open` : 'Draw a road to an entrance'}</span></div></li>`; }).join('');
   return `${rows ? `<ul class="llist">${rows}</ul>` : '<p class="help warn">You have no parking lots. Guests come only by bus, off-site shuttle or from your hotels.</p>'}
     <p class="conn">${stalls.length.toLocaleString('en-US')} spaces${state.lastReport && state.lastReport.turnedAway ? ` · ${state.lastReport.turnedAway} turned away last day` : ''}</p>
     ${visiting ? '' : `<div class="row"><button class="btn secondary" data-action="roadsOpen" data-v="parking">Build or change lots</button><button class="btn secondary" data-action="roadsOpen" data-v="roads">Roads</button></div>`}
@@ -32267,6 +32276,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.43.3', date: 'Dec 9, 2026', title: 'Lots with no road in', small: true, items: [
+    'When guests are turned away while a lot or garage with no road to its entrance sits empty, the day’s report now names it and says how to fix it, instead of saying your parking was full.',
+    'A lot or garage no road reaches no longer costs anything to run, since no cars can park there.',
+  ] },
   { v: '4.43.2', date: 'Dec 8, 2026', title: 'Ski school routes overnight', small: true, items: [
     'A ski school’s card now shows where each class will ski while the resort is closed, so you can see a new green or blue run count as you build it. It used to say none yet until the day began.',
     'When first-timers stay in the yard because the carpet or T-bar by the school serves an ordinary trail, the card names it and says Level 1 needs a learning area (Trail tool › Learning area).',

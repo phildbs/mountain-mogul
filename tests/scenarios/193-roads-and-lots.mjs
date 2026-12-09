@@ -27,6 +27,12 @@ export default async function ({ browser, url }) {
   eq([a.lots, a.n, a.R, a.spaces, a.lined, a.ents, a.reached, a.sheet, a.tool], [2, 18, 3, 108, true, 0, false, true, 'roads'], 'an 18 by 3 lot, lined up with the road; no road to it yet, so no entrance yet');
   assert(a.cost >= 108 * PARK_SPACE_C && a.cost < 108 * PARK_SPACE_C + 200000, `priced by the space, plus levelling and trees (${a.cost})`);
   eq(await g.ev(`lotScores(1)[1]`), -1, 'no cars for a lot no road reaches');
+  // it costs nothing to run, and a day that turned guests away names it rather than calling the parking full (Aspen Crest, Dec 9)
+  const nr = await g.ev(`(() => { const P = parks()[1], r = { turnedAway: 500, noRoad: [[P.name, parkSpaces(P)]] };
+    return { run: openRun(null) === parkRunOf(parks()[0]), tip: noRoadNote(r, true), note: noRoadNote(r, false, true), none: noRoadNote({ turnedAway: 0, noRoad: r.noRoad }) }; })()`);
+  eq(nr.run, true, 'a lot no road reaches costs nothing to run');
+  assert(nr.tip.startsWith(await g.ev(`parks()[1].name`)) && /108 spaces stayed empty while 500 guests/.test(nr.tip) && /add an entrance/.test(nr.tip), `the report names it (${nr.tip})`);
+  assert(!/add an entrance/.test(nr.note) && nr.none === '', `a shorter note, and nothing on a day nobody was turned away (${nr.note})`);
   await g.ev(`(setTool('explore'), updateLabels())`);
 
   // A road cancelled mid-drag (Escape) and then let go: nothing more is drawn, and no crash (a player on 4.16, Nov 22).
