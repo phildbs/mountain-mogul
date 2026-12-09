@@ -50,6 +50,17 @@ export default async function ({ browser, url }) {
   })()`);
   eq(r.board, { to: 1, riders: [1, 1], left: [2] }, 'the bus goes where most want, and takes only them');
   eq(r.wrong, { zone: 1, then: 'xbus', stop: 2 }, 'set down at the wrong base: back to the stop there for the East base, not a walk over the ridge');
+
+  // Nobody waits all day (Timber Valley, Dec 9: up to 11 hours in the line): past XBQ_QUIT and their patience, a guest
+  // gives up and stays at this base, with no shuttle for a while; one heading for their car gets a ride there instead.
+  const quit = await g.ev(`(() => {
+    const S = zoneStations(0)[0], G = [9010, 9011].map((id) => ({ id, st: 'xbq', stn: S.id, x: S.door.x, z: S.door.z, tx: 0, tz: 0, then: null, sat: 80, pat: 5, onSkis: false, ab: 1, xZone: 1, runs: 1, th: [] }));
+    G[0].xNext = { k: 'base' }; G[1].xNext = { k: 'car' };
+    for (const q of G) { guests.push(q); gById.set(q.id, q); q.qSince = state.time - XBQ_QUIT - 10; }
+    buses.length = 0; loopStep();
+    return { st: G.map((q) => q.st), barred: G[0].noCross > state.time, zone: G[0].xZone, n: today.xQuit };
+  })()`);
+  eq([quit.st[0] !== 'xbq', quit.st[1], quit.barred, quit.zone, quit.n], [true, 'xride', true, null, 2], 'a long wait for the base shuttle: one gives up and stays, one heading home gets a ride to the car');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
   return 'boarding by destination, buses go where most want, crossing on from the wrong base';
