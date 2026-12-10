@@ -1106,6 +1106,35 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
 
 ## AI collaboration notes
 
+### 2026-12-10 · Claude · 4.44.0 Ski schools find more runs, and event fixes (branch `claude/loving-edison-bnsd1f`)
+
+Feedback Dec 10: 8 notes from Adum888 (Granite Ridge, Ridgeback, 90 lifts) and pleh (Granite Heights, Juniper). Phil: do
+all six in one release. Both saves are public; pulled with `execute_sql` (output lands in tool-results) and replayed
+headless (visiting, never saved).
+- **Ski schools (pleh).** `findRoute` skipped T-bars, top links (`T.link`: a lift top beside a trail) and runs ending in
+  the base more than 15 from the lift. Granite Heights: 0 of 3 schools had Level 2 or 3. Now `classRuns(L)` (shared by
+  `findRoute`; tours in `tourEdges` too) takes links, T-bars (not carpets) and runs that end `to.kind === 'base'` within
+  `CLASS_BASE_WALK` (40) of the bottom, adding the walk (`back`) to the lap time (`lapMinutes`); the cap went 60 → 75
+  (`CLASS_LAP_MAX`: one lap plus the walk both ways fits the 80 minutes after warm-up). Granite Heights now: Level 3 at all
+  three, Level 2 at one. `classWhy` explains a missing level (nearest lift's lap too long, a harder run on the way down,
+  nothing in reach). Classes walk back with `walkLeg` (baseWay), unchanged.
+- **Easy Street loop (Adum888).** A 12-unit trail from one lift top that ends at Plaza Gondola's top; `linkWants` added a
+  top link from that same top onto its own sample 20 of 26, so guests skied the last stretch forever (about 40 on it by
+  3 pm in a replay). Top links now skip a trail whose end is within `STATION_R` of the top.
+- **After midnight (Adum888).** `nightClearout()` scanned every guest per call (with `isBase`) once night skiing ended;
+  while a night skier is still out `some()` stops early, but once the last is down each call ran to the end. Every lift's
+  `liftLightOn` asks it, and `updateEveningGlow` builds a signature from all lifts each frame: with 90 lifts and ~14,000
+  guests (most waiting in cars for carmates at the bars until 1 am last call) old code took 51 ms for the lift lights and
+  49 ms for the glow update a frame. Now worked out once a sim step (`clearoutAt`, `clearoutDay`). Now 0.6 and 1.2 ms.
+- **Events.** `evMarkTypes` rings every upcoming event's spot while Events is open (one ring for a shared spot, both
+  names); `evalEvItem` overlap only counts setups for events sharing a day. Event food check and the report's cut-back
+  note count `complaints.fline` (food lines given up), not `complaints.lines` (every building: school, rental, restroom).
+- **Rotation.** The slider and degree box count clockwise (`cwDegrees`, `fromCw`); stored `B.rot` unchanged.
+- Not done: Firefox (no Firefox here); the evening on Granite Ridge is the heavy part of its day (28,000–30,000 guests in
+  the sim from 5 to 9 pm, about 32–37 ms a step vs 11 at noon). Ideas noted: classes off at a mid-station, buying back
+  condos, aerial trams, smoother leveling (C's Peak's third note, Aspen Crest too).
+Scenarios 290 (school runs, T-bar lap, Easy Street link), 291 (two events, food lines); 102 updated for clockwise degrees.
+
 ### 2026-12-10 · Claude · Roadmap out of the sitemap (branch `ccr-3f7fcc2a-t21xfa`, published Dec 10 on Phil's "Publish")
 Google Search Console emailed Phil "Excluded by 'noindex' tag". The cause: `roadmap.html` (retired Nov 29, a redirect with `noindex`) was still listed in `sitemap.xml`, so the sitemap asked Google to index a page that says not to. Removed that line; the noindex on roadmap, `stats.html` and `building-preview.html` is on purpose. Docs-tier change, no tests. Keep retired or noindex pages out of the sitemap.
 
