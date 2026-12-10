@@ -6482,7 +6482,7 @@ function rerigCrossing(L) {
   }
 }
 // Lifts are built on one object shape too (see TrailShape): optional fields made four shapes on one resort.
-const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes learn lane lessons lay stats upPath downPath upCum downCum upLen total midP chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom reachable returns labelEl windHold planOff midFree laneK ents'.split(' ')));
+const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes learn lane lessons lay stats upPath downPath upCum downCum upLen total midP chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK ents'.split(' ')));
 const liftShell = (o) => Object.assign(new LiftShape(), o);
 function addLift(L) {
   L.lay = layOf(L);
@@ -6636,8 +6636,11 @@ function dryEnd(p) {
 }
 function connAt(p, self, which) {
   const A = hubAt(p); if (A) return { kind: 'hub', obj: A };
-  for (const L of world.lifts) {
-    if (isVillage(L)) continue; // the village gondola links the bases; trails near it simply end at the base
+  // The nearest station in reach, not the first lift built: a trail ending right at a new lift's bottom station ended at
+  // an older one 50 m away instead (Jump Mountain, Dec 10).
+  // (Trail starts keep the first: other tops beside it share the trail through liftTrailMode.)
+  const order = which === 'end' ? world.lifts.filter((L) => !isVillage(L) && distXZ(p, L.a) < STATION_R).sort((L, M) => distXZ(p, L.a) - distXZ(p, M.a)) : world.lifts.filter((L) => !isVillage(L));
+  for (const L of order) {
     if (which === 'start' && distXZ(p, L.b) < STATION_R) return { kind: 'lift', obj: L };
     if (which === 'end' && distXZ(p, L.a) < STATION_R) {
       // Also beside the top of another lift whose riders can get in this line: end there instead, so skiers
@@ -7568,6 +7571,7 @@ function flowSets(ok, okL = () => true) { // okL: which lifts are running (at ni
       if ((t.from.kind === 'lift' && liftR.has(t.from.obj)) || (t.from.kind === 'trail' && trailR.has(t.from.obj))) { trailR.add(t); changed = true; }
     }
     for (const L of [...liftR]) for (const M of L.transfers) if (!liftR.has(M) && okL(M)) { liftR.add(M); changed = true; }
+    for (const L of [...liftR]) for (const M of L.beside || []) if (!liftR.has(M) && okL(M)) { liftR.add(M); changed = true; }
     for (const t of trailR) {
       if (t.link === 'top' && !trailR.has(t.parent) && good(t.parent)) { trailR.add(t.parent); changed = true; }
       if (t.to && t.to.kind === 'lift' && !liftR.has(t.to.obj) && okL(t.to.obj)) { liftR.add(t.to.obj); changed = true; }
@@ -7655,6 +7659,9 @@ function computeNetwork() {
   // A mid-station counts both ways: a top where riders get off, and a bottom where a line forms.
   const tops = [...world.lifts, ...midParts().filter((M) => !M.queue)], loads = [...world.lifts, ...midParts().filter((M) => M.queue)];
   for (const L of tops) L.transfers = loads.filter((M) => liftTransferMode(L, M));
+  // Lifts loading side by side up the mountain: a skier at one line can glide or walk over to the other when it's shorter
+  // (shorterLift), so reaching one reaches both (Jump Mountain).
+  for (const L of world.lifts) L.beside = L.fromBase || isVillage(L) ? [] : world.lifts.filter((M) => M !== L && !M.fromBase && !isVillage(M) && liftTransferMode({ type: L.type, b: L.a }, M));
   for (const M of loads) M.transferFrom = tops.filter((L) => L.transfers.includes(M));
   const { liftR, trailR, hubR, ret, hubRet, liftRet } = flowSets();
   // Which trails lead somewhere a skier can ride up from again.
@@ -9557,7 +9564,7 @@ function liftSheet(L) {
   const notes = [];
   if (!L.reachable) notes.push(L.fromBase ? '' : 'Guests can’t reach this lift yet. Build a trail from another lift that ends at its bottom station.');
   if (!L.departing.length && !L.transfers.length) notes.push('No trails leave the top station yet.');
-  const from = [...L.feeders.map((t) => t.name), ...L.transferFrom.map((M) => `the top of ${M.name}`)];
+  const from = [...L.feeders.map((t) => t.name), ...L.transferFrom.map((M) => `the top of ${M.name}`), ...world.lifts.filter((M) => (M.beside || []).includes(L) && M.feeders.length).map((M) => `skiers at ${M.name}’s bottom station`)];
   const feeders = L.fromBase ? 'Loads at the base area.' : from.length ? `Reached by ${from.join(', ')}.` : 'No trail reaches the bottom station.';
   const glides = L.transfers.filter((M) => liftTransferMode(L, M) === 'glide'), walks = L.transfers.filter((M) => liftTransferMode(L, M) === 'walk');
   const departing = [L.departing.length ? `From the top: ${L.departing.map((t) => t.name).join(', ')}.` : '', glides.length ? `Guests can glide over to ${glides.map((M) => M.name).join(', ')}.` : '', walks.length ? `Guests can walk over to ${walks.map((M) => M.name).join(', ')}.` : ''].join(' ');
@@ -32305,6 +32312,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.43.6', date: 'Dec 10, 2026', title: 'Lifts side by side up the mountain', small: true, items: [
+    'A trail now ends at the lift whose bottom station is nearest. A trail ending right at a new lift’s bottom used to count for an older lift nearby, so the new lift said nothing reached it.',
+    'A lift loading right beside another up the mountain counts as reached by that lift’s trails too, and skiers glide over when its line is shorter.',
+  ] },
   { v: '4.43.5', date: 'Dec 10, 2026', title: 'Glades through trees you planted', small: true, items: [
     'Trees you planted no longer count as buildings in the way of a glade. They count as forest, so you can plant trees on open ground and cut a glade through them, thinned and with clear ski lines like any other. Thanks pleh!',
   ] },

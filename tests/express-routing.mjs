@@ -49,4 +49,13 @@ const oldTop=express.b;express.b={x:30,z:-30};api.computeNetwork();assert(!expre
 // A steep uphill connection is not added merely because two trailheads look close on a map.
 ctx.trueY=(x,z)=>x>14&&z<0?-10:0;api.computeNetwork();assert(!express.departing.includes(summit),'unsafe uphill summit connection is excluded');ctx.trueY=()=>0;
 world.lifts.reverse();api.computeNetwork();assert(upper.departing.includes(summit)&&express.departing.includes(summit),'shared summit access does not depend on construction order');
+// Two lifts loading side by side up the mountain (Jump Mountain, Dec 10): a trail ends at the nearest bottom station, not the
+// lift built first, and reaching one reaches the other.
+world.lifts.reverse();
+const hidden=lift(4,'six',{x:-40,z:20},{x:-40,z:-20},40),pinnacle=lift(5,'six',{x:-35,z:20},{x:-35,z:-25},45);
+const feed=trail(12,[{x:-2,z:2},{x:-20,z:12},{x:-35.2,z:19.6}],2);
+world.lifts.push(hidden,pinnacle);world.trails.push(feed);api.computeNetwork();
+assert.equal(feed.to.obj,pinnacle,'a trail ends at the nearest bottom station, not the first lift built');
+assert(pinnacle.reachable&&hidden.reachable&&pinnacle.beside.includes(hidden),'a lift loading beside a reached one is reachable too');
+world.lifts.splice(-2);world.trails.pop();api.computeNetwork();
 console.log('PASS shared summit entrances, ride time, congestion, operating speed, base reconsideration, reachability and geometry limits');
