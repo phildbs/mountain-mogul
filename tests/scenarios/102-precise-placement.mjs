@@ -14,8 +14,9 @@ export default async function ({ browser, url }) {
       await g.ev(`pickBuilding('${type}');setDraftDegrees(37);draftTap(window.findPlacement('${type}'));recomputeDraft()`);
       eq(await g.ev(`({cash:state.cash,n:world.buildings.length})`), before, `${type}: map tap only previews (${touch?'touch':'mouse'})`);
       // A real input event updates the ghost without replacing a slider mid-gesture.
-      eq(await g.ev(`(() => {const el=sheet.querySelector('[data-rotation=range]');el.value='38';el.dispatchEvent(new Event('input',{bubbles:true}));const kept=el===sheet.querySelector('[data-rotation=range]');el.dispatchEvent(new Event('change',{bubbles:true}));return [kept,Math.round(draft.rot*90),world.buildings.length];})()`), [true,38,before.n], 'slider is stable and still only previews');
-      await g.ev(`(() => {const el=sheet.querySelector('[data-rotation=number]');el.value='37';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+      eq(await g.ev(`(() => {const el=sheet.querySelector('[data-rotation=range]');el.value='38';el.dispatchEvent(new Event('input',{bubbles:true}));const kept=el===sheet.querySelector('[data-rotation=range]');el.dispatchEvent(new Event('change',{bubbles:true}));return [kept,Math.round(draft.rot*90),world.buildings.length];})()`), [true,322,before.n], 'slider is stable, still only previews, and counts clockwise (38° right is 322° the other way)');
+      await g.ev(`(() => {const el=sheet.querySelector('[data-rotation=number]');el.value='323';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+      eq(await g.ev(`[Math.round(draft.rot*90),+sheet.querySelector('[data-rotation=range]').value]`),[37,323],'the box counts clockwise too, and moves the slider with it');
       await press('#sheet [aria-label="Rotate 90 degrees left"]');
       eq(await g.ev(`Math.round(draft.rot*90)`),127,'left quarter turn adds 90 degrees and preserves the fine angle');
       await press('#sheet [aria-label="Rotate 90 degrees right"]');

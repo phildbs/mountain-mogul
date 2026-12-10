@@ -7522,8 +7522,9 @@ function linkWants() {
         while (i > 0 && distXZ(S[i], L.a) < 2) i--;
         if (S[i].y > ya - 1.5) out.push({ T, L, top: false, i });
       }
-      // Top station beside the trail (not where it already starts): riders get off onto it.
-      let j = distXZ(S[0], L.b) < STATION_R ? -1 : near(L.b);
+      // Top station beside the trail (not where it already starts or ends): riders get off onto it. A trail that ends at
+      // this top would loop back into its own last stretch (Easy Street at Granite Ridge, Dec 10: guests skied it all day).
+      let j = distXZ(S[0], L.b) < STATION_R || distXZ(S[n - 1], L.b) < STATION_R ? -1 : near(L.b);
       if (j >= 1 && j <= n - 8) {
         while (j < n - 6 && distXZ(S[j], L.b) < 2) j++;
         if (S[j].y < yb + 1.5) out.push({ T, L, top: true, i: j });
@@ -20882,7 +20883,7 @@ function bldStep(B, dt = 0) {
       }
       if (waited <= g.pat * 1.6 + 4) continue;
       q.splice(i, 1); B.qv++;
-      g.sat -= 6; today.complaints.lines++;
+      g.sat -= 6; today.complaints.lines++; if (food) today.complaints.fline = (today.complaints.fline || 0) + 1; // lines counts every building, fline food alone
       thought(g, `The line at ${B.name} was too long.`);
       if (food) { g.avoidB = B.id; g.avoidUntil = state.time + 60; g.foodLine = B.id; g.foodReason = 'line'; } // still hungry: eat somewhere else
       if (g.svc === 'rr') { g.bl = 0.7; g.avoidB = B.id; g.avoidUntil = state.time + 45; } // try a different restroom next time
@@ -21987,13 +21988,16 @@ function truckMenuSeg(cur, act) {
 }
 // Degrees in the controls; fractional quarter-turns on disk keep every old save facing the same way.
 const canTurn = (type) => !!BTYPES[type] && !BY_ROAD.includes(type) && !['tree', 'tlight', 'xtree', 'strlight', 'mfence', 'bike'].includes(type);
-// Positive Y rotation turns counterclockwise when viewed from above.
+// Positive Y rotation turns counterclockwise when viewed from above. The slider and box count clockwise, like a compass,
+// so dragging right turns the building the way the Right 90° arrow points.
+const cwDegrees = () => (360 - Math.round((draft.rot || 0) * 90) % 360) % 360;
+const fromCw = (v) => 360 - v;
 function rotationArrow(left) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><g${left ? ' transform="translate(24 0) scale(-1 1)"' : ''}><path d="M21 2v6h-6M20.5 13a9 9 0 1 1-2.67-6.36L21 8"/></g></svg>`;
 }
 function rotationControls() {
   if (!canTurn(draft.btype) || visiting) return '';
-  const deg = Math.round((draft.rot || 0) * 90) % 360;
+  const deg = cwDegrees();
   return `<div class="field-label">Rotation</div><div class="b-rotation">
     <input type="range" min="0" max="359" step="1" value="${deg}" data-rotation="range" aria-label="Rotation in degrees">
     <label><input type="number" min="0" max="359" step="1" value="${deg}" data-rotation="number" aria-label="Exact rotation in degrees">°</label></div>
@@ -22025,13 +22029,13 @@ function refreshRotationResult() {
 sheet.addEventListener('input', (e) => {
   if (e.target.dataset.split && splitPick) { setSplitAt(+e.target.value); refreshSplitSheet(); return; }
   if (!e.target.dataset.rotation || e.target.value === '') return;
-  setDraftDegrees(Number(e.target.value), false);
-  for (const el of sheet.querySelectorAll('[data-rotation]')) if (el !== e.target) el.value = Math.round(draft.rot * 90);
+  setDraftDegrees(fromCw(Number(e.target.value)), false);
+  for (const el of sheet.querySelectorAll('[data-rotation]')) if (el !== e.target) el.value = cwDegrees();
 });
 sheet.addEventListener('change', (e) => {
   if (!e.target.dataset.rotation) return;
-  if (e.target.value !== '') setDraftDegrees(Number(e.target.value), false);
-  for (const el of sheet.querySelectorAll('[data-rotation]')) el.value = Math.round(draft.rot * 90);
+  if (e.target.value !== '') setDraftDegrees(fromCw(Number(e.target.value)), false);
+  for (const el of sheet.querySelectorAll('[data-rotation]')) el.value = cwDegrees();
 });
 
 function bldDraftSheet() {
@@ -22942,7 +22946,8 @@ function bldSheet(B) {
    instructor, stop at the bottom for tips, and go again while the lesson has time, then walk back to the yard together
    and finish. With no lift for their level in reach, a class practises in the yard. Classes live in `classes` (saved
    with a mid-day save); their students stay in the 'lesson' state throughout, so nothing else in the day changes. */
-const CLASS_MEET = 12, CLASS_LEN = 88, CLASS_WARM = 8, CLASS_FORM = 0.6, CLASS_WALK = 3;
+const CLASS_MEET = 12, CLASS_LEN = 88, CLASS_WARM = 8, CLASS_FORM = 0.6, CLASS_WALK = 3, CLASS_BASE_WALK = 40;
+const CLASS_LAP_MAX = 75; // minutes: after the warm-up a lesson has 80, so the walk there and back and one lap must fit
 const CLASS_REACH = [0, 25, 40, 40, 60, 60]; // how far from the school a class goes for its lift (25 is 250 m)
 const PRIV_LEN = 115, PRIV_WARM = 3; // a private lesson: about two hours, and a quick hello rather than a warm-up
 const CLASS_LV = [null,
@@ -22972,31 +22977,63 @@ function classRoute(B, lv) {
   if (!routeMemo.has(key)) routeMemo.set(key, findRoute(B, lv));
   return routeMemo.get(key);
 }
+/* A class's laps from a lift: each run from its top (straight off the station, or by the short link to a trail beside it),
+   on through the trails it joins, back to the lift, ending close enough to walk over, or in the base a walk away
+   (a run that finishes in the base area is how most beginner runs come home). `back` is that walk. */
+function classRuns(L) {
+  const out = [];
+  for (const T of L.departing || []) {
+    if ((T.virtual && !T.link) || !runnable(T)) continue;
+    const segs = [[T.id, 0]]; let t = T, top = trailSign(T);
+    for (let k = 0; k < 4 && t.to && t.to.kind === 'trail' && runnable(t.to.obj); k++) { const at = t.joinIdx; t = t.to.obj; segs.push([t.id, at]); top = Math.max(top, trailSign(t)); }
+    const end = t.samples[t.samples.length - 1], home = t.to && t.to.kind === 'lift' && t.to.obj === L, d = home ? 0 : distXZ(end, L.a);
+    if (home || d < 15 || (t.to && t.to.kind === 'base' && d <= CLASS_BASE_WALK)) out.push({ segs, top, back: d });
+  }
+  return out;
+}
+// A class's first lap, with the walk from the school and back: the lift, the runs (an average), the stop at the bottom.
+function lapMinutes(B, L, P, runs, back) {
+  const ski = runs.map((r) => runPts(r, L).len).reduce((a, b) => a + b, 0) / runs.length;
+  return liftRideMinutes(L) + ski / P.ski + P.stop + 3 + back / runs.length / CLASS_WALK + distXZ(B.door, L.a) / CLASS_WALK * 2;
+}
+// Why a school has no Level 2 or 3 classes, naming the lift that comes closest.
+function classWhy(B, lv) {
+  const P = CLASS_LV[lv], col = SIGN_WORD[P.sign], reach = CLASS_REACH[lv];
+  const lifts = world.lifts.filter((L) => !isVillage(L) && L.type !== 'carpet' && distXZ(B.door, L.a) <= reach);
+  const need = `It needs a chairlift or T-bar close to the school with a ${col} run back to it or down to the base${lv === 2 ? ', so beginners join Level 1' : ''}.`;
+  if (!lifts.length) return `none yet. ${need} None is within ${fmtFt(reach * FT_PER_UNIT)} of the school.`;
+  let slow = null, hard = null;
+  for (const L of lifts) {
+    if (!classLift(L)) continue;
+    const runs = classRuns(L), mine = runs.filter((r) => r.top === P.sign);
+    if (mine.length) { const est = lapMinutes(B, L, P, mine.map((r) => r.segs), mine.reduce((a, r) => a + r.back, 0)); if (!slow || est < slow.est) slow = { L, est }; continue; }
+    for (const r of runs) {
+      if (hard || r.top <= P.sign) continue;
+      const T = r.segs.map(([id]) => trailById(id)).find((t) => trailSign(t) > P.sign);
+      if (T) hard = { L, T: T.link ? T.parent || T : T };
+    }
+  }
+  if (slow) return `none yet. ${esc(slow.L.name)} has ${col} runs, but a lap with the walk from the school takes about ${Math.round(slow.est)} minutes, too long for a lesson (${CLASS_LAP_MAX} at most). A shorter lift close to the school does it.`;
+  if (hard) return `none yet. The way down from ${esc(hard.L.name)} takes ${esc(hard.T.name)}, a ${SIGN_WORD[trailSign(hard.T)]} run. ${P.name} skis ${col} runs all the way from the top of a lift close to the school, back to it or down to the base.`;
+  return `none yet. ${need}`;
+}
 function findRoute(B, lv) {
   const P = CLASS_LV[lv];
   if (P.priv) return findTour(B, lv);
   let best = null; const all = [];
   for (const L of world.lifts) {
     if (!classLift(L) || isVillage(L) || distXZ(B.door, L.a) > CLASS_REACH[lv]) continue;
-    const runs = [];
+    const runs = []; let back = 0;
     if (lv === 1) {
       if (!LIFT_TYPES[L.type].surface) continue;
       for (const t of world.trails) if (t.virtual && !t.glade && !t.link && t.lift === L.id && runnable(t)) runs.push([[t.id, 0]]);
     } else {
-      if (LIFT_TYPES[L.type].surface) continue;
-      for (const T of L.departing || []) {
-        if (T.virtual || T.link || !runnable(T)) continue;
-        const segs = [[T.id, 0]]; let t = T, top = trailSign(T);
-        for (let k = 0; k < 4 && t.to && t.to.kind === 'trail' && runnable(t.to.obj); k++) { const at = t.joinIdx; t = t.to.obj; segs.push([t.id, at]); top = Math.max(top, trailSign(t)); }
-        const end = t.samples[t.samples.length - 1];
-        if (top !== P.sign || !((t.to && t.to.kind === 'lift' && t.to.obj === L) || distXZ(end, L.a) < 15)) continue; // or ends close enough to walk over
-        runs.push(segs);
-      }
+      if (L.type === 'carpet') continue; // T-bars and chairs; carpets are for Level 1
+      for (const run of classRuns(L)) if (run.top === P.sign) { runs.push(run.segs); back += run.back; }
     }
     if (!runs.length) continue;
-    const ski = runs.map((r) => runPts(r, L).len).reduce((a, b) => a + b, 0) / runs.length;
-    const est = liftRideMinutes(L) + ski / P.ski + P.stop + 3 + distXZ(B.door, L.a) / CLASS_WALK * 2;
-    if (lv > 1 && est > 60) continue; // a lap wouldn't fit a lesson
+    const est = lapMinutes(B, L, P, runs, back);
+    if (lv > 1 && est > CLASS_LAP_MAX) continue; // a lap wouldn't fit a lesson
     all.push({ lid: L.id, runs, est });
     if (!best || est < best.est) best = all[all.length - 1];
   }
@@ -23008,17 +23045,17 @@ function findRoute(B, lv) {
    (within 250 m) walks over to it. The best tour skis the hardest runs the level
    allows, then the most lifts. A step is [lift id, run]. */
 function tourEdges(cap) {
-  const out = new Map(), lifts = world.lifts.filter((L) => classLift(L) && !isVillage(L) && !LIFT_TYPES[L.type].surface);
+  const out = new Map(), lifts = world.lifts.filter((L) => classLift(L) && !isVillage(L) && L.type !== 'carpet');
   for (const L of lifts) {
     const list = [];
     for (const T of L.departing || []) {
-      if (T.virtual || T.link || !runnable(T)) continue;
+      if ((T.virtual && !T.link) || !runnable(T)) continue;
       const segs = [[T.id, 0]]; let t = T, top = trailSign(T);
       for (let k = 0; k < 4 && t.to && t.to.kind === 'trail' && runnable(t.to.obj); k++) { const at = t.joinIdx; t = t.to.obj; segs.push([t.id, at]); top = Math.max(top, trailSign(t)); }
       if (top > cap) continue;
       const end = t.samples[t.samples.length - 1];
       const ski = runPts(segs, L).len / CLASS_LV[cap + 2].ski + CLASS_LV[cap + 2].stop + liftRideMinutes(L) + 1;
-      for (const M of lifts) if ((t.to && t.to.kind === 'lift' && t.to.obj === M) || distXZ(end, M.a) < 25) list.push({ to: M.id, segs, top, min: ski + distXZ(end, M.a) / CLASS_WALK }); // the lift it runs to, or any it ends beside
+      for (const M of lifts) if ((t.to && t.to.kind === 'lift' && t.to.obj === M) || distXZ(end, M.a) < 25 || (t.to && t.to.kind === 'base' && distXZ(end, M.a) <= CLASS_BASE_WALK)) list.push({ to: M.id, segs, top, min: ski + distXZ(end, M.a) / CLASS_WALK }); // the lift it runs to, or any it ends beside
 
     }
     out.set(L.id, list);
@@ -23321,14 +23358,14 @@ function classWhere(B) {
     const lifts = R && R.alts && R.alts.length > 1 ? R.alts.map((o) => esc(liftById(o.lid).name)) : null;
     const where = R ? (lv === 1 ? `${esc(T.name)}, on ${lifts ? `${lifts.slice(0, -1).join(', ')} and ${lifts[lifts.length - 1]}` : esc(L.name)}` : `${esc(L.name)}, then ${R.runs.length === 1 ? esc(T.name) : `${R.runs.length} ${lv === 2 ? 'green' : 'blue'} runs`}`)
       : lv === 1 ? yardWhy(B)
-      : `none yet. It needs a chairlift close to the school with a ${lv === 2 ? 'green' : 'blue'} run back to it${lv === 2 ? ', so beginners join Level 1' : ''}.`;
+      : classWhy(B, lv);
     return `<b>${P.name}</b> · ${P.who}: ${where}`;
   }).concat(privWhere(B)).join('<br>');
 }
 // Private lessons: the lifts on the tour, or what it takes to have one.
 function privWhere(B) {
   const R = [4, 5].map((lv) => classRoute(B, lv)).filter(Boolean).sort((p, q) => q.top - p.top)[0];
-  if (!R) return '<b>Private</b> · one-on-one: none yet. It needs a chairlift close to the school with a blue or black run back to it.';
+  if (!R) return '<b>Private</b> · one-on-one: none yet. It needs a chairlift or T-bar close to the school with a blue or black run back to it or down to the base.';
   const ids = [...new Set(R.tour.map((t) => t[0]))], names = ids.map((id) => esc(liftById(id).name));
   const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   return `<b>Private</b> · one-on-one: ${names.length > 1 ? `a tour of ${list}` : list}, on runs up to ${RATINGS[R.top].name.toLowerCase()}`;
@@ -24952,39 +24989,49 @@ const EV_SPOT = { race: 'Race finish', torch: 'Parade ends here', pond: 'The pon
 // On the map while placing a grandstand or stage, or with a booking open in Events: a ring round the action, and a tag.
 const evTagLayer = $('evTags'), evRingGroup = new THREE.Group();
 scene.add(evRingGroup);
-let evRingSig = '', evTag = null;
-function evMarkType() {
-  if (!state.started || visiting || state.summer) return null;
-  let ev = null;
-  if (state.tool === 'bld' && draft.evItem && EV_ITEMS[draft.evItem.k] && EV_ITEMS[draft.evItem.k].near) ev = evList().find((e) => e.id === draft.evItem.id);
-  else if (state.tool === 'explore' && selected && selected.kind === 'manage' && selected.obj === 'events') { const L = evList(); ev = L.length === 1 ? L[0] : L.find((e) => e.id === evOpen); }
-  return ev && evHasNear(ev.type) ? ev.type : null;
+let evRingSig = '', evTags = [];
+// The events whose spots show on the map: the one a setup is being placed for, or every booked one while the Events
+// sheet is open (Adum888, Dec 10: with two booked, only the last one's ring showed).
+function evMarkTypes() {
+  if (!state.started || visiting || state.summer) return [];
+  let evs = [];
+  if (state.tool === 'bld' && draft.evItem && EV_ITEMS[draft.evItem.k] && EV_ITEMS[draft.evItem.k].near) evs = evList().filter((e) => e.id === draft.evItem.id);
+  else if (state.tool === 'explore' && selected && selected.kind === 'manage' && selected.obj === 'events') evs = evList().filter((e) => e.days[e.days.length - 1] >= state.day);
+  return [...new Set(evs.filter((e) => evHasNear(e.type)).map((e) => e.type))];
 }
 function updateEvMarks() {
-  const type = evMarkType(), v = type && evVenue(type);
-  const sig = v ? `${type}:${v.x.toFixed(1)}:${v.z.toFixed(1)}:${terrainRev}` : '';
+  const spots = [];
+  for (const type of evMarkTypes()) {
+    const v = evVenue(type); if (!v) continue;
+    const same = spots.find((o) => Math.hypot(o.x - v.x, o.z - v.z) < 1); // two events at one spot: one ring, both names
+    if (same) { if (!same.labels.includes(EV_SPOT[type])) same.labels.push(EV_SPOT[type]); } else spots.push({ x: v.x, z: v.z, labels: [EV_SPOT[type]] });
+  }
+  const sig = spots.map((v) => `${v.labels.join('/')}:${v.x.toFixed(1)}:${v.z.toFixed(1)}`).join('|') + (spots.length ? `|${terrainRev}` : '');
   if (sig !== evRingSig) {
     evRingSig = sig;
     evRingGroup.children.forEach((o) => { o.geometry.dispose(); o.material.dispose(); }); evRingGroup.clear();
-    evTagLayer.innerHTML = ''; evTag = null;
-    if (v) {
+    evTagLayer.innerHTML = ''; evTags = [];
+    for (const v of spots) {
       const pts = [];
       for (let a = 0; a <= 72; a++) { const x = v.x + Math.cos(a / 72 * Math.PI * 2) * EV_NEAR, z = v.z + Math.sin(a / 72 * Math.PI * 2) * EV_NEAR; pts.push(new THREE.Vector3(x, heightAt(x, z) + 0.3, z)); }
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: 0xdf562c, dashSize: 1.2, gapSize: 0.7, depthTest: false, transparent: true, opacity: 0.95, fog: false }));
       line.computeLineDistances(); line.renderOrder = 15; evRingGroup.add(line);
       const el = document.createElement('button');
       el.className = 'mapchip land evspot';
-      el.innerHTML = `<span>${EV_SPOT[type]}</span>`;
+      el.innerHTML = `<span>${v.labels.join(' · ')}</span>`;
       el.title = `Grandstands and stages count inside the ring, within ${fmtFt(EV_NEAR * FT_PER_UNIT)} of here.`;
       el.onclick = () => flyTo(v.x, v.z);
-      evTagLayer.appendChild(el); evTag = { el, x: v.x, z: v.z };
+      evTagLayer.appendChild(el); evTags.push({ el, x: v.x, z: v.z });
     }
   }
-  if (!evTag) return;
-  const { el, x, z } = evTag, q = project(x, heightAt(x, z) + 0.8, z), r = sheet.hidden ? null : sheet.getBoundingClientRect();
-  const vis = q.ok && q.x > -60 && q.x < W + 60 && q.y > 20 && q.y < H + 20 && !(r && q.y > r.top - 8 && q.x > r.left - 8 && q.x < r.right + 8);
-  el.hidden = !vis;
-  if (vis) setTransform(el, `translate(${Math.round(q.x)}px, ${Math.round(q.y)}px) translate(-50%, -50%)`);
+  if (!evTags.length) return;
+  const r = sheet.hidden ? null : sheet.getBoundingClientRect();
+  for (const { el, x, z } of evTags) {
+    const q = project(x, heightAt(x, z) + 0.8, z);
+    const vis = q.ok && q.x > -60 && q.x < W + 60 && q.y > 20 && q.y < H + 20 && !(r && q.y > r.top - 8 && q.x > r.left - 8 && q.x < r.right + 8);
+    el.hidden = !vis;
+    if (vis) setTransform(el, `translate(${Math.round(q.x)}px, ${Math.round(q.y)}px) translate(-50%, -50%)`);
+  }
 }
 // What the booking still lacks of the setup its size needs (only grandstands and stages near the action count).
 function setupMissing(ev) {
@@ -25007,7 +25054,8 @@ function evalEvItem(spec, x, z, rot) {
   if (v.fs.hmax - v.fs.hmin > 0.9) problems.push('The ground is too steep for a temporary setup. Find a flatter spot.');
   if (v.treeSet.size) problems.push('Trees are in the way. Temporary setups go on open ground.');
   const bb = bAABB(I.type, 0, x, z, rot);
-  if (evList().some((e) => (e.items || []).some((it) => it !== spec.it && boxOverlap(bAABB(EV_ITEMS[it.k].type, 0, it.x, it.z, it.rot, 0.3), bb)))) problems.push('That overlaps another event setup.');
+  // Only setups up on the same days get in the way: each event's go up for its own days and come down after.
+  if (evList().some((e) => e.days.some((d) => ev.days.includes(d)) && (e.items || []).some((it) => it !== spec.it && boxOverlap(bAABB(EV_ITEMS[it.k].type, 0, it.x, it.z, it.rot, 0.3), bb)))) problems.push('That overlaps another setup for the same days.');
   if (world.plans.some((p) => p.kind === 'bld' && boxOverlap(bAABB(p.type, p.tier || 0, p.x, p.z, p.rot, 0.3), bb))) problems.push('That overlaps a planned building.');
   if (I.near && !evNear(ev.type, { x, z })) problems.push(`Put it within ${fmtFt(EV_NEAR * FT_PER_UNIT)} of ${EVENTS[ev.type].venue}, inside the ring on the map, where the crowd will be.`);
   return { problems, treeSet: new Set(), bb, fs: v.fs, padY: null, grading: 0, tier: 0, build: I.rent, cost: I.rent, lotWarn: false };
@@ -25094,7 +25142,7 @@ function gradeEvent(ev, sat) {
   pen('parking', away / (G + away) * 300, 30, 'Parking coped with the crowd.', `${away.toLocaleString('en-US')} guests were turned away at full parking.`);
   const left = today.leftLines || 0, wait = today.waitN ? today.waitSum / today.waitN : 0;
   pen('lines', left / G * 250 + Math.max(0, wait - 15), 25, `Lift lines stayed reasonable (about ${Math.round(wait)} minutes).`, `${left ? `${left.toLocaleString('en-US')} guests gave up on long lift lines` : `Lift lines averaged ${Math.round(wait)} minutes`}.`);
-  const hungry = ((c.food || 0) + (c.lines || 0)) * AGENT;
+  const hungry = ((c.food || 0) + (c.fline || 0)) * AGENT; // food lines only: a lesson or rental line given up isn't hunger
   pen('food', hungry / G * 250, 25, 'There was enough food to go round.', `${hungry.toLocaleString('en-US')} guests went hungry or gave up on food lines.`);
   const rr = (c.rr || 0) * AGENT;
   pen('restrooms', rr / G * 250, 20, 'Restrooms kept up.', `${rr.toLocaleString('en-US')} guests couldn’t find a restroom in time.`);
@@ -28651,7 +28699,7 @@ function opsNotes(r) {
   if (o.lots.away) out.push(`<b>${o.lots.away} guests were turned away</b> with ${o.lots.total - o.lots.open} parking ${o.lots.total - o.lots.open === 1 ? (o.lots.mine ? 'lot' : 'section') : o.lots.mine ? 'lots' : 'sections'} closed. That’s about ${money(o.lots.away * ticketOn(r.day))} in tickets.`);
   if (o.letdown >= 4) out.push(`Guests noticed the cutbacks: satisfaction started ${o.letdown} points lower${o.dayKind === 'weekend' ? ', and weekend crowds expect the full resort' : ''}.`);
   else if (o.letdown < 0) out.push(`Guests loved the extra staff: satisfaction started ${-o.letdown} points higher.`);
-  const hungry = (r.complaints.food || 0) + (r.complaints.lines || 0);
+  const hungry = (r.complaints.food || 0) + (r.complaints.fline ?? r.complaints.lines ?? 0); // older reports only kept every line
   if (hungry > 10 && o.blds.some((B) => B.mode !== 'open' && EATS.includes(B.type))) out.push(`${hungry} guests went hungry or gave up on a line, with food service cut back.`);
   for (const L of o.lifts) if (L.mode === 'slow' && L.rides && r.busiest && r.busiest.name === L.name && r.busiest.wait > 8) out.push(`${esc(L.name)} ran slow and lines reached ${Math.round(r.busiest.wait)} minutes.`);
   return out;
@@ -32312,6 +32360,14 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.44.0', date: 'Dec 10, 2026', title: 'Ski schools find more runs, and event fixes', items: [
+    'Level 2 and 3 ski school classes now ride T-bars as well as chairlifts, take runs that start from a lift’s top a few steps from the station, and ski runs that finish in the base area, then walk back over to the lift. Thanks pleh!',
+    'When a level still has nowhere to go, the school’s card says why: the lift that comes closest, a harder run on the way down, or a lap that takes too long for a lesson.',
+    'Fixed: guests could ski the last stretch of a trail over and over all day, when it ended at another lift’s top station right beside it. Thanks Adum888!',
+    'With more than one event booked, the Events sheet shows a ring on the map for each one, and setups for events on different days can stand in the same spot. Thanks Adum888!',
+    'Fixed: an event day’s food check counted guests who gave up on a ski school or rental line as hungry. It now counts food lines only, and so does the day report.',
+    'The rotation slider now turns a building clockwise as you drag it right, the way the Right 90° arrow points. Degrees count clockwise too. Thanks Adum888!',
+  ] },
   { v: '4.43.6', date: 'Dec 10, 2026', title: 'Lifts side by side up the mountain', small: true, items: [
     'A trail now ends at the lift whose bottom station is nearest. A trail ending right at a new lift’s bottom used to count for an older lift nearby, so the new lift said nothing reached it.',
     'A lift loading right beside another up the mountain counts as reached by that lift’s trails too, and skiers glide over when its line is shorter.',
