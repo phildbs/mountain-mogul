@@ -54,7 +54,7 @@ through a simulated winter, day by day. Free to play, no install, works on phone
 
 ## Current status (updated 2026-12-10)
 
-**In preview: 4.45.1 Faster big resorts** (branch `claude/loving-edison-bnsd1f`; Phil, Dec 10: "speed up the largest resorts even more. Really optimize performance"). Draw calls at Granite Ridge 2,318 → 582; the 9 PM and 10 PM hitches 0.74 → 0.24 s and 0.82 → 0.16 s; identical results on three big resorts. Details in the Dec 10 note. Waiting for Phil's "Publish". (Claude, Dec 10)
+**In preview: 4.45.1 Faster big resorts** (branch `claude/loving-edison-bnsd1f`, all six groups green on 26c9dfc; Phil, Dec 10: "speed up the largest resorts even more. Really optimize performance"). Draw calls at Granite Ridge 2,318 → 582; the 9 PM and 10 PM hitches 0.74 → 0.24 s and 0.82 → 0.16 s; identical results on three big resorts. Details in the Dec 10 note. Waiting for Phil's "Publish". (Claude, Dec 10)
 
 **Live: 4.45.0 Aerial trams** (published Dec 10 on Phil's "Publish when green", GitHub run green on 5a9dc19). A `tram` lift: two 100-person cabins on their own ropes that stop together at the stations, a high line on few towers that crosses anything, lights at dusk, `?tramDemo=1` preview. Details in the Dec 10 note. Watch for: lines at trams clearing in batches, very tall towers on odd ridges, and frame time with many trams. (Claude, Dec 10)
 
