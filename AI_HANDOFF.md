@@ -54,6 +54,8 @@ through a simulated winter, day by day. Free to play, no install, works on phone
 
 ## Current status (updated 2026-12-10)
 
+**In preview: 4.45.1 Faster big resorts** (branch `claude/loving-edison-bnsd1f`; Phil, Dec 10: "speed up the largest resorts even more. Really optimize performance"). Draw calls at Granite Ridge 2,318 → 582; the 9 PM and 10 PM hitches 0.74 → 0.24 s and 0.82 → 0.16 s; identical results on three big resorts. Details in the Dec 10 note. Waiting for Phil's "Publish". (Claude, Dec 10)
+
 **Live: 4.45.0 Aerial trams** (published Dec 10 on Phil's "Publish when green", GitHub run green on 5a9dc19). A `tram` lift: two 100-person cabins on their own ropes that stop together at the stations, a high line on few towers that crosses anything, lights at dusk, `?tramDemo=1` preview. Details in the Dec 10 note. Watch for: lines at trams clearing in batches, very tall towers on odd ridges, and frame time with many trams. (Claude, Dec 10)
 
 **Live: 4.44.0 Ski schools find more runs, and event fixes** (published Dec 10 on Phil's "Publish", GitHub run green on d05ecfb; Adum888's and pleh's feedback). School runs on T-bars, top links and base endings (`classRuns`, `classWhy`, `CLASS_LAP_MAX` 75), no top link onto a trail ending at that top (Easy Street loop), `nightClearout` once a sim step (about 50 ms → 1 ms a frame after midnight on a 90-lift resort), rings for every booked event, food lines only in the event check (`complaints.fline`), clockwise rotation slider. Details in the Dec 10 4.44.0 note. Watch for: schools teaching Level 2/3 on runs players didn't expect, classes on long gondola laps, and whether Adum888 still sees slow nights. (Claude, Dec 10)
@@ -568,6 +570,7 @@ One row per active branch, so nobody edits the same thing at once. Remove the ro
 
 | Branch | Who | What | Started |
 |---|---|---|---|
+| `claude/loving-edison-bnsd1f` | Claude | **4.45.1 Faster big resorts (Phil, Dec 10: "Can we see if we can speed up the largest resorts even more. Really optimize performance").** In preview. Display: lifts, park features, lots and building glow batched (`batchTick`, `LIFT_BATCH`, `PARK_BATCH`, `GLOW_BATCH`, shared `LIFT_MATS`). Sim, identical results: per-step caches (`canLoad`/`lessonsOnly` on the lift, `baseLoading`, `apresStepCache`, `doorHub`/`doorBase`, `bldById` index), walker list (`walkers`, `walkNote`, `addGuest`), path searches that stop early (`floodTo`). Feature tier: full GitHub run. See the Dec 10 speed note. | Dec 10 |
 | `claude/loving-edison-bnsd1f` | Claude | **4.45.0 Aerial tram. Published Dec 10 on Phil's "Publish when green" (all six groups green on 5a9dc19).** Phil, Dec 10: both a fast way to the summit and a landmark; its line crosses anything; one 100-person cabin size; no limit per resort; lights inside at dusk. Done: `tram` lift type, `tramSupports`, `tramStation`, `tramTower`, `tramCabinGeo`, `tramMove`/`boardBottom`/`boardTop`, `tramNext`/`tramNote`, `tramLights`, `?tramDemo=1`. Scenario 292. | Dec 10 |
 | `claude/loving-edison-bnsd1f` | Claude | **4.44.0 Ski schools find more runs, and event fixes (feedback Dec 10 from Adum888 at Granite Ridge and pleh at Granite Heights; Phil: "do all 6 in the same release"). Published Dec 10 on Phil's "Publish" (all six groups green on d05ecfb).** Done: school runs (`classRuns`, `classWhy`, `lapMinutes`, T-bars, top links, base endings), Easy Street link loop (`linkWants`), event rings and setups (`evMarkTypes`), food lines (`complaints.fline`), clockwise rotation (`cwDegrees`), Granite Ridge after-midnight speed. Scenarios 290, 291; 102 updated. | Dec 10 |
 | `ccr-7e5b052a-sbf8wu` | Claude | **4.43.6 Lifts side by side up the mountain (feedback Dec 10 at Jump Mountain: "it still says nothing connects to it at the bottom station"). Published Dec 10 on Phil's "Publish" (all six groups green on 6731731).** Gameplay tier (network): full GitHub run. See the Dec 10 note. Before it, **4.43.5 Glades through planted trees (feedback Dec 9 from pleh at Granite Heights: "buildings are in the way"). Published Dec 10 on Phil's "Publish." (all six groups green on 85eb678).** Quick-fix tier: 289, 81, 113, 69. Before it, **4.43.4 No all-day waits for the base shuttle (feedback Dec 9 from MAXMOGS at Timber Valley: hungry guests with 40 places to eat, refunds with 1-minute lift lines). Published Dec 9 on Phil's "Publish" (all six groups green on 7e16b41).** Gameplay tier: full GitHub run. See the Dec 9 base shuttle note. Before it, **4.43.3 Lots with no road in (feedback Dec 9 at Aspen Crest: "my other parking lots weren't filled up"). Published Dec 9 on Phil's "Publish" (all six groups green on 4a5380b).** Gameplay tier (running costs): full GitHub run. See the Dec 9 note. Before it, **4.43.2 Ski school routes overnight (feedback Dec 8 at Grand Hare: "trying to connect a green beginner trail to a ski school… it will not recognize the connection"). Published Dec 8 on Phil's "Publish." (all six groups green on f9acdf9).** Quick-fix tier: 276-ski-classes. See the Dec 8 ski school note. | Dec 8 |
@@ -1110,6 +1113,29 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
   Skip run at the same pace, which is what a Firefox player reported.
 
 ## AI collaboration notes
+
+### 2026-12-10 · Claude · 4.45.1 Faster big resorts (branch `claude/loving-edison-bnsd1f`, in preview)
+
+Phil: "speed up the largest resorts even more. Really optimize performance." Rule kept throughout: guests make the same
+choices. Seeded full-day runs (scratch bench, `Math.random` seeded, fingerprint of every guest each hour) match the old
+build exactly on Granite Ridge (34,610 guests), a 1,041-building resort and a 109-trail resort: fingerprints, cash and every
+building's takings. A debug check (`window.__walkCheck`) confirmed the walker list never misses a walker.
+- **Drawing.** Granite Ridge 2,318 → 582 draw calls. `batchTick(bt, roots)` merges lift parts (`LIFT_BATCH`) and park
+  features (`PARK_BATCH`) by material, like `bldBatchTick`; building windows share `GLOW_BATCH` (vertex colours set by
+  `glowBatchColors`, called after the glow recolour in `updateEveningGlow`). Lift materials are shared (`LIFT_MATS`,
+  never disposed). `buildFeats` merges each trail's park (`mergeStatic`), so `t.fxGroup` holds one mesh per material.
+- **Hitches.** At 9 PM (lifts close) 0.74 s → 0.24 s: `maskFlood` now only starts a search and `floodTo` carries it on
+  as far as the walk asked for (same heap order, so the same ways), and après odds/venues are worked out once a step
+  (`apresStepCache`). At 10 PM (last call) 0.82 → 0.16 s: `bestVisit` reads each door's guest area and base from a
+  per-step cache (`doorHub`, `doorBase`).
+- **Steady time.** Evening about 5–10% quicker (walker list for `hubComing`/`headedTo`, empty building lines skipped,
+  `bldById` index), mornings about 6% (`canLoad`/`lessonsOnly` kept on the lift for a step: `okT/okL/osT/osV` in
+  `LiftShape`; `okEpoch` moves on each step and in `setWindHolds`). What's left in the morning is guests weighing routes
+  (55%), which depends on each guest's own history: sharing it would change choices.
+- Pitfall found: skipping `poolSlots` for an empty lesson line changed when `nightClearout`'s per-step memo was first
+  filled and moved cash by $13. Per-step memos keyed on first use make "skip the call" changes unsafe; check the trace.
+- Tests: 126 (park model is merged now) and 277 (searches stop early; new checks that a short walk searches only nearby
+  squares and a longer one carries on to the same way) updated. (Claude, Dec 10)
 
 ### 2026-12-10 · Claude · 4.45.0 Aerial trams (branch `claude/loving-edison-bnsd1f`, published Dec 10 on Phil's "Publish when green"; GitHub run green on 5a9dc19)
 - **Asked for** by about five players since Nov 4. Phil's picks: both a fast summit ride and a landmark, a line that crosses anything, one 100-person cabin, no limit per resort; later "lights on inside at dusk".

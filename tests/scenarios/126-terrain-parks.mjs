@@ -18,7 +18,7 @@ export default async function ({ browser, url }) {
     document.querySelector('#sheet [data-action="parkPick"][data-v="jump"]').click();
     parkTap(at(t, 0.35)); const info = parkSiteInfo(), ghost = !!parkGhost;
     document.querySelector('#sheet [data-action="parkBuild"]').click();
-    return { problems: info.problems, ghost, paid: cash - state.cash, feats: t.feats.length, model: !!t.fxGroup && t.fxGroup.children.length, fx: t.fx.length }; })()`);
+    return { problems: info.problems, ghost, paid: cash - state.cash, feats: t.feats.length, model: !!t.fxGroup && t.fxGroup.children.length > 0 ? 1 : 0, fx: t.fx.length }; })()`);
   eq(built.problems, [], 'the jump fits');
   assert(built.ghost, 'a preview shows before building');
   eq([built.paid, built.feats, built.model, built.fx], [12000, 1, 1, 1], 'built for $12,000 with its model');

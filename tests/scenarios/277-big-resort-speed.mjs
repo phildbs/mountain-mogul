@@ -33,13 +33,21 @@ export default async function ({ browser, url }) {
     M.floods.clear(); let same = 0, diff = 0, goals = 0;
     for (let s = 0; s < walk.length; s += Math.max(1, Math.floor(walk.length / 12))) {
       goals++; const goal = walk[s], F = maskFlood(M, goal), O = oldFlood(m, goal);
+      for (const k of walk) floodTo(M, F, k, Infinity); // a search goes only as far as asked: ask for every square
       for (const k of walk) { if (F.next[M.at[k]] === O.next[k] && F.dist[M.at[k]] === O.dist[k]) same++; else diff++; }
     }
+    // a walk a few squares long settles only the squares closer than its end, and the next walk carries on from there
+    M.floods.clear(); const g0 = walk[Math.floor(walk.length / 2)], F0 = maskFlood(M, g0), near = walk.find((k) => k !== g0 && Math.abs(k % NV - g0 % NV) <= 3 && Math.abs(Math.floor(k / NV) - Math.floor(g0 / NV)) <= 3);
+    floodTo(M, F0, near, Infinity); const early = F0.done.reduce((a, b) => a + b, 0);
+    const O0 = oldFlood(m, g0), dd = (k) => (O0.dist[k] === Infinity ? -1 : O0.dist[k]), far = walk.reduce((a, k) => (dd(k) > dd(a) ? k : a), walk[0]);
+    const farOk = floodTo(M, F0, far, Infinity) && F0.next[M.at[far]] === O0.next[far] && F0.dist[M.at[far]] === O0.dist[far];
     for (let s = 0; s < Math.min(walk.length, 150); s++) maskFlood(M, walk[s]);
-    return { walkable: walk.length, goals, same, diff, kept: M.floods.size, compact: maskFlood(M, walk[0]).next.length === M.atN };
+    return { walkable: walk.length, goals, same, diff, early, farOk, kept: M.floods.size, compact: maskFlood(M, walk[0]).next.length === M.atN };
   })()`);
   assert(flood.walkable > 500 && flood.goals >= 10, `a base to search (${JSON.stringify(flood)})`);
   eq(flood.diff, 0, `the same next step and distance from every walkable square, for ${flood.goals} goals`);
+  assert(flood.early > 0 && flood.early < flood.walkable / 4, `a short walk searches only nearby squares (${flood.early} of ${flood.walkable})`);
+  assert(flood.farOk, 'a later, longer walk to the same goal carries the search on and finds the same way');
   eq(flood.compact, true, 'searches keep walkable squares only');
   assert(flood.kept > 48 && flood.kept <= 160, `more searches kept than the old 48 (${flood.kept})`);
 
