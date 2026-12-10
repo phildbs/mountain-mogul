@@ -11,7 +11,7 @@ const state={started:false,phase:'open',time:600};
 const ctx={world,state,netGen:0,hubNear:new WeakMap(),hubNearGen:-1,startHubs:new WeakMap(),startHubsGen:-1,STATION_R:6,TRANSFER_R:22,PACE:4,SLOW:{speed:0.65},
  LIFT_TYPES:types,
  distXZ:(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),trueY:()=>0,inProperty:()=>true,lerp:(a,b,f)=>a+(b-a)*f,
- isVillage:()=>false,isBase:p=>p.z>50,TRAIL_WIDTHS:{medium:{hw:2}},trailHW:t=>2,sampleHW:()=>2,
+ isVillage:()=>false,cabinLift:L=>!!L&&(L.type==='gondola'||L.type==='tram'),isTram:L=>!!L&&L.type==='tram',isBase:p=>p.z>50,TRAIL_WIDTHS:{medium:{hw:2}},trailHW:t=>2,sampleHW:()=>2,
  syncAreaLines:noop,syncLinks:noop,condoHomes:noop,rebuildPads:noop,surfaceIndex:noop,refreshTrailMesh:noop,rebuildGuns:noop,rebuildLights:noop,drawTrailMap:noop,aimFlood:noop,faceTrail:noop,
  offers:()=>[],liftById:id=>world.lifts.find(L=>L.id===id),
  canLoad:L=>L.open&&!L.windHold,runnable:t=>t.open!==false,lessonsOnly:L=>!!L.lessons,

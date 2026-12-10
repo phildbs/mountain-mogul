@@ -9751,8 +9751,9 @@ function liftSheet(L) {
       <div><dt>Length</dt><dd>${fmtFt(s.lenFt)}</dd></div>
       <div><dt>Vertical</dt><dd>${fmtFt(s.vertFt)}</dd></div>
       <div><dt>Towers</dt><dd>${s.towers}</dd></div>
-      <div><dt>Chairs</dt><dd>${L.chairCount}</dd></div>
+      <div><dt>${type.tram ? 'Cabins' : 'Chairs'}</dt><dd>${type.tram ? `${L.chairCount} × ${type.seats}` : L.chairCount}</dd></div>
     </dl>
+    ${type.tram ? `<p class="help">${tramNote(L)}</p>` : ''}
     <p class="conn">${esc(feeders)}${departing ? '<br>' + esc(departing) : ''}</p>
     ${assetPlans('lift', L)}
     ${liftColorPicker(L)}
@@ -13383,6 +13384,12 @@ const publicLearning = () => {
 // Minutes until the k-th guest in line boards.
 const lineAhead = (L, k) => isTram(L) ? tramNext(L) + Math.floor(k / LIFT_TYPES.tram.seats) * tramTrip(L.lay.slopeM) * PACE / 60
   : k * PACE / Math.max(1, L.stats.cap * (liftMode(L) === 'slow' ? SLOW.speed : 1) / 60);
+// The tram's timetable on its card: when the next cabin leaves, and how long a trip takes.
+function tramNote(L) {
+  const trip = Math.round(tramTrip(L.lay.slopeM) * PACE / 60), next = Math.max(1, Math.round(tramNext(L)));
+  const now = state.phase === 'open' && canLoad(L) ? (L.dwell > 0 && (L.phase === 0 || L.phase === L.upLen) ? `A cabin is loading at the bottom: it leaves in about ${next} min. ` : `Next cabin from the bottom in about ${next} min. `) : '';
+  return `${now}A cabin leaves each station about every ${trip} minutes, carrying up to ${LIFT_TYPES.tram.seats}. It waits at the station while guests get on, so a line clears in big batches.`;
+}
 // Minutes until a tram cabin next leaves the bottom station: the one waiting there, or the next to arrive.
 function tramNext(L) {
   if (!L.total) return 0;
@@ -14401,8 +14408,8 @@ function demandForDay() {
   if (learningOpen()) amen += 0.04;
   amen += parkDraw(open); // a terrain park draws freestyle skiers and riders
   if (landRects.some((p) => parcelInfo(p).kind === 'road')) amen += 0.03; // lifts you can see from the highway
-  if (world.lifts.some((L) => cabinLift(L) && L.fromBase)) amen += 0.05; // a base gondola is a draw in itself
-  if (world.lifts.some((L) => isTram(L))) amen += 0.05; // and an aerial tram is famous // families and first-timers look for a good learning area
+  if (world.lifts.some((L) => cabinLift(L) && L.fromBase)) amen += 0.05; // a base gondola is a draw in itself // families and first-timers look for a good learning area
+  if (world.lifts.some((L) => isTram(L) && L.reachable)) amen += 0.05; // and an aerial tram is famous
   const parkF = clamp(1.03 - state.prices.parking / 120, 0.7, 1.03);
   const w = todayWx();
   let wxF = WX[w.type].demand;
@@ -14559,8 +14566,9 @@ function makeGuest(car, x, z) {
   const pw = ab >= 1 && !g.wantsLesson ? privWant(ab, g.spend) : 0;
   if (pw && Math.random() < pw) g.priv = g.wantsLesson = true; // a private lesson: strong skiers with money to spend
   if (g.first && !g.wantsLesson && learningOpen() && !publicLearning() && world.buildings.some((B) => B.type === 'school' && bldOpenNow(B)) && Math.random() < 0.5) { g.wantsLesson = true; g.loBook = true; } // the bunny hill is for lessons: half sign up for one
-  // Some visitors don't ski at all: with a gondola at the base they buy a scenic ride instead of a lift ticket.
-  if (scenicGondola() && Math.random() < 0.06 * clamp(Math.exp(-(svcPrice('scenic') - 25) / 25 * 1.5), 0.1, 1.5)) {
+  // Some visitors don't ski at all: with a gondola or tram at the base they buy a scenic ride instead of a lift ticket.
+  const scenic = scenicGondola(); // a famous tram draws more of them than a gondola
+  if (scenic && Math.random() < (isTram(scenic) ? 0.09 : 0.06) * clamp(Math.exp(-(svcPrice('scenic') - 25) / 25 * 1.5), 0.1, 1.5)) {
     g.sight = true; g.first = false; g.needsRental = false; g.wantsLesson = false; g.priv = undefined; g.wantsTune = false; g.family = false;
   }
   if (summerNow()) { g.jc = pick(SUMMER_TOPS); g.pc = pick(SUMMER_LEGS); g.hc = pick(SUMMER_HAIR); } // T-shirts, shorts and no helmets (riders put one on: bikeGuest)
@@ -14682,6 +14690,7 @@ function unloadTop(L, i, staff = patrolCrew()) {
     // Sightseers take in the view and ride straight back down.
     if (g.sight) { g.chair = i; keep.push(id); if (!g.sawView) { g.sawView = true; g.sat = clamp(g.sat + 10, 0, 100); thought(g, 'What a view from the top!'); } continue; }
     g.runs++;
+    if (isTram(L) && !g.trammed) { g.trammed = true; g.sat = clamp(g.sat + 3, 0, 100); if (Math.random() < 0.3) thought(g, `What a ride up ${L.name}!`); } // the famous ride, once a day
     if (cabinLift(L) && todayWx().hi < 20) { g.sat = clamp(g.sat + 1.5, 0, 100); if (Math.random() < 0.15) thought(g, `Warm and cozy on ${L.name}.`); }
     if (!topDecision(g, L)) { g.chair = i; keep.push(id); thought(g, 'No way down from up here! Riding back.'); }
   }
@@ -32634,6 +32643,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.45.0', date: 'Dec 10, 2026', title: 'Aerial trams', items: [
+    'New lift: the aerial tram. Two big cabins carry 100 people each, one going up as the other comes down. Thanks to everyone who asked for one!',
+    'Each cabin waits at its station while guests get on and off, then both leave together. The lift card says when the next cabin leaves.',
+    'A tram rides fast and high on very few towers, so its line can cross cliffs, trails, buildings and other lifts. Only its stations and towers need trees cleared.',
+    'Trams keep running in wind that stops gondolas, draw more sightseers and visitors, and guests love their first ride.',
+    'The cabins and stations light up as dusk falls.',
+  ] },
   { v: '4.44.0', date: 'Dec 10, 2026', title: 'Ski schools find more runs, and event fixes', items: [
     'Level 2 and 3 ski school classes now ride T-bars as well as chairlifts, take runs that start from a lift’s top a few steps from the station, and ski runs that finish in the base area, then walk back over to the lift. Thanks pleh!',
     'When a level still has nowhere to go, the school’s card says why: the lift that comes closest, a harder run on the way down, or a lap that takes too long for a lesson.',
