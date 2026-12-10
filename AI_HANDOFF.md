@@ -1105,6 +1105,9 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
 
 ## AI collaboration notes
 
+### 2026-12-10 · Claude · Roadmap out of the sitemap (branch `ccr-3f7fcc2a-t21xfa`)
+Google Search Console emailed Phil "Excluded by 'noindex' tag". The cause: `roadmap.html` (retired Nov 29, a redirect with `noindex`) was still listed in `sitemap.xml`, so the sitemap asked Google to index a page that says not to. Removed that line; the noindex on roadmap, `stats.html` and `building-preview.html` is on purpose. Docs-tier change, no tests. Keep retired or noindex pages out of the sitemap.
+
 ### 2026-12-10 · Claude · 4.43.6 Lifts side by side up the mountain (branch `ccr-7e5b052a-sbf8wu`, published Dec 10 on Phil's "Publish"; GitHub run green on 6731731)
 
 Feedback Dec 10 from Jump Mountain (custom mountain, 16 lifts): new Pinnacle Express built beside Hidden Valley Express
