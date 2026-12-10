@@ -17,6 +17,7 @@ const ctx={world,state,netGen:0,hubNear:new WeakMap(),hubNearGen:-1,startHubs:ne
  canLoad:L=>L.open&&!L.windHold,runnable:t=>t.open!==false,lessonsOnly:L=>!!L.lessons,
  liftWait:L=>(L.queue.length+L.incoming)/10,liftMode:L=>L.mode||'normal',
  todayWx:()=>({hi:35}),trailFit:t=>t.fit,lotCount:()=>1,baseCount:()=>1,baseOf:()=>0,crossCost:()=>Infinity,crossSites:()=>({base:world.lifts.filter(L=>L.fromBase).map(L=>({L,z:0}))}),cars:[],stalls:[],
+ baseLoading:()=>world.lifts.filter(L=>L.fromBase&&L.open&&!L.windHold).map(L=>({L,z:0})), // the base lifts loading this step (4.45.1)
 };
 const funcs=['liftTransferMode','liftTrailMode','trailNear','dryEnd','connAt','flowSets','computeNetwork','vTrail','vRest','vEnd','vLift','vBase','vBaseNow','hubFrom','startHub','hubStations','cacheHubs','refreshHubEdges','hubFlood','hubDistance','hubChoices','vHub','midParts','exitsV','vkOf','vLiftNow','noteOf'];
 // Expressions shared with the game (the prior build has no ride-time helper).
