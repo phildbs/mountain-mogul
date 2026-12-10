@@ -2260,7 +2260,10 @@ const SUMMER_DEMO = (() => { const v = new URLSearchParams(location.search).get(
 // ?schoolDemo=1 is a quick look at ski school classes: a starter resort in midwinter with a learning area, a magic carpet,
 // a ski school and a green and a blue run, opened as the morning's classes head out. Nothing is saved.
 const SCHOOL_DEMO = new URLSearchParams(location.search).has('schoolDemo');
-const NO_SAVE = REFERRAL_PREVIEW || !!SUMMER_DEMO || SCHOOL_DEMO || EDITOR || !!LOOK;
+// ?tramDemo=1 is a quick look at the aerial tram: the starter resort in midwinter with a tram from the base to the
+// summit, running mid-morning, and cash to build more. Nothing is saved.
+const TRAM_DEMO = new URLSearchParams(location.search).has('tramDemo');
+const NO_SAVE = REFERRAL_PREVIEW || !!SUMMER_DEMO || SCHOOL_DEMO || TRAM_DEMO || EDITOR || !!LOOK;
 // Phones show Trails, Lifts and Buildings in the bottom bar; the other lists sit behind More.
 const MORE_LISTS = ['more', 'parking', 'ops', 'prices', 'events', 'evenings', 'reputation', 'snow', 'money', 'plans', 'land'];
 const isPhone = () => matchMedia('(max-width: 640px)').matches;
@@ -2336,7 +2339,7 @@ const BOOT = (() => { try { return JSON.parse(sessionStorage.getItem(BOOT_KEY)) 
 try { sessionStorage.removeItem(BOOT_KEY); } catch (e) { /* ignore */ }
 function bootMountainId() {
   if (SUMMER_DEMO) return SUMMER_DEMO;
-  if (SCHOOL_DEMO) return 'juniper';
+  if (SCHOOL_DEMO || TRAM_DEMO) return 'juniper';
   if (BOOT.mt) return BOOT.mt;
   try {
     const s = JSON.parse(localStorage.getItem(SLOTS_KEY));
@@ -5070,15 +5073,25 @@ const LIFT_TYPES = {
   gondola: { name: 'Gondola', long: 'Gondola', seats: 8, speed: 5.5, spacing: 7.0, base: 3200000, perUnit: 12000, cabin: true, minLen: 20 },
   // Across the valley between two bases, both ways: guests ride it to reach the other base, not to ski.
   village: { name: 'Village Gondola', long: 'Village gondola', seats: 8, speed: 5.5, spacing: 6.0, base: 1400000, perUnit: 9000, cabin: true, minLen: 20, minVert: -99, village: true },
+  // An aerial tram: two big cabins, each on its own ropes, one going up as the other comes down. They stop at the
+  // stations to load and unload, ride fast and high on very few towers, cross anything and hold on in wind.
+  tram: { name: 'Tram', long: 'Aerial tram', seats: 100, speed: 10, spacing: 1, base: 6500000, perUnit: 20000, cabin: true, tram: true, minLen: 20, maxLen: 400, minVert: 40 },
 };
 const isVillage = (L) => !!LIFT_TYPES[L.type].village;
-const liftCapacity = (t) => Math.round(t.seats * t.speed * 3600 / (t.spacing * 10) / 10) * 10;
+// A tram's capacity depends on its length: one cabin leaves each station per trip, and each trip ends with a stop.
+const TRAM_DWELL = 75; // seconds a tram cabin waits at a station, in the same real time as a lift's speed
+const tramTrip = (slopeM) => slopeM / LIFT_TYPES.tram.speed + TRAM_DWELL; // seconds, station to station
+const liftCapacity = (t, slopeM = 1200) => t.tram ? Math.round(t.seats * 3600 / tramTrip(slopeM) / 10) * 10
+  : Math.round(t.seats * t.speed * 3600 / (t.spacing * 10) / 10) * 10;
+const isTram = (L) => !!L && L.type === 'tram';
+// Lifts with closed cabins that skiers ride up in (not the village gondola): warm on cold days, sightseers ride them.
+const cabinLift = (L) => !!L && (L.type === 'gondola' || L.type === 'tram');
 // A mid-station partway up a chairlift or gondola (`L.mid = { s }`, s the share of the way up): riders can get off
 // there, and guests can get on there for the upper half, in seats nobody from the bottom took. It stays MID_GAP
 // from each end so its clearing never runs into theirs. It costs a share of the lift's base price, and its crew
 // adds to the lift's running cost.
 const MID_GAP = 12, MID_OP = 0.25;
-const canMid = (type) => !LIFT_TYPES[type].surface && !LIFT_TYPES[type].village;
+const canMid = (type) => !LIFT_TYPES[type].surface && !LIFT_TYPES[type].village && !LIFT_TYPES[type].tram;
 const midCost = (type) => Math.round(LIFT_TYPES[type].base * 0.3 / 1000) * 1000;
 const midAt = (a, b, s) => ({ x: a.x + (b.x - a.x) * s, z: a.z + (b.z - a.z) * s });
 const LIFT_COLORS = [0xd94f2a, 0x2a6fd9, 0xe0a21b, 0x2f9e6a, 0x8a4fd1, 0x1aa3b8, 0xc23f6e, 0x4f5d73];
@@ -6124,13 +6137,35 @@ function cabinGeo() {
     new THREE.BoxGeometry(0.52, 0.06, 0.64).translate(0, -0.43, 0),
   ], [G, B, W, G]);
 }
+// A tram cabin: a carriage rolling on the ropes, a hanger, and a big cabin in the lift's colour with a tall band of
+// framed windows all round, a white stripe, a silver roof and a narrower floor. Its floor is TRAM_TERM_H below the
+// ropes, at platform height. Colours are baked in (each tram has its own), so the material stays white.
+function tramCabinGeo(color) {
+  const c = new THREE.Color(color), C = [c.r, c.g, c.b], W = [0.52, 0.62, 0.7], S = [0.86, 0.88, 0.9], D = [0.36, 0.38, 0.42], Wh = [0.97, 0.97, 0.96];
+  const parts = [
+    [new THREE.BoxGeometry(0.2, 0.12, 0.8).translate(0, -0.03, 0), D], // carriage
+    [new THREE.BoxGeometry(0.06, 0.5, 0.06).translate(0, -0.33, 0.2), D], [new THREE.BoxGeometry(0.06, 0.5, 0.06).translate(0, -0.33, -0.2), D],
+    [new THREE.BoxGeometry(0.12, 0.08, 1.0).translate(0, -0.6, 0), D],
+    [new THREE.BoxGeometry(1.24, 0.09, 1.92).translate(0, -0.68, 0), S], // roof
+    [new THREE.BoxGeometry(1.2, 0.1, 1.88).translate(0, -0.77, 0), C],
+    [new THREE.BoxGeometry(1.18, 0.46, 1.86).translate(0, -1.05, 0), W], // windows
+    [new THREE.BoxGeometry(1.21, 0.06, 1.89).translate(0, -1.3, 0), Wh],
+    [new THREE.BoxGeometry(1.2, 0.24, 1.88).translate(0, -1.45, 0), C],
+    [new THREE.BoxGeometry(1.0, 0.08, 1.6).translate(0, -1.6, 0), S], // floor
+  ];
+  // window frames: across the cabin (seen on its long sides), along it (seen at its ends) and at the corners
+  for (const z of [-0.47, 0, 0.47]) parts.push([new THREE.BoxGeometry(1.2, 0.46, 0.05).translate(0, -1.05, z), C]);
+  parts.push([new THREE.BoxGeometry(0.05, 0.46, 1.89).translate(0, -1.05, 0), C]);
+  for (const x of [-0.58, 0.58]) for (const z of [-0.92, 0.92]) parts.push([new THREE.BoxGeometry(0.07, 0.46, 0.07).translate(x, -1.05, z), C]);
+  return mergeGeos(parts.map((p) => p[0]), parts.map((p) => p[1]));
+}
 const CHAIR_GEOS = Object.fromEntries(Object.keys(LIFT_TYPES).map((k) => [k,
-  k === 'carpet' ? mergeGeos([new THREE.BoxGeometry(0.5, 0.012, 0.08)]) : k === 'tbar' ? tbarGeo() : LIFT_TYPES[k].cabin ? cabinGeo() : chairGeo(LIFT_TYPES[k].seats)]));
+  k === 'carpet' ? mergeGeos([new THREE.BoxGeometry(0.5, 0.012, 0.08)]) : k === 'tbar' ? tbarGeo() : k === 'tram' ? tramCabinGeo(0xffffff) : LIFT_TYPES[k].cabin ? cabinGeo() : chairGeo(LIFT_TYPES[k].seats)]));
 
 // Where lifts cross, one line goes over the other. Surface lifts stay on the snow, gondolas go over chairlifts, and
 // between two of a kind the newer lift goes over, so building a lift never re-rigs the ones already standing.
 // `self` is the lift being laid out (none for a line still being drawn, which counts as the newest).
-const liftRank = (type, L) => [type === 'carpet' ? 0 : type === 'tbar' ? 1 : LIFT_TYPES[type] && LIFT_TYPES[type].cabin ? 3 : 2, L ? L.id : Infinity];
+const liftRank = (type, L) => [type === 'carpet' ? 0 : type === 'tbar' ? 1 : type === 'tram' ? 4 : LIFT_TYPES[type] && LIFT_TYPES[type].cabin ? 3 : 2, L ? L.id : Infinity];
 const cableAt = (lay, s) => { s = clamp(s, 0, 1); const k = Math.max(1, lay.sup.findIndex((p) => p.s >= s)), p = lay.sup[k - 1], q = lay.sup[k]; return lerp(p.y, q.y, clamp((s - p.s) / ((q.s - p.s) || 1), 0, 1)); };
 // Each crossing on the line a to b: how far along it is (s), how much of the line to keep towers out of (ds), and, where
 // this lift goes over, the height its cable needs there (y).
@@ -6147,7 +6182,7 @@ function liftCrossings(a, b, type, self) {
     if (r0 < 2 && q0 < 2) continue; // two surface lifts: both stay on the snow
     const sin = Math.abs(den) / (hlen * olen), e = 0.8 / olen;
     const top = o.type === 'carpet' ? cableAt(o.lay, u) + 0.31 : Math.max(cableAt(o.lay, u - e), cableAt(o.lay, u + e)); // a carpet's tunnel stands over its belt
-    out.push({ s, ds: clamp(1.3 / sin, 1.3, 4) / hlen, y: over && r0 >= 2 ? top + (r0 === 3 ? 1.25 : 0.9) : null });
+    out.push({ s, ds: clamp(1.3 / sin, 1.3, 4) / hlen, y: over && r0 >= 2 ? top + (r0 === 4 ? 1.6 : r0 === 3 ? 1.25 : 0.9) : null });
   }
   return out;
 }
@@ -6170,6 +6205,7 @@ function liftLayout(a, b, type, mid, cross) {
     for (let i = 0; i <= n; i++) sup.push({ s: i / n, y: at(i / n) + 0.07, term: i === 0 || i === n, belt: true });
     return done(sup);
   }
+  if (type === 'tram') return done(tramSupports(hlen, ya, yb, at, dry, cross));
   const surf = type === 'tbar', gon = type === 'gondola';
   const TERM_H = surf ? 1.0 : gon ? 1.5 : 0.85, TOWER_H = surf ? 1.05 : gon ? 2.0 : 1.15, CLEAR = surf ? 0.8 : gon ? 1.3 : 0.55;
   const sup = [{ s: 0, y: ya + TERM_H, term: true }, { s: 1, y: yb + TERM_H, term: true }];
@@ -6226,7 +6262,48 @@ function liftLayout(a, b, type, mid, cross) {
   return done(sup);
 }
 
-function liftTreeSet(a, b) {
+// A tram's ropes run high and straight from station to station, sagging a little between supports. A tower stands
+// only where the ground (or a lift it crosses) would come too close: on a ridge, raised until the cabins clear it.
+// Rope points between supports (`rope`) carry the sag; like a carpet's belt points (`belt`) they are not towers.
+const TRAM_TERM_H = 2.1, TRAM_CLEAR = 3.2, TRAM_SAG = 0.03, TRAM_OFF = 0.8;
+function tramSupports(hlen, ya, yb, at, dry, cross) {
+  const towers = [{ s: 0, y: ya + TRAM_TERM_H, term: true }, { s: 1, y: yb + TRAM_TERM_H, term: true }];
+  const zones = (cross || []).map((c) => [c.s - c.ds - 1.5 / hlen, c.s + c.ds + 1.5 / hlen]);
+  // The ground clearance eases in over the last few units, where the cabins come down into the stations.
+  const need = (s) => Math.max(at(s) + TRAM_CLEAR * clamp(Math.min(s, 1 - s) * hlen / 6, 0, 1),
+    ...(cross || []).filter((c) => c.y != null && Math.abs(c.s - s) < c.ds).map((c) => c.y + 0.9));
+  const rope = () => {
+    const out = [towers[0]];
+    for (let k = 1; k < towers.length; k++) {
+      const p = towers[k - 1], q = towers[k], n = Math.max(1, Math.round((q.s - p.s) * hlen / 4)), sag = TRAM_SAG * (q.s - p.s) * hlen;
+      for (let j = 1; j < n; j++) { const t = j / n; out.push({ s: lerp(p.s, q.s, t), y: lerp(p.y, q.y, t) - 4 * sag * t * (1 - t), rope: true, belt: true }); }
+      out.push(q);
+    }
+    return out;
+  };
+  for (let iter = 0; iter < 16; iter++) {
+    const sup = rope();
+    let worst = null;
+    for (let j = 1; j < 200; j++) { const s = j / 200, d = need(s) - cableAt({ sup }, s); if (d > (worst ? worst.d : 0.02)) worst = { s, d }; }
+    if (!worst) return sup;
+    const near = towers.find((p) => !p.term && Math.abs(p.s - worst.s) * hlen < 8);
+    if (near) { near.y += worst.d + 0.1; continue; }
+    // a new tower, off the stations and out of other lifts' paths
+    let s = clamp(worst.s, 5 / hlen, 1 - 5 / hlen);
+    for (const [z0, z1] of zones) if (s > z0 && s < z1) s = s - z0 < z1 - s ? z0 : z1;
+    s = dry(s);
+    towers.push({ s, y: Math.max(need(s) + 0.3, at(s) + 1) });
+    towers.sort((p, q) => p.s - q.s);
+  }
+  return rope();
+}
+function liftTreeSet(a, b, type, lay) {
+  if (type === 'tram' && lay) { // high over the trees: only the stations and towers clear any
+    const set = new Set();
+    treesInBrush(a, 5.0, (k) => set.add(k)); treesInBrush(b, 5.2, (k) => set.add(k));
+    for (const p of lay.sup) if (!p.term && !p.belt) treesInBrush({ x: a.x + lay.dx * p.s, z: a.z + lay.dz * p.s }, 2.2, (k) => set.add(k));
+    return set;
+  }
   const set = new Set(), dx = b.x - a.x, dz = b.z - a.z, n = Math.ceil(Math.hypot(dx, dz));
   for (let i = 0; i <= n; i++) treesInBrush({ x: a.x + dx * i / n, z: a.z + dz * i / n }, 2.0, (k) => set.add(k));
   treesInBrush(a, 4.2, (k) => set.add(k));
@@ -6250,6 +6327,54 @@ function makeTerminal(p, y, heading, color, top) {
   return t;
 }
 
+// A tram tower: a tall steel frame, wide at the foot and narrow at the top, with cross-bracing, carrying both ropes
+// on a saddle. Legs stand either side of the line so the cabins pass between nothing.
+function tramTower(g, x, gy, z, y, heading) {
+  const t = new THREE.Group(), h = y - gy, w1 = TRAM_OFF + 0.3, w0 = w1 + 0.1 * h + 0.3, d1 = 0.25, d0 = 0.3 + 0.06 * h;
+  t.position.set(x, gy - 0.2, z); t.rotation.y = heading;
+  const bar = (x0, y0, z0, x1, y1, z1, r) => { // a steel member from one point to another
+    const len = Math.hypot(x1 - x0, y1 - y0, z1 - z0), m = new THREE.Mesh(new THREE.BoxGeometry(r, len, r), STEEL);
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0).normalize());
+    m.castShadow = true; t.add(m);
+  };
+  const H = h + 0.2 - 0.25;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) bar(sx * w0, 0, sz * d0, sx * w1, H, sz * d1, 0.12);
+  const bays = Math.max(1, Math.round(H / 2.2));
+  for (let k = 0; k < bays; k++) {
+    const y0 = H * k / bays, y1 = H * (k + 1) / bays, wa = lerp(w0, w1, k / bays), wb = lerp(w0, w1, (k + 1) / bays), da = lerp(d0, d1, k / bays), db = lerp(d0, d1, (k + 1) / bays);
+    for (const sz of [-1, 1]) { bar(-wa, y0, sz * da, wb, y1, sz * db, 0.06); bar(wa, y0, sz * da, -wb, y1, sz * db, 0.06); bar(-wb, y1, sz * db, wb, y1, sz * db, 0.07); }
+    for (const sx of [-1, 1]) bar(sx * wa, y0, -da, sx * wb, y1, db, 0.05);
+  }
+  const top = new THREE.Mesh(new THREE.BoxGeometry(2 * w1 + 0.4, 0.22, 0.7), STEEL); top.position.y = H + 0.06; top.castShadow = true; t.add(top);
+  for (const sx of [-1, 1]) { const sd = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.16, 1.1), STEEL); sd.position.set(sx * TRAM_OFF, H + 0.2, 0); t.add(sd); }
+  g.add(t);
+}
+// A tram station: a tall concrete hall with a glass band, the cabin bays open toward the line under a roof in the
+// lift's colour, and platforms either side at cabin floor height. The top station has a viewing deck on its roof.
+function tramStation(p, y, heading, color, top) {
+  const t = new THREE.Group(), dir = top ? -1 : 1, roofMat = accentMat(color);
+  const WALL = new THREE.MeshLambertMaterial({ color: 0xf0ece4 }), GLASS = new THREE.MeshLambertMaterial({ color: 0x34404f });
+  t.position.set(p.x, y, p.z); t.rotation.y = heading;
+  const add = (mat, sx, sy, sz, x, yy, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat); m.position.set(x, yy, z * dir); m.castShadow = true; m.receiveShadow = true; t.add(m); return m; };
+  // z counts toward the line here: the cabins dock at 0 with their front half out of the bays
+  add(CONCRETE, 4.4, 0.7, 4.9, 0, -0.25, -1.3); // footing, down into the slope
+  // the hall behind the bays: the drive below, a glassed waiting room above
+  add(CONCRETE, 4.0, 1.5, 2.0, 0, 0.75, -2.3);
+  add(GLASS, 3.9, 1.3, 1.9, 0, 2.15, -2.3);
+  for (const x of [-1.3, 0, 1.3]) add(WALL, 0.12, 1.3, 2.02, x, 2.15, -2.3);
+  add(WALL, 4.1, 0.35, 2.1, 0, 2.95, -2.3);
+  add(roofMat, 4.3, 0.18, 2.3, 0, 3.2, -2.3);
+  // the bays: side walls, platforms at cabin floor height, one roof over the back half of the cabins
+  for (const sx of [-1, 1]) { add(WALL, 0.3, 2.6, 1.4, sx * 1.85, 1.3, -0.6); add(CONCRETE, 0.3, 0.5, 2.2, sx * 1.6, 0.25, -0.2); }
+  add(CONCRETE, 0.3, 0.5, 2.2, 0, 0.25, -0.2); // the middle platform, between the two cabins
+  add(roofMat, 4.2, 0.18, 1.6, 0, 2.62, -0.55);
+  if (top) { // a viewing deck on the hall roof, with a rail round it
+    add(CONCRETE, 3.8, 0.1, 1.9, 0, 3.34, -2.3);
+    for (const [sx, sz, x, z] of [[3.8, 0.05, 0, -3.24], [0.05, 1.9, -1.88, -2.3], [0.05, 1.9, 1.88, -2.3]]) add(STEEL, sx, 0.22, sz, x, 3.48, z);
+  }
+  return t;
+}
 // A mid-station: a roofed platform the chairs pass through on both sides, with the operator's hut beside it.
 // A gondola's is a barn like its end stations.
 function makeMidStation(p, y, heading, color, type) {
@@ -6304,11 +6429,12 @@ function carpetVisual(L, lay) {
 function buildLiftVisual(L, lay, withChairs) {
   const g = new THREE.Group();
   const { dx, dz, hlen, heading } = lay;
-  const carpet = L.type === 'carpet', off = carpet ? 0 : L.type === 'tbar' ? 0.26 : 0.33;
+  const carpet = L.type === 'carpet', tram = L.type === 'tram', off = carpet ? 0 : L.type === 'tbar' ? 0.26 : tram ? TRAM_OFF : 0.33;
   const px = -dz / hlen * off, pz = dx / hlen * off;
   for (const s of lay.sup) {
     if (s.term || s.belt) continue;
     const x = L.a.x + dx * s.s, z = L.a.z + dz * s.s, gy = heightAt(x, z);
+    if (tram) { tramTower(g, x, gy, z, s.y, heading); continue; }
     const pole = new THREE.Mesh(POLE_GEO, STEEL);
     pole.position.set(x, gy - 0.1, z); pole.scale.y = s.y - gy + 0.1;
     const arm = new THREE.Mesh(ARM_GEO, STEEL);
@@ -6319,6 +6445,7 @@ function buildLiftVisual(L, lay, withChairs) {
     for (const m of [pole, arm, sh1, sh2]) { m.castShadow = true; g.add(m); }
   }
   if (carpet) g.add(carpetVisual(L, lay));
+  else if (tram) for (const [p, y, top] of [[L.a, lay.ya, false], [L.b, lay.yb, true]]) g.add(tramStation(p, y, heading, L.color, top));
   else for (const [p, y, top] of [[L.a, lay.ya, false], [L.b, lay.yb, true]]) {
     const t = makeTerminal(p, y, heading, L.color, top);
     if (L.type === 'tbar') t.scale.setScalar(0.75); // a T-bar's drive is smaller than a chairlift's
@@ -6352,11 +6479,12 @@ function buildLiftVisual(L, lay, withChairs) {
     L.upLen = L.upCum[L.upCum.length - 1]; L.total = L.upLen + L.downCum[L.downCum.length - 1];
     L.midP = ms >= 0 ? L.upCum[ms] : 0; // how far along the cable a chair passes the mid-station
     const type = LIFT_TYPES[L.type];
-    L.chairCount = Math.max(2, Math.floor(L.total / type.spacing));
-    L.chairs = new THREE.InstancedMesh(CHAIR_GEOS[L.type], new THREE.MeshLambertMaterial({ color: L.color, vertexColors: true }), L.chairCount);
+    L.chairCount = type.tram ? 2 : Math.max(2, Math.floor(L.total / type.spacing));
+    L.chairs = type.tram ? new THREE.InstancedMesh(tramCabinGeo(L.color), new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), L.chairCount)
+      : new THREE.InstancedMesh(CHAIR_GEOS[L.type], new THREE.MeshLambertMaterial({ color: L.color, vertexColors: true }), L.chairCount);
     L.chairs.castShadow = false;
     L.chairs.frustumCulled = false;
-    L.chairs.visible = chairsShown;
+    L.chairs.visible = chairsShown || type.tram;
     L.phase = L.phase || 0;
     g.add(L.chairs);
     placeChairs(L);
@@ -6409,10 +6537,18 @@ function liftPoint(L, p, out) {
   const t = clamp((p - cum[k]) / ((cum[k + 1] - cum[k]) || 1), 0, 1);
   return out.lerpVectors(path[k], path[k + 1], t);
 }
+// Where a tram cabin is: each one keeps to its own ropes, so the way down is the way up in reverse. Cabin 0 goes up
+// on the up ropes as cabin 1 comes down the other side, then they swap ways.
+function tramPoint(L, i, p, out) {
+  liftPoint(L, p < L.upLen ? p : Math.max(0, L.total - p), out);
+  if (i % 2) out.x -= 2 * -L.lay.dz / L.lay.hlen * TRAM_OFF, out.z -= 2 * L.lay.dx / L.lay.hlen * TRAM_OFF;
+  return out;
+}
+const carrierPoint = (L, i, p, out) => (isTram(L) ? tramPoint(L, i, p, out) : liftPoint(L, p, out));
 function placeChairs(L) {
   for (let i = 0; i < L.chairCount; i++) {
     const p = ((L.phase + i * L.total / L.chairCount) % L.total + L.total) % L.total;
-    liftPoint(L, p, _cp);
+    carrierPoint(L, i, p, _cp);
     dummy.position.copy(_cp);
     // Chairs face the way they travel: uphill on the way up, downhill on the way back.
     dummy.rotation.set(0, L.lay.heading + (p < L.upLen ? 0 : Math.PI), 0);
@@ -6425,14 +6561,14 @@ function placeChairs(L) {
 let chairsShown = true;
 function updateChairs() {
   const show = cam.viewH <= CHAIR_LOD;
-  if (show !== chairsShown) { chairsShown = show; for (const L of world.lifts) L.chairs.visible = show; }
-  if (show) for (const L of world.lifts) placeChairs(L);
+  if (show !== chairsShown) { chairsShown = show; for (const L of world.lifts) L.chairs.visible = show || isTram(L); }
+  for (const L of world.lifts) if (show || isTram(L)) placeChairs(L); // trams' big cabins show from any distance
 }
 
 function liftStats(L, lay) {
   const type = LIFT_TYPES[L.type];
   return {
-    cap: liftCapacity(type),
+    cap: liftCapacity(type, lay.slopeM),
     ride: lay.slopeM / type.speed,
     lenFt: Math.round(lay.slopeM * 3.281 / 10) * 10,
     vertFt: Math.round(lay.vertM * 3.281 / 10) * 10,
@@ -8291,8 +8427,10 @@ function evalLift(a0, b0, type, allowPlans, self) {
   for (const [name, sa, sb] of stations) {
     if (distXZ(a, sa) < 4 || distXZ(a, sb) < 4 || distXZ(b, sa) < 4 || distXZ(b, sb) < 4) { problems.push(`Too close to the ${name} stations.`); break; }
   }
-  const treeSet = liftTreeSet(a, b);
-  const lineBlock = inTheWay((B) => segNearBox(a, b, boxOf(B), 0.8) || boxDist(a, boxOf(B)) < 2.5 || boxDist(b, boxOf(B)) < 2.5, treeSet);
+  const treeSet = liftTreeSet(a, b, type, lay);
+  // A tram's cabins pass high over buildings: only its stations and towers need room.
+  const lineBlock = inTheWay((B) => (t.tram ? lay.sup.some((p) => !p.term && !p.belt && boxDist({ x: a.x + lay.dx * p.s, z: a.z + lay.dz * p.s }, boxOf(B)) < 1.2)
+    : segNearBox(a, b, boxOf(B), 0.8)) || boxDist(a, boxOf(B)) < 2.5 || boxDist(b, boxOf(B)) < 2.5, treeSet);
   if (lineBlock) problems.push(`Too close to ${lineBlock.name}.`);
   if (lotDist(a) < 1.5 || lotDist(b) < 1.5) problems.push('A station can’t go on the parking lot.');
   if (world.ponds.some((P) => P.cells.some((k) => Math.hypot(keyX(k) - a.x, keyZ(k) - a.z) < 4.5 || Math.hypot(keyX(k) - b.x, keyZ(k) - b.z) < 4.5))) problems.push('A station can’t go in or right beside a snowmaking pond.');
@@ -9399,6 +9537,7 @@ function liftDraftSheet() {
     <div class="seg lifts" role="group" aria-label="Lift type">${Object.entries(LIFT_TYPES).filter(([, t]) => !t.village || baseCount() > 1).map(([k, t]) =>
       `<button data-action="liftType" data-v="${k}" aria-pressed="${draft.liftType === k}">${t.name}<small>${t.surface ? (k === 'carpet' ? 'Beginners' : 'Surface lift') : t.cabin ? `${t.seats}-person cabins` : `${t.seats} seats`} · ${liftCapacity(t).toLocaleString('en-US')}/hr</small></button>`).join('')}</div>
     ${LIFT_TYPES[draft.liftType].village ? '<p class="help">Links your two bases across the valley, carrying guests both ways: put one station at each base. Guests ride it to reach the other base and to get back to their car.</p>' : ''}
+    ${draft.liftType === 'tram' ? '<p class="help">Two big cabins for 100 people each: one goes up as the other comes down, and each waits at the station to load. Fast and high on very few towers, its line can cross cliffs, trails, buildings and other lifts. Sightseers love it, it rides out wind that stops gondolas, and a tram makes your resort famous.</p>' : ''}
     ${draft.liftType === 'gondola' ? '<p class="help">Enclosed, heated cabins. Skiers prefer it on cold days, and sightseers buy a scenic ride to the top and back when it starts at the base. It stops first in high wind.</p>' : ''}
     ${draft.liftType === 'carpet' && !world.areas.length ? '<p class="help">A carpet works best inside a learning area. <button class="link" data-action="trailMode" data-v="area">Paint one first</button></p>' : ''}
     ${LIFT_TYPES[draft.liftType].surface ? `<p class="help">${draft.liftType === 'carpet' ? `A covered conveyor belt for gentle slopes up to about ${units.metric ? '180 m' : '590 ft'}. Perfect for a learning area at the base.` : `Pulls skiers up on their skis, up to about ${units.metric ? '800 m' : '2,600 ft'}. Cheap to run and keeps going in wind that stops chairlifts.`}</p>` : ''}
@@ -10755,7 +10894,7 @@ function clockLabel(min) {
 }
 // An hour on its own, as players read it: "4 PM", or "16:00" on a 24-hour clock.
 const hourLabel = (min) => { const h = Math.floor(min / 60) % 24; return units.clock24 ? `${String(h).padStart(2, '0')}:00` : `${h % 12 || 12} ${h >= 12 ? 'PM' : 'AM'}`; };
-const LIFT_OP_HOUR = { carpet: 35, tbar: 85, double: 180, triple: 230, quad: 300, hsq: 420, six: 520, gondola: 900, village: 600 };
+const LIFT_OP_HOUR = { carpet: 35, tbar: 85, double: 180, triple: 230, quad: 300, hsq: 420, six: 520, gondola: 900, village: 600, tram: 1400 };
 // Staff on an open day: a core crew, plus lift operators, building staff and more for busy days.
 const STAFF_DAY = 4650, STAFF_PER_LIFT = 1200, STAFF_PER_BUILDING = 600, STAFF_PER_GUEST = 8, GROOM_PER_UNIT = 4;
 // Overhead every day of the season, open or not (insurance, utilities, office, property tax),
@@ -12179,7 +12318,7 @@ function levelRot(r, target, margin, dry) {
   const b = rectBox(r, LOT_BANK + 1);
   const i0 = Math.max(LAND.i0, Math.floor(b.x0 + HALF)), i1 = Math.min(LAND.i1, Math.ceil(b.x1 + HALF)), j0 = Math.max(LAND.j0, Math.floor(b.z0 + HALF)), j1 = Math.min(LAND.j1, Math.ceil(b.z1 + HALF));
   const lots = lotRects().filter((q) => Math.abs(q.cx - r.cx) > 1e-6 || Math.abs(q.cz - r.cz) > 1e-6), blds = world.buildings.map((B) => boxOf(B, 0.3));
-  const towers = world.lifts.flatMap((L) => [L.a, L.b, ...(L.lay && L.lay.sup ? L.lay.sup.filter((u) => !u.term).map((u) => ({ x: L.a.x + L.lay.dx * u.s, z: L.a.z + L.lay.dz * u.s, r: 1 })) : [])]);
+  const towers = world.lifts.flatMap((L) => [L.a, L.b, ...(L.lay && L.lay.sup ? L.lay.sup.filter((u) => !u.term && !u.rope).map((u) => ({ x: L.a.x + L.lay.dx * u.s, z: L.a.z + L.lay.dz * u.s, r: 1 })) : [])]);
   let cost = 0; const H0 = HT.slice(); // the ground as it was
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
     const p = { x: i - HALF, z: j - HALF }, d = Math.max(0, rectDist(p, r) - 0.3), idx = j * NV + i;
@@ -12696,7 +12835,7 @@ function gradeRoadbed(P, hw, self, only) {
   for (const p of P) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
   const i0 = Math.max(LAND.i0, Math.floor(x0 + HALF - reach)), i1 = Math.min(LAND.i1, Math.ceil(x1 + HALF + reach)), j0 = Math.max(LAND.j0, Math.floor(z0 + HALF - reach)), j1 = Math.min(LAND.j1, Math.ceil(z1 + HALF + reach));
   const lots = lotRects(), blds = world.buildings.map((B) => boxOf(B, 0.3)), others = newLots() ? proads().filter((Q) => Q !== self).map((Q) => [proadPath(Q), rkind(Q).hw + 0.3]) : [];
-  const towers = world.lifts.flatMap((L) => [L.a, L.b, ...(L.lay && L.lay.sup ? L.lay.sup.filter((u) => !u.term).map((u) => ({ x: L.a.x + L.lay.dx * u.s, z: L.a.z + L.lay.dz * u.s, r: 1 })) : [])]);
+  const towers = world.lifts.flatMap((L) => [L.a, L.b, ...(L.lay && L.lay.sup ? L.lay.sup.filter((u) => !u.term && !u.rope).map((u) => ({ x: L.a.x + L.lay.dx * u.s, z: L.a.z + L.lay.dz * u.s, r: 1 })) : [])]);
   let changed = false; const H0 = HT.slice(); // the ground as it was
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
     const p = { x: i - HALF, z: j - HALF }, idx = j * NV + i;
@@ -13215,7 +13354,16 @@ const publicLearning = () => {
   return pubCache.v;
 };
 // Minutes until the k-th guest in line boards.
-const lineAhead = (L, k) => k * PACE / Math.max(1, L.stats.cap * (liftMode(L) === 'slow' ? SLOW.speed : 1) / 60);
+const lineAhead = (L, k) => isTram(L) ? tramNext(L) + Math.floor(k / LIFT_TYPES.tram.seats) * tramTrip(L.lay.slopeM) * PACE / 60
+  : k * PACE / Math.max(1, L.stats.cap * (liftMode(L) === 'slow' ? SLOW.speed : 1) / 60);
+// Minutes until a tram cabin next leaves the bottom station: the one waiting there, or the next to arrive.
+function tramNext(L) {
+  if (!L.total) return 0;
+  const at = L.phase === 0 || L.phase === L.upLen;
+  if (at && L.dwell > 0) return L.dwell / 60;
+  const rem = (L.phase < L.upLen ? L.upLen : L.total) - L.phase, sp = LIFT_TYPES.tram.speed * (liftMode(L) === 'slow' ? SLOW.speed : 1);
+  return (rem * 10 * PACE / sp + TRAM_DWELL * PACE) / 60;
+}
 const liftWait = (L) => lineAhead(L, L.queue.length + L.incoming + hubComing(L));
 // Guests walking to a lift through a guest area join its line only when they get there, so the line looked empty while
 // hundreds were on their way: the night crowd arriving together all picked the same lift, a 200-minute line beside
@@ -13384,7 +13532,7 @@ function vLiftNow(L, g, depth, memo) {
   else {
     // Riding is less tiring than waiting, but an extra slow lift still costs skiing time.
     v = -(liftWait(L) + 0.25 * liftRideMinutes(L) + 0.5) * g.qh + (g.seenLift[L.id] ? 0 : 1.5 * g.explore);
-    if (L.type === 'gondola' && todayWx().hi < 20) v += 2.5; // a warm ride on a cold day
+    if (cabinLift(L) && todayWx().hi < 20) v += 2.5; // a warm ride on a cold day
     if (depth < 4) {
       let b = exitsV(L, g, depth + 1, memo);
       // With a mid-station, riders can get off partway and skip the rest of the ride.
@@ -14226,7 +14374,8 @@ function demandForDay() {
   if (learningOpen()) amen += 0.04;
   amen += parkDraw(open); // a terrain park draws freestyle skiers and riders
   if (landRects.some((p) => parcelInfo(p).kind === 'road')) amen += 0.03; // lifts you can see from the highway
-  if (world.lifts.some((L) => L.type === 'gondola' && L.fromBase)) amen += 0.05; // a base gondola is a draw in itself // families and first-timers look for a good learning area
+  if (world.lifts.some((L) => cabinLift(L) && L.fromBase)) amen += 0.05; // a base gondola is a draw in itself
+  if (world.lifts.some((L) => isTram(L))) amen += 0.05; // and an aerial tram is famous // families and first-timers look for a good learning area
   const parkF = clamp(1.03 - state.prices.parking / 120, 0.7, 1.03);
   const w = todayWx();
   let wxF = WX[w.type].demand;
@@ -14445,6 +14594,8 @@ function stepLift(L, dt, crew = patrolCrew()) {
   const total = L.total, gap = total / L.chairCount;
   const slow = liftMode(L) === 'slow';
   const dp = dt * LIFT_TYPES[L.type].speed / 10 / PACE * (slow ? SLOW.speed : 1);
+  if (isTram(L)) tramMove(L, dt, dp, staff);
+  else {
   const old = L.phase;
   L.phase = (L.phase + dp) % total;
   // Only the chair or two about to pass a station can do anything this step, so only those are looked at (a big
@@ -14462,6 +14613,7 @@ function stepLift(L, dt, crew = patrolCrew()) {
     if (p0 < L.upLen && p1 >= L.upLen) unloadTop(L, i, staff);
     if (p1 >= total) loadBottom(L, i, staff);
   }
+  }
   // Lifts draw power while they run: all day, then at night only for night skiing or to bring riders up.
   if (L.open && (state.time < closeTime() || (isVillage(L) && state.time < apresEnd() + 30) || (nightNow() && liftLit(L)) || L.queue.length || midQ || riding || staffWaiting || L.topQ.length)) {
     const c = LIFT_OP_HOUR[L.type] * (U ? 1 + MID_OP : 1) * dt / 3600 * (slow ? SLOW.cost : 1);
@@ -14469,6 +14621,23 @@ function stepLift(L, dt, crew = patrolCrew()) {
     if (state.time >= closeTime()) today.night.lifts += c;
     if (today.liftCost) today.liftCost[L.id] = (today.liftCost[L.id] || 0) + c;
   }
+}
+// A tram's two cabins stop together, one at each station, for TRAM_DWELL seconds (real time, like a lift's speed, so
+// PACE times that on the clock). Riders get off as a cabin arrives, and the line boards until it leaves. At phase 0
+// cabin 0 is at the bottom and cabin 1 at the top; at upLen they have swapped.
+function tramMove(L, dt, dp, staff) {
+  const at = L.phase === 0 || L.phase === L.upLen, bot = L.phase < L.upLen / 2 ? 0 : 1;
+  if (L.dwell > 0 && at) {
+    L.dwell = Math.max(0, L.dwell - dt);
+    boardBottom(L, bot, staff); boardTop(L, 1 - bot);
+    return;
+  }
+  const stop = L.phase < L.upLen ? L.upLen : L.total;
+  if (L.phase + dp < stop) { L.phase += dp; return; }
+  L.phase = stop === L.total ? 0 : L.upLen;
+  const b = L.phase === 0 ? 0 : 1;
+  unloadTop(L, 1 - b, staff); loadBottom(L, b, staff);
+  L.dwell = TRAM_DWELL * PACE;
 }
 function unloadTop(L, i, staff = patrolCrew()) {
   if (classes.length) classOff(L, i);
@@ -14486,19 +14655,21 @@ function unloadTop(L, i, staff = patrolCrew()) {
     // Sightseers take in the view and ride straight back down.
     if (g.sight) { g.chair = i; keep.push(id); if (!g.sawView) { g.sawView = true; g.sat = clamp(g.sat + 10, 0, 100); thought(g, 'What a view from the top!'); } continue; }
     g.runs++;
-    if (L.type === 'gondola' && todayWx().hi < 20) { g.sat = clamp(g.sat + 1.5, 0, 100); if (Math.random() < 0.15) thought(g, `Warm and cozy on ${L.name}.`); }
+    if (cabinLift(L) && todayWx().hi < 20) { g.sat = clamp(g.sat + 1.5, 0, 100); if (Math.random() < 0.15) thought(g, `Warm and cozy on ${L.name}.`); }
     if (!topDecision(g, L)) { g.chair = i; keep.push(id); thought(g, 'No way down from up here! Riding back.'); }
   }
   L.riders[i] = keep;
-  // Summer guests waiting at the top take the free seats down.
-  if (L.topQ.length && L.open && !L.windHold) {
-    const used = new Set(keep.map((id) => (gById.get(id) || {}).seat));
-    for (let n = 0; n < LIFT_TYPES[L.type].seats && L.topQ.length; n++) {
-      if (used.has(n)) continue;
-      const g = L.topQ.shift();
-      g.st = 'ride'; g.L = L; g.chair = i; g.seat = n;
-      keep.push(g.id);
-    }
+  boardTop(L, i);
+}
+// Summer guests waiting at the top take the free seats down.
+function boardTop(L, i) {
+  if (!L.topQ.length || !L.open || L.windHold) return;
+  const keep = L.riders[i], used = new Set(keep.map((id) => (gById.get(id) || {}).seat));
+  for (let n = 0; n < LIFT_TYPES[L.type].seats && L.topQ.length; n++) {
+    if (used.has(n)) continue;
+    const g = L.topQ.shift();
+    g.st = 'ride'; g.L = L; g.chair = i; g.seat = n;
+    keep.push(g.id);
   }
 }
 // A chair passing the mid-station: riders who'd rather ski from here get off, then the line there fills the free seats.
@@ -14553,11 +14724,16 @@ function loadBottom(L, i, staff = patrolCrew()) {
     if (L.fromBase) baseDecision(g); else hikeOut(g);
   }
   L.riders[i] = [];
+  boardBottom(L, i, staff);
+}
+// The line at the bottom boards the free seats: a chair passing by, or a tram cabin waiting at the station.
+function boardBottom(L, i, staff) {
   if (!canLoad(L)) return;
   if (L.queue.length) L.qVersion++;
   // Lean crews miss the odd seat when loading a busy line.
   const seats = LIFT_TYPES[L.type].seats - (L.queue.length > 6 && Math.random() < staffLevel().miss ? 1 : 0);
-  let n = 0;
+  let n = L.riders[i].length; // a tram cabin boards for a while: count those already on
+  if (isTram(L)) { const used = new Set(); if (classes.length) classSeats(L, i, used); n += used.size + staff.filter((c) => c.st === 'returnride' && c.chair === i).length; }
   for (const c of staff) if (n < seats && c.st === 'returnqueue' && c.lift === L.id) {
     c.st = 'returnride'; c.chair = i; c.seat = n++;
   }
@@ -16384,9 +16560,13 @@ function guestPos(g) {
   if (g.st === 'ride') {
     const L = g.L;
     const p = ((L.phase + g.chair * L.total / L.chairCount) % L.total + L.total) % L.total;
-    liftPoint(L, p, _cp);
+    carrierPoint(L, g.chair, p, _cp);
     const up = p < L.upLen, seats = LIFT_TYPES[L.type].seats;
     const dx = L.lay.dx / L.lay.hlen, dz = L.lay.dz / L.lay.hlen;
+    if (isTram(L)) { // standing, ten rows of ten
+      const o = ((g.seat % 10) - 4.5) * 0.105, f = (Math.floor(g.seat / 10) % 10 - 4.5) * 0.165;
+      return { x: _cp.x - dz * o + dx * f, y: _cp.y - 1.53, z: _cp.z + dx * o + dz * f, yaw: L.lay.heading + (up ? 0 : Math.PI), sy: 0.9 };
+    }
     // On a carpet guests stand on the belt; on a T-bar they slide up on their skis, one each side of the bar.
     if (L.type === 'carpet') return { x: _cp.x, y: _cp.y + 0.02, z: _cp.z, yaw: L.lay.heading, sy: 1 };
     if (L.type === 'gondola') {
@@ -16538,7 +16718,7 @@ function serializeSim() {
     guests: [], gp: packGuests(guests.map(saveGuest)), classes: classes.length ? classes.map(({ _leg, ...c }) => c) : undefined, // guests: [] so an older page loading this save just has no guests
     // A parked car finds its road again when it leaves (carLeave), so only moving cars keep a path.
     cars: cars.map((c) => { const { path, ...rest } = c; return c.st === 'parked' ? rest : { ...rest, path }; }),
-    lifts: world.lifts.map((L) => ({ id: L.id, phase: L.phase, queue: L.queue.map((g) => g.id), topQ: L.topQ.length ? L.topQ.map((g) => g.id) : undefined, incoming: L.incoming, riders: L.riders, midQ: L.midUp ? L.midUp.queue.map((g) => g.id) : undefined, midIn: L.midUp ? L.midUp.incoming : undefined })),
+    lifts: world.lifts.map((L) => ({ id: L.id, phase: L.phase, queue: L.queue.map((g) => g.id), topQ: L.topQ.length ? L.topQ.map((g) => g.id) : undefined, incoming: L.incoming, riders: L.riders, dwell: L.dwell || undefined, midQ: L.midUp ? L.midUp.queue.map((g) => g.id) : undefined, midIn: L.midUp ? L.midUp.incoming : undefined })),
   };
 }
 function restoreSim(sim) {
@@ -16585,7 +16765,7 @@ function restoreSim(sim) {
   for (const s of sim.lifts || []) {
     const L = liftById(s.id);
     if (!L) continue;
-    L.phase = s.phase; L.incoming = s.incoming || 0;
+    L.phase = s.phase; L.incoming = s.incoming || 0; L.dwell = s.dwell || 0;
     L.queue = s.queue.map((id) => gById.get(id)).filter(Boolean);
     L.topQ = (s.topQ || []).map((id) => gById.get(id)).filter(Boolean);
     if (s.riders && s.riders.length === L.chairCount) L.riders = s.riders;
@@ -24167,6 +24347,7 @@ function windHoldAt(L, wind) {
   if (LIFT_TYPES[L.type].surface) return wind > 75; // surface lifts keep running in all but a gale
   const exposed = elevFrac(trueY(L.b.x, L.b.z)) > 0.55;
   if (L.type === 'gondola') return wind > 52 || (exposed && wind > 40); // cabins swing: gondolas stop first
+  if (isTram(L)) return wind > 70 || (exposed && wind > 60); // heavy cabins on fixed ropes ride out most wind
   return wind > 62 || (exposed && wind > (L.type === 'six' || L.type === 'hsq' ? 52 : 46));
 }
 function setWindHolds(wind) {
@@ -26199,7 +26380,7 @@ function summerBill() {
   state.cash -= share; sum.paid += share; state.ohAcc = (state.ohAcc || 0) + share;
 }
 // A lift summer guests ride for the view: any chair or gondola from the base (in winter, only a gondola).
-const canScenic = (L) => L.fromBase && (L.type === 'gondola' || (!!state.summer && !LIFT_TYPES[L.type].surface && !isVillage(L)));
+const canScenic = (L) => L.fromBase && (cabinLift(L) || (!!state.summer && !LIFT_TYPES[L.type].surface && !isVillage(L)));
 const scenicLift = (p) => scenicGondola(p);
 // The summer plan's one lift until the player says otherwise: the base chair or gondola that climbs highest.
 function summerMainLift() {
@@ -26214,7 +26395,7 @@ function summerDemand() {
   if (!lifts.length) return 0;
   const S = summerStop(), w = todayWx(), dow = dateOf(state.day).getUTCDay();
   const vert = Math.max(...lifts.map((L) => L.lay.vertM)); // metres climbed by the best ride
-  const view = clamp(vert / 350, 0.6, 1.6) + (lifts.some((L) => L.type === 'gondola') ? 0.15 : 0);
+  const view = clamp(vert / 350, 0.6, 1.6) + (lifts.some((L) => isTram(L)) ? 0.3 : lifts.some((L) => L.type === 'gondola') ? 0.15 : 0);
   const has = (t) => world.buildings.some((B) => B.type === t && bldMode(B) !== 'closed');
   let amen = 1;
   if (lifts.some((L) => world.buildings.some((B) => isEatery(B) && bldMode(B) !== 'closed' && distXZ(B.door, L.b) <= 8))) amen += 0.2; // lunch with a view
@@ -26773,7 +26954,7 @@ const BIKE_HW = 0.42, BIKE_RATE = [0.12, 0.25, 0.32]; // half-width; steepest su
 const BIKE_CREW = 6, BIKE_WEAR = 0.0012, BIKE_RAIN = 0.12, BIKE_FIX = 0.4; // crew a unit a day; wear a lap, a wet day; fixed a night
 const BIKE_SPEED = [0.3, 0.36, 0.42].map((v) => v / PACE); // units per game second, by the trail's rating
 const isBike = (B) => B.type === 'bike';
-const carriesBikes = (L) => !!L && (L.type === 'gondola' || !!L.bikes);
+const carriesBikes = (L) => !!L && (cabinLift(L) || !!L.bikes);
 const bikeFitCost = (L) => Math.round((15000 + 350 * (L.chairCount || 40)) / 500) * 500; // a carrier on every chair
 const bikeLiftAt = (p) => world.lifts.find((L) => L.fromBase && !LIFT_TYPES[L.type].surface && !isVillage(L) && (distXZ(L.b, p) <= SEV_NEAR || (L.midUp && distXZ(L.midUp.a, p) <= SEV_NEAR))) || null; // its top, or its mid-station (Adum888, Nov 30)
 const bikeRating = (g) => (g <= BIKE_RATE[0] ? 0 : g <= BIKE_RATE[1] ? 1 : 2);
@@ -27024,7 +27205,7 @@ function bikePos(g) {
 function bikeAt(g, p) {
   const fs = figScale, sx = Math.cos(p.yaw), sz = -Math.sin(p.yaw), fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
   if (g.st === 'bike') return { x: p.x, y: p.y - 0.17 * fs, z: p.z, yaw: p.yaw };
-  if (g.st === 'ride') return g.L && g.L.type === 'gondola' ? null : { x: p.x - fx * 0.2 * fs, y: p.y - 0.3 * fs, z: p.z - fz * 0.2 * fs, yaw: p.yaw + Math.PI / 2 };
+  if (g.st === 'ride') return cabinLift(g.L) ? null : { x: p.x - fx * 0.2 * fs, y: p.y - 0.3 * fs, z: p.z - fz * 0.2 * fs, yaw: p.yaw + Math.PI / 2 };
   if (['inside', 'lesson', 'evt', 'room', 'hurt', 'tow', 'zip', 'rq'].includes(g.st)) return null;
   const x = p.x + sx * 0.12 * fs, z = p.z + sz * 0.12 * fs;
   return { x, y: heightAt(x, z), z, yaw: p.yaw };
@@ -27121,7 +27302,7 @@ function laneSection(L) {
 }
 function bikeCarrierSection(L) {
   if (!SUMMER_ON || !L.fromBase || LIFT_TYPES[L.type].surface || isVillage(L)) return '';
-  if (L.type === 'gondola') return '<p class="help">Summer: the gondola takes mountain bikes in its cabins.</p>';
+  if (cabinLift(L)) return `<p class="help">Summer: the ${isTram(L) ? 'tram' : 'gondola'} takes mountain bikes in its cabins.</p>`;
   if (L.bikes) return '<p class="help">Summer: bike carriers fitted, so riders can take their bikes up.</p>';
   const c = bikeFitCost(L), ok = overnightOk() && !visiting && state.cash >= c;
   return `<div class="field-label">Bike carriers</div><button class="btn secondary" data-action="bikeFit" ${ok ? '' : 'disabled'}>Fit bike carriers · ${money(c)}</button>
@@ -27251,6 +27432,53 @@ function schoolDemo() {
   setInterval(() => { const k = [1, 2, 3, 4].map((lv) => out(lv).length).join() + world.lifts.every((M) => M.lane) + !!(area && area.lessons); if (k !== key) { key = k; draw(); } }, 1000);
   draw();
   toast('Ski school preview: classes are heading out. Follow one from the card, or watch the learning area. Nothing here is saved.');
+}
+/* ---------- Aerial tram preview (?tramDemo=1) ----------
+   The starter resort in midwinter with a tram from the base to the highest spot a station fits, run to mid-morning so
+   the cabins are busy; a small card rides a cabin or jumps to either station. $30M to build more. Never saves. */
+function tramDemo() {
+  for (let k = 0; k < NV * NV; k++) NS[k] = 50;
+  state.day = 40; refreshSnowState(todayWx()); styleSnowVisuals();
+  const tops = [];
+  for (let x = -70; x <= 70; x += 3) for (let z = -80; z <= 30; z += 3) if (inProperty(x, z) && sampleGrid(GR, x + HALF, z + HALF) < 0.4) tops.push({ x, z, h: heightAt(x, z) });
+  tops.sort((p, q) => q.h - p.h);
+  const L0 = world.lifts[0];
+  let T = null;
+  for (const b of tops.slice(0, 40)) {
+    for (const [dx, dz] of [[20, 2], [-20, 2], [12, 4], [-12, 4], [26, 0], [-26, 0]]) {
+      const i = evalLift({ x: L0.a.x + dx, z: L0.a.z + dz }, b, 'tram');
+      if (!i.problems.length && i.fromBase) { state.cash = 5e7; T = commitLift(i, 'tram'); break; }
+    }
+    if (T) break;
+  }
+  state.cash = 3e7; computeNetwork(); syncLabels(); updateCash(false);
+  openDay();
+  while (state.phase === 'open' && state.time < DAY_OPEN + 90) simStep(1.5);
+  state.speed = 1; refreshTimebar(true);
+  const look = (p, h) => { stopFollow(); camTween = null; glide = null; cam.target.set(p.x, heightAt(p.x, p.z), p.z); cam.viewH = h; cam.viewGoal = null; updateCamera(); };
+  if (T) look(T.a, 30);
+  const el = document.createElement('div');
+  el.id = 'tramDemo'; el.className = 'panel';
+  el.style.cssText = 'position:fixed;left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:30;width:280px;max-width:calc(100vw - 24px);padding:10px 12px;font-size:13px';
+  document.body.appendChild(el);
+  el.innerHTML = `<b>Tram preview</b><div class="tabs" style="margin-top:8px"><button data-d="ride">Ride a cabin</button><button data-d="a">Bottom</button><button data-d="b">Top</button><button data-d="all">Whole line</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="again">Start again</button></div>
+    <p class="help" style="margin:6px 0 0">${T ? 'Build another from Lifts › Tram: there’s $30M to spend.' : 'No tram fitted on this mountain: build one from Lifts › Tram.'} Nothing here is saved.</p>`;
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-d]'), M = world.lifts.find(isTram);
+    if (!b) return;
+    const d = b.dataset.d;
+    if (d === 'again') { location.reload(); return; }
+    if (!M) return toast('Build a tram first.', true);
+    if (d === 'a' || d === 'b') look(M[d], 26);
+    else if (d === 'all') look(midAt(M.a, M.b, 0.5), Math.max(60, M.lay.hlen * 0.9));
+    else if (d === 'ride') {
+      const g = guests.find((q) => q.st === 'ride' && q.L === M);
+      if (!g) toast('Nobody is riding right now: try again in a moment.', true);
+      else { startFollow(g); cam.viewGoal = 16; }
+    }
+  };
+  toast('Tram preview: two 100-person cabins, one up as the other comes down. Nothing here is saved.');
 }
 // A blue run from the top of the lift back to its bottom, on whichever side finds one.
 function demoBlueRun(L) {
@@ -28519,7 +28747,9 @@ function setLiftColor(L, color) {
     if (Array.isArray(m.material)) m.material = m.material.map((mat) => mat === before ? after : mat);
     else if (m.material === before) m.material = after;
   });
-  L.chairs.material.color.setHex(color); L.color = color;
+  if (isTram(L)) { const old = L.chairs.geometry; L.chairs.geometry = tramCabinGeo(color); old.dispose(); } // its colours are baked in
+  else L.chairs.material.color.setHex(color);
+  L.color = color;
   labelsDirty = true; renderSheet(); scheduleSave();
 }
 function patrolOpsHtml(P) {
@@ -35046,6 +35276,13 @@ function start(hot) {
     $('resortName').textContent = state.resortName;
     buildStarter(true); select(null);
     schoolDemo();
+  }
+  if (TRAM_DEMO) {
+    $('title').hidden = true; $('hud').hidden = false; state.started = true;
+    state.resortName = 'Tram preview'; state.welcomed = true;
+    $('resortName').textContent = state.resortName;
+    buildStarter(true); select(null);
+    tramDemo();
   }
   if (REFERRAL_PREVIEW) {
     $('title').hidden = true; $('hud').hidden = false; state.started = true;
