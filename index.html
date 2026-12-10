@@ -6355,9 +6355,9 @@ function tramTower(g, x, gy, z, y, heading) {
 }
 // A tram station: a tall concrete hall with a glass band, the cabin bays open toward the line under a roof in the
 // lift's colour, and platforms either side at cabin floor height. The top station has a viewing deck on its roof.
-function tramStation(p, y, heading, color, top) {
+function tramStation(p, y, heading, color, top, glass) {
   const t = new THREE.Group(), dir = top ? -1 : 1, roofMat = accentMat(color);
-  const WALL = new THREE.MeshLambertMaterial({ color: 0xf0ece4 }), GLASS = new THREE.MeshLambertMaterial({ color: 0x34404f });
+  const WALL = new THREE.MeshLambertMaterial({ color: 0xf0ece4 }), GLASS = glass || new THREE.MeshLambertMaterial({ color: 0x34404f });
   t.position.set(p.x, y, p.z); t.rotation.y = heading;
   const add = (mat, sx, sy, sz, x, yy, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat); m.position.set(x, yy, z * dir); m.castShadow = true; m.receiveShadow = true; t.add(m); return m; };
   // z counts toward the line here: the cabins dock at 0, all of them inside the bays, open only toward the line
@@ -6449,7 +6449,11 @@ function buildLiftVisual(L, lay, withChairs) {
     for (const m of [pole, arm, sh1, sh2]) { m.castShadow = true; g.add(m); }
   }
   if (carpet) g.add(carpetVisual(L, lay));
-  else if (tram) for (const [p, y, top] of [[L.a, lay.ya, false], [L.b, lay.yb, true]]) g.add(tramStation(p, y, heading, L.color, top));
+  else if (tram) {
+    // the stations' windows, lit like the cabins' after dark (tramLights)
+    if (withChairs) L.stationGlass = new THREE.MeshBasicMaterial({ color: TRAM_GLASS });
+    for (const [p, y, top] of [[L.a, lay.ya, false], [L.b, lay.yb, true]]) g.add(tramStation(p, y, heading, L.color, top, withChairs ? L.stationGlass : null));
+  }
   else for (const [p, y, top] of [[L.a, lay.ya, false], [L.b, lay.yb, true]]) {
     const t = makeTerminal(p, y, heading, L.color, top);
     if (L.type === 'tbar') t.scale.setScalar(0.75); // a T-bar's drive is smaller than a chairlift's
@@ -6491,6 +6495,11 @@ function buildLiftVisual(L, lay, withChairs) {
     L.chairs.visible = chairsShown || type.tram;
     L.phase = L.phase || 0;
     g.add(L.chairs);
+    if (type.tram) { // the cabins' windows, lit from inside after dark (tramLights): drawn over the glass, under the frames
+      L.cabinGlow = new THREE.InstancedMesh(new THREE.BoxGeometry(1.185, 0.44, 1.865).translate(0, -1.05, 0), new THREE.MeshBasicMaterial({ color: 0xffcf7a }), L.chairCount);
+      L.cabinGlow.frustumCulled = false; L.cabinGlow.visible = false;
+      g.add(L.cabinGlow);
+    }
     placeChairs(L);
   }
   return mergeStatic(g);
@@ -6559,14 +6568,28 @@ function placeChairs(L) {
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     L.chairs.setMatrixAt(i, dummy.matrix);
+    if (L.cabinGlow) L.cabinGlow.setMatrixAt(i, dummy.matrix);
   }
   L.chairs.instanceMatrix.needsUpdate = true;
+  if (L.cabinGlow) L.cabinGlow.instanceMatrix.needsUpdate = true;
+}
+// A running tram's cabins light up inside as dusk falls, like the buildings' windows (updateEveningGlow), and stay lit
+// while it runs after dark. A Dusk or Night photo lights them too.
+const _tramWin = new THREE.Color(), TRAM_GLASS = 0x3c4a5a;
+function tramLights(L) {
+  const k = lookNow ? (lookLit() ? 1 : 0) : state.phase === 'open' && !state.summer ? sstep(EVENING[0] - 25, EVENING[0] + 15, state.time) : nightK();
+  const on = k > 0.02 && (lookLit() || (L.open && !L.windHold && (canLoad(L) || L.riders.some((r) => r.length))));
+  L.cabinGlow.visible = on;
+  if (on) L.cabinGlow.material.color.copy(_tramWin.setHex(WIN_DAY).lerp(_winB.setHex(WIN_ON), k));
+  // the stations stay lit while the resort is open after dark; by day their glass is dark
+  if (L.stationGlass) L.stationGlass.color.copy(_tramWin.setHex(TRAM_GLASS).lerp(_winB.setHex(on || state.phase === 'open' || lookLit() ? WIN_ON : TRAM_GLASS), k * 0.9));
 }
 let chairsShown = true;
 function updateChairs() {
   const show = cam.viewH <= CHAIR_LOD;
   if (show !== chairsShown) { chairsShown = show; for (const L of world.lifts) L.chairs.visible = show || isTram(L); }
   for (const L of world.lifts) if (show || isTram(L)) placeChairs(L); // trams' big cabins show from any distance
+  for (const L of world.lifts) if (L.cabinGlow) tramLights(L);
 }
 
 function liftStats(L, lay) {
@@ -27441,6 +27464,7 @@ function schoolDemo() {
    The starter resort in midwinter with a tram from the base to the highest spot a station fits, run to mid-morning so
    the cabins are busy; a small card rides a cabin or jumps to either station. $30M to build more. Never saves. */
 function tramDemo() {
+  lookNow = null; // the title screen's photo look: the clock sets the light here, so dusk comes
   for (let k = 0; k < NV * NV; k++) NS[k] = 50;
   state.day = 40; refreshSnowState(todayWx()); styleSnowVisuals();
   const tops = [];
@@ -27459,13 +27483,13 @@ function tramDemo() {
   openDay();
   while (state.phase === 'open' && state.time < DAY_OPEN + 90) simStep(1.5);
   state.speed = 1; refreshTimebar(true);
-  const look = (p, h) => { stopFollow(); camTween = null; glide = null; cam.target.set(p.x, heightAt(p.x, p.z), p.z); cam.viewH = h; cam.viewGoal = null; updateCamera(); };
+  const look = (p, h) => { stopFollow(); camTween = null; glide = null; cam.target.set(p.x, p.y ?? heightAt(p.x, p.z), p.z); cam.viewH = h; cam.viewGoal = null; updateCamera(); };
   if (T) look(T.a, 30);
   const el = document.createElement('div');
   el.id = 'tramDemo'; el.className = 'panel';
   el.style.cssText = 'position:fixed;left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:30;width:280px;max-width:calc(100vw - 24px);padding:10px 12px;font-size:13px';
   document.body.appendChild(el);
-  el.innerHTML = `<b>Tram preview</b><div class="tabs" style="margin-top:8px"><button data-d="ride">Ride a cabin</button><button data-d="a">Bottom</button><button data-d="b">Top</button><button data-d="all">Whole line</button></div>
+  el.innerHTML = `<b>Tram preview</b><div class="tabs" style="margin-top:8px"><button data-d="ride">Ride a cabin</button><button data-d="a">Bottom</button><button data-d="b">Top</button><button data-d="all">Whole line</button><button data-d="dusk">Dusk</button></div>
     <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="again">Start again</button></div>
     <p class="help" style="margin:6px 0 0">${T ? 'Build another from Lifts › Tram: there’s $30M to spend.' : 'No tram fitted on this mountain: build one from Lifts › Tram.'} Nothing here is saved.</p>`;
   el.onclick = (e) => {
@@ -27474,7 +27498,16 @@ function tramDemo() {
     const d = b.dataset.d;
     if (d === 'again') { location.reload(); return; }
     if (!M) return toast('Build a tram first.', true);
-    if (d === 'a' || d === 'b') look(M[d], 26);
+    if (d === 'dusk') { // the lifts stay open to 5 pm here, so the tram runs into the dark with its cabins lit
+      if (state.phase !== 'open' || state.time >= EVENING[0] + 35) return toast('It’s past dusk: start again to see it.', true);
+      today.closeAt = EVENING[1] + 60;
+      const out = () => { const f = M.phase < M.upLen ? M.phase / M.upLen : (M.total - M.phase) / M.upLen; return f > 0.3 && f < 0.7; };
+      while (state.phase === 'open' && (state.time < EVENING[0] + 30 || !out()) && state.time < EVENING[1] + 50) simStep(1.5);
+      state.speed = 0; refreshTimebar(true); // paused with a cabin out on the line: press play to watch it go
+      carrierPoint(M, 0, M.phase, _cp); look({ x: _cp.x, y: _cp.y - 1, z: _cp.z }, 14);
+      toast('Dusk: the cabins are lit inside. Paused here: press play to watch. In this preview the lifts stay open to 5.');
+    }
+    else if (d === 'a' || d === 'b') look(M[d], 26);
     else if (d === 'all') look(midAt(M.a, M.b, 0.5), Math.max(60, M.lay.hlen * 0.9));
     else if (d === 'ride') {
       const g = guests.find((q) => q.st === 'ride' && q.L === M);
