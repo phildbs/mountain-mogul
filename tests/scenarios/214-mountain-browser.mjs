@@ -20,7 +20,7 @@ export default async function ({ browser, url }) {
   const shot = await a.page.evaluate((id) => (JSON.parse(localStorage.getItem('FAKE_DB')).shared.find((m) => m.id === id) || {}).photo || '', first);
   assert(/^data:image\/jpeg;base64,/.test(shot) && shot.length < 120000, `the editor's picture is stored with it (${shot.length} characters)`);
   // two resorts started on the first
-  await a.page.evaluate((id) => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); for (const n of [1, 2]) d.rows.push({ id: 'r' + n, owner: 'x' + n, public: true, summary: { name: 'R' + n, mt: id } }); localStorage.setItem('FAKE_DB', JSON.stringify(d)); }, first);
+  await a.page.evaluate((id) => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); for (const n of [1, 2]) d.rows.push({ id: 'r' + n, owner: 'x' + n, public: true, summary: { name: 'R' + n, mt: id }, ...(n === 1 ? { photo: 'data:image/jpeg;base64,UjFwaWM=' } : {}) }); localStorage.setItem('FAKE_DB', JSON.stringify(d)); }, first);
   const db = await a.page.evaluate(() => localStorage.getItem('FAKE_DB'));
   // Sam, signed in, on the title screen
   const b = await openGame(browser, url, { query: '?maps=1' });
@@ -68,6 +68,8 @@ export default async function ({ browser, url }) {
   await b.click('#crisis .sm-resorts summary'); await b.page.waitForSelector('#smResorts .bcard', { state: 'visible', timeout: 8000 });
   assert(await b.ev(`document.getElementById('smPlay').compareDocumentPosition(document.getElementById('smResorts')) & Node.DOCUMENT_POSITION_FOLLOWING`), 'the buttons come before its resorts, which fold away');
   eq(await b.ev(`[...document.querySelectorAll('#smResorts .bcard')].map((x) => [x.querySelector('b').textContent, !!x.querySelector('[data-action=visit]')])`), [['R1', true], ['R2', true]], 'its card lists the resorts built on it, each to visit');
+  await b.page.waitForFunction(() => document.querySelectorAll('#smResorts .rpic img').length === 2, null, { timeout: 8000 });
+  eq(await b.ev(`[...document.querySelectorAll('#smResorts .rpic img')].map((x) => x.src)`), ['data:image/jpeg;base64,UjFwaWM=', pics[first]], 'each with its picture, or its mountain’s if it has none');
   await b.click('#smLook'); await b.reloaded(); await b.wait(300);
   eq(await b.ev(`[LOOK, MOUNTAIN.id, NO_SAVE, document.body.classList.contains('look'), document.getElementById('title').hidden, world.ponds.length, world.ponds[0] && world.ponds[0].free]`), ['${first}', '${first}', true, true, true, 1, true].map((x) => (x === '${first}' ? first : x)), 'Look around opens the mountain read only, with its pond dug');
   assert((await b.ev(`document.getElementById('lkBy').textContent`)).includes('Made by Moss') && await b.ev(`!document.getElementById('lkCopy').hidden && !!document.querySelector('#lkRate [data-like]')`), 'its maker, Copy to edit, and Like and stars');
