@@ -38,8 +38,11 @@ export default async function ({ browser, url }) {
   await g.ev(`$('mTitle').onclick()`); await g.wait(300);
   await g.page.setViewportSize({ width: 390, height: 844 }); await g.wait(300);
   eq(await g.ev(`[!!$('titleAcct').closest('.tside'), $('title').scrollHeight > $('title').clientHeight]`), [false, true], 'a phone: sign-in in the column, which scrolls as before');
-  const order = await g.ev(`[$('titleHero').getBoundingClientRect().bottom, $('titleComm').getBoundingClientRect().top, $('titleComm').hidden, $('titleComm').innerHTML.length]`);
-  assert(order[0] <= order[1] + 1, `a phone: your resort first, then the leaderboards (${order})`);
+  const order = await g.ev(`[$('titleHero').getBoundingClientRect().bottom, $('exploreCard').getBoundingClientRect().top, $('exploreCard').hidden, $('titleComm').innerHTML.length]`);
+  assert(order[0] <= order[1] + 1, `a phone: your resort first, then Explore and the leaderboards (${order})`);
+  // 4.48.1: no tagline once you have a resort; the guide, What's new and feedback are footer links
+  eq(await g.ev(`[$('title').classList.contains('returning'), document.querySelector('.tagline').checkVisibility(), document.querySelectorAll('.tcards > :not([hidden])').length, ['guideCard', 'fbLink', 'versionTag'].every((id) => $(id).closest('.tfoot'))]`), [true, false, 4, true], 'a returning player: no tagline, four cards, the rest in the footer');
+  assert(await g.ev(`$('title').scrollHeight`) < 1100, 'a phone: the title is about one screen and a bit');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
 }
