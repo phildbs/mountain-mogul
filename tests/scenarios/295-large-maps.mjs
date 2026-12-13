@@ -5,10 +5,16 @@ import { openGame, eq, assert } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const a = await openGame(browser, url, { query: '?editor=1', mountain: 'fresh' });
   eq(await a.ev(`[MAP_SIZE, WN]`), [0, 224], 'the editor opens Standard');
+  // a mountain kept from before, then the editor opened from the game: it asks first, size and all (Phil, Dec 13: it
+  // used to reopen the old one, and Start over kept its size)
+  await a.ev(`(() => { for (const m of document.querySelectorAll('.modal-bg')) m.hidden = true; ED.unnamed = false; ED.name = 'Old one'; ED.E[5000] += 3; ED.saved = false; edSave(); location.href = location.pathname + '?editor=1&start=1'; })()`).catch(() => {});
+  await a.reloaded();
+  eq(await a.ev(`[!$('crisis').hidden, $('crTitle').textContent, $('crNo').textContent, location.search, document.querySelectorAll('#crisis [data-mapsize]').length]`),
+    [true, 'Welcome back', 'Keep shaping Old one', '?editor=1', 2], 'opened from the game: keep shaping the old one, or a new one with its size first');
   // a new Large mountain from Juniper Ridge: the page comes back at its size
-  await a.click('#edMaps');
-  assert(await a.ev(`!!$('edMapSize') && $('edMapSize').options.length === 2`), 'My mountains offers a map size');
-  await a.ev(`$('edFrom').value = 'juniper'; $('edMapSize').value = '1'`);
+  await a.click('#crisis [data-mapsize="1"]');
+  eq(await a.ev(`[...document.querySelectorAll('#crisis [data-mapsize]')].map((b) => b.getAttribute('aria-pressed'))`), ['false', 'true'], 'Large picked');
+  await a.ev(`$('edFrom').value = 'juniper'`);
   await a.click('#crisis [data-ed-new=shape]'); await a.reloaded();
   await a.ev(`(() => { for (const m of document.querySelectorAll('.modal-bg')) m.hidden = true; ED.unnamed = false; })()`);
   eq(await a.ev(`[MAP_SIZE, WN, LN, ED.from, edDoc().size]`), [1, 288, 18, 'juniper', 1], 'a Large draft, on a Large page');

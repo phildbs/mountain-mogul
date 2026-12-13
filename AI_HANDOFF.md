@@ -1167,6 +1167,10 @@ players since 4.3 (`CUSTOM_OFF`); 2 resorts on them in the last 14 days against 
   slot cards, the editor's list, a shared mountain's page, and the shared lists (`tagSizes` asks `shared_mountains` for
   `size:doc->size` once per mountain; no database change). `frameOf(z)` gives any size's grid and frame, so `mapDef` reads a
   map of another size for its card (`decodeHeights(h, nv)`, `sampleGridOf`) instead of falling back to Juniper.
+- 4.47.1 (Phil, Dec 13: the editor "doesn't ask me whether I want standard or large map… it just restarts the same mountain
+  size"): the game's links open `?editor=1&start=1`, which shows `edMaps(true)` first (Welcome back / Make a mountain: keep
+  shaping, or size then start), then drops `start` with `replaceState` so a reload doesn't ask again. Size is two buttons
+  (`[data-mapsize]`, `edNewSize`); Start over is now "Start this one over" (it always kept the size).
 - New drafts store `h: ''` and `fresh: true`; the ground is made when the draft opens on a page of its size.
 - Scenario 295 covers: editor → Large draft, document and id, play, 156 squares, buying one and a lift on it, reload from the
   save alone, and opening a Large map from a Standard page. Related scenarios (editor, maps, sharing, visits, land, old
