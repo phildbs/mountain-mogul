@@ -574,6 +574,7 @@ One row per active branch, so nobody edits the same thing at once. Remove the ro
 
 | Branch | Who | What | Started |
 |---|---|---|---|
+| `claude/practical-mccarthy-117fpm` | Claude | **Large custom mountains (Phil, Dec 13: "I would prefer new mountain sizes rather than existing", then agreed: Large first, today's starting square with more land to buy, Large allowed on phones).** 4.47.0 Large mountains in the editor: built, waiting for Phil's "Publish". Recipe mountains are off for players (`CUSTOM_OFF`), so the size lives in the editor's map documents. See the Dec 13 Large maps note. | Dec 13 |
 | `claude/practical-mccarthy-117fpm` | Claude | **4.46.0 Day saves with groomers out, and removing points (Phil, Dec 13: "fix the save crash. And work on the worth fixing for this release"). Published Dec 13 on Phil's "Publish when the tests return green" (all six groups green on 9bcc701).** See the Dec 13 note. | Dec 13 |
 | `claude/upbeat-hawking-9h99o8` | Claude | **4.45.2 Resort pictures on shared mountains (Phil, Dec 11: "I don't see resort pictures when browsing custom mountains"). Published Dec 11 on Phil's "Publish" (scenarios 214 and 224 passed; quick-fix tier).** `smResorts` never called `rpicWatch`, so its cards stayed blank; now it does, and `rpicOr` falls back to the shared mountain's picture (`MB_PICS`) for resorts with no photo. Scenario 214 checks both (fails without the fix). (Claude, Dec 11) | Dec 11 |
 | `claude/loving-edison-bnsd1f` | Claude | **4.45.1 Faster big resorts (Phil, Dec 10: "Can we see if we can speed up the largest resorts even more. Really optimize performance"). Published Dec 10 on Phil's "Publish." (all six groups green on 26c9dfc).** Display: lifts, park features, lots and building glow batched (`batchTick`, `LIFT_BATCH`, `PARK_BATCH`, `GLOW_BATCH`, shared `LIFT_MATS`). Sim, identical results: per-step caches (`canLoad`/`lessonsOnly` on the lift, `baseLoading`, `apresStepCache`, `doorHub`/`doorBase`, `bldById` index), walker list (`walkers`, `walkNote`, `addGuest`), path searches that stop early (`floodTo`). Feature tier: full GitHub run. See the Dec 10 speed note. | Dec 10 |
@@ -1143,6 +1144,29 @@ memory do, and trees are most of it. The bench resort's own lot turned 5,768 car
 busy day. A real version needs: the size read before `WN` (from the boot mountain), a size digit on the custom recipe
 (11 digits today, so old codes stay standard), parcel rings scaled to `PN` (`buildParcels` assumes 5 a side), terrain spread
 over the buyable land, and cheaper distant trees before the biggest size. Hand-made maps (`MOUNTAIN.doc`) stay standard at first.
+
+### 2026-12-13 · Claude · 4.47.0 Large maps (built on the branch above, not published yet)
+
+Phil agreed: Large first (Huge waits for cheaper distant trees), the same starting square and money with more land round
+it, Large allowed on phones. **The size went into the editor, not the recipe builder:** recipe mountains are off for
+players since 4.3 (`CUSTOM_OFF`); 2 resorts on them in the last 14 days against 562 on editor maps and 1,716 built-in.
+- `MAP_SIZES` (Standard `wn` 224, Large 288). `MAP_SIZE` is read before the grid (`bootMapSize`): the map document in
+  local or session storage or in the slot's save (`mm.map.*`, `.map`), or in the editor the open draft (`mm.mapdraft`).
+  Everything else is Standard, so built-in mountains, recipes and older maps are exactly as before.
+- The document's `size` (only when Large) is in `mapIdOf`, so older maps keep their ids. `validMapDoc` checks a document's
+  forest and land at its own size, so the draft list and shared cards read Large documents on a Standard page.
+- Frame vs square: the start square stays 160 (`PLAY0..PLAY1`, 64..224 on Large). The mountain's u,v frame is `FU0`, `FV0`,
+  `FN` (208 on Large: 1.3 times bigger, foot on the square's south edge, summit on land to buy). Every u,v↔grid conversion
+  uses the frame. Shapes from the game's mountains grow 1.3 in height too (`gridOf`), so slopes keep their steepness;
+  treeline scales with them.
+- Land: a Large map without painted land gets `sizedLand()` (the 16-wide edge never for sale, the start square, 156
+  squares for sale, up to 1,619 acres). The usual squares price rule applies (+7.5% of base a square, linear): the last
+  square costs about 12.7 times the first.
+- Camera: `VIEW_K = WN/224` scales the default zoom and the furthest out; `VIEW_Z` aims at the frame's middle (-6 on Standard).
+- New drafts store `h: ''` and `fresh: true`; the ground is made when the draft opens on a page of its size.
+- Scenario 295 covers: editor → Large draft, document and id, play, 156 squares, buying one and a lift on it, reload from the
+  save alone, and opening a Large map from a Standard page. Related scenarios (editor, maps, sharing, visits, land, old
+  saves) all passed.
 
 ### 2026-12-13 · Claude · 4.46.0 Day saves with groomers out, and removing points (branch `claude/practical-mccarthy-117fpm`, published Dec 13 on Phil's "Publish when the tests return green"; GitHub run green on 9bcc701)
 

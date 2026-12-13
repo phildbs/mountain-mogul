@@ -827,6 +827,7 @@ body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, 
 .stats div { min-width: 0; }
 .stats dt { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); font-weight: 600; }
 .stats dd { margin: 2px 0 0; font-family: var(--display); font-weight: 700; font-size: 20px; font-variant-numeric: tabular-nums; }
+.stats dd small { display: block; font: 600 11px var(--ui); color: var(--ink-2); }
 .actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .btn {
   border: 0; background: var(--accent); color: #fff; font-weight: 700; font-size: 15px; padding: 12px 20px; border-radius: 11px; cursor: pointer;
@@ -2227,12 +2228,10 @@ setTimeout(function () { window.mmBootTrouble('slow'); }, 20000);
 
 /* =====================================================================
    CONFIG
-   One world unit = 10 m. The world grid is WN x WN cells; the player's
-   property is the PN x PN square inside it. Everything outside the
-   property is scenery that fades into the haze.
+   One world unit = 10 m. The world grid is WN x WN cells (set below, once the mountain is known); the
+   player's starting property is the PN x PN square inside it. Everything outside the land you can
+   hold is scenery that fades into the haze.
    ===================================================================== */
-const WN = 224, NV = WN + 1, HALF = WN / 2;
-const PLAY0 = 32, PLAY1 = 192, PN = PLAY1 - PLAY0;
 let terrainRev = 0; // bumped whenever the ground changes shape
 const FT_PER_UNIT = 32.81;
 const TREE_COST = 250;
@@ -2350,6 +2349,33 @@ function bootMountainId() {
   try { const old = localStorage.getItem(SAVE_KEY); if (old) return (JSON.parse(old) || {}).mt || 'juniper'; } catch (e) { /* ignore */ }
   return 'maple'; // a new player starts on the easiest mountain
 }
+// Map sizes (4.47): a mountain made in the editor can be Large (its document's `size`). Standard is the map every
+// mountain had; Large is a bigger world round the same starting square, with more land to buy. The size is fixed for
+// the page: switching to a mountain of another size reloads it, as switching mountains always has.
+const MAP_SIZES = [{ key: 'standard', name: 'Standard', wn: 224, fn: 160 }, { key: 'large', name: 'Large', wn: 288, fn: 208 }];
+// The starting square's acres (every map), and all the land you can hold on a map of each size: today's band of
+// parcels round the square on Standard, every square inside the edge's haze band on bigger maps.
+const startAcres = () => Math.round(160 * 160 * ACRES_PER_CELL);
+const fullAcres = (size) => Math.round((size ? (MAP_SIZES[size].wn - 32) ** 2 : 192 * 192) * ACRES_PER_CELL);
+const docSize = (d) => (d && Number.isInteger(d.size) && d.size > 0 && d.size < MAP_SIZES.length ? d.size : 0);
+// The size of the mountain this page builds, from its document as kept on this device (the editor: the draft it opens).
+// Read before the world's grid is set up, so plainly; the document is checked properly once it is (mapDocFor).
+function bootMapSize(id) {
+  try {
+    if (EDITOR) { const k = localStorage.getItem('mm.mapdraft'); return k ? docSize(JSON.parse(localStorage.getItem('mm.mapdraft.' + k))) : 0; }
+    if (typeof id !== 'string' || !id.startsWith('c:m')) return 0;
+    for (const st of [localStorage, sessionStorage]) { const d = JSON.parse(st.getItem('mm.map.' + id.slice(3))); if (d) return docSize(d); }
+    for (const x of JSON.parse(localStorage.getItem(SLOTS_KEY)).list) if (x.mountain === id) { const d = (JSON.parse(localStorage.getItem(slotKey(x.id))) || {}).map; if (d) return docSize(d); }
+  } catch (e) { /* none kept: Standard */ }
+  return 0;
+}
+const MAP_SIZE = bootMapSize(LOOK || bootMountainId());
+const WN = MAP_SIZES[MAP_SIZE].wn, NV = WN + 1, HALF = WN / 2;
+const PLAY0 = (WN - 160) / 2, PLAY1 = PLAY0 + 160, PN = PLAY1 - PLAY0; // the starting square is the same size on every map
+// The frame the mountain's shape is drawn in (u and v from 0 to 1): the starting square on Standard; on Large a mountain
+// 1.3 times the size, its foot on the square's south edge and its summit on land you buy to the north.
+const FN = MAP_SIZE ? MAP_SIZES[MAP_SIZE].fn : PN, FU0 = HALF - FN / 2, FV0 = PLAY1;
+const LAND_EDGE = 16; // on a bigger map: the haze band past the land to buy
 const HAZE = new THREE.Color(0xe8eef6);
 const VEX = 2.0; // vertical exaggeration for display, like a painted trail map
 
@@ -2602,7 +2628,7 @@ MOUNTAINS.twin = {
   lots: [[0.17, 0.09, 'West lot', 'south']], // the west base: a second lot on the valley side of the road, below the west summit
   creek: catmull([[0.5, 0.6], [0.49, 0.42], [0.47, 0.26], [0.45, 0.14], [0.43, 0.0], [0.4, -0.16], [0.34, -0.32]], 10),
   height(u, v) {
-    const s = this.seed, U = 160; // property units per u or v
+    const s = this.seed, U = FN; // property units per u or v
     // Even, cone-like slopes (steepest only a quarter above the average), with a broad flat top: blue faces, not cliffs.
     const even = (t) => 0.5 * (t + t * t * (3 - 2 * t));
     const summit = (cu, cv, r1, r2, a, pu = u, pv = v) => a * even(clamp((r2 - Math.hypot(pu - cu, pv - cv)) / (r2 - r1), 0, 1));
@@ -2716,7 +2742,7 @@ MOUNTAINS.ridgeback = (() => {
     lots: [[0.76, 0.3, 'East lot', 'south', 'branch']], lotWest: true, // the main lot grows west from the end of the road
     creek: catmull([[0.93, 0.5], [0.97, 0.42], [1.04, 0.34], [1.3, 0.2]], 10),
     height(u, v) {
-      const s = this.seed, U = 160;
+      const s = this.seed, U = FN;
       let h = 2 + 0.5 * fbm(u * 3, v * 3, s + 1, 3);
       // The mountain is one long ridge from the expert summit (t = 0) to the beginner summit (t = 1). Every point takes
       // its height from the nearest point on that crest: the crest falls evenly from summit to summit, a green along the
@@ -2822,6 +2848,12 @@ function makeCustom(r) {
     },
   };
 }
+// Land on a bigger map: the starting square, every square round it to buy, and a band at the edge that's never for sale.
+function sizedLand() {
+  const L = new Uint8Array(LN * LN).fill(LAND_CODES.never), e = LAND_EDGE / LSQ;
+  for (let b = e; b < LN - e; b++) for (let a = e; a < LN - e; a++) { const gx = a * LSQ + LSQ / 2, gz = b * LSQ + LSQ / 2; L[b * LN + a] = gx > PLAY0 && gx < PLAY1 && gz > PLAY0 && gz < PLAY1 ? LAND_CODES.start : LAND_CODES.sale; }
+  return L;
+}
 function customBlurb(r) {
   const shape = [r.steep >= 6 ? 'steep' : r.steep <= 2 ? 'gentle' : 'rolling', r.rugged >= 6 ? 'rugged' : r.rugged <= 2 ? 'smooth' : ''].filter(Boolean).join(', ');
   const peaks = r.peaks === 1 ? 'one summit' : `${r.peaks === 2 ? 'two' : 'three'} summits`;
@@ -2878,7 +2910,7 @@ function decodeHeights(b64) {
   return n + 1 >= s.length * 2 ? E : null;
 }
 function mapIdOf(doc) {
-  const s = `${doc.v}|${doc.from}|${doc.name}|${doc.h}|${JSON.stringify(doc.road || 0)}|${JSON.stringify(doc.creeks || 0)}${doc.ponds ? '|' + JSON.stringify(doc.ponds) : ''}${doc.set ? '|' + MAP_SET_KEYS.map((k) => doc.set[k]).join('') : ''}${doc.forest ? '|' + doc.forest : ''}${doc.land ? '|L' + doc.land : ''}${doc.scn ? '|S' + JSON.stringify(scnOf(doc.scn)) : ''}`;
+  const s = `${doc.v}|${doc.from}|${doc.name}|${doc.h}|${JSON.stringify(doc.road || 0)}|${JSON.stringify(doc.creeks || 0)}${doc.ponds ? '|' + JSON.stringify(doc.ponds) : ''}${doc.set ? '|' + MAP_SET_KEYS.map((k) => doc.set[k]).join('') : ''}${doc.forest ? '|' + doc.forest : ''}${doc.land ? '|L' + doc.land : ''}${doc.size ? '|Z' + doc.size : ''}${doc.scn ? '|S' + JSON.stringify(scnOf(doc.scn)) : ''}`;
   let a = 0x811c9dc5, b = 0x1b873593;
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995) + 0x9e3779b9 | 0; }
   return 'c:m' + (a >>> 0).toString(36).padStart(7, '0') + (b >>> 0).toString(36).padStart(7, '0');
@@ -2893,9 +2925,9 @@ function encodeForest(F) {
   for (let k = 0; k <= F.length; k++) { if (k < F.length && F[k] === v) { n++; continue; } out.push(v + n.toString(36)); if (k < F.length) { v = F[k]; n = 1; } }
   return out.join('.');
 }
-function decodeForest(s) {
+function decodeForest(s, n = WN * WN) { // (n: the squares of a map of another size, to check one)
   if (typeof s !== 'string' || s.length > 200000) return null;
-  const F = new Int8Array(WN * WN); let k = 0;
+  const F = new Int8Array(n); let k = 0;
   for (const t of s.split('.')) {
     const v = +t[0], n = parseInt(t.slice(1), 36);
     if (!(v >= 0 && v <= 2) || !(n > 0) || k + n > F.length) return null;
@@ -2906,7 +2938,7 @@ function decodeForest(s) {
 // The maker's land (4.39): a digit for each 16-unit square of the world, west to east then north to south: 1 yours at
 // start, 2 for sale, 3 lease only, 4 never for sale. Kept only once the maker paints it (mapIdOf only when present).
 const LSQ = 16, LN = WN / LSQ, LAND_CODES = { start: 1, sale: 2, lease: 3, never: 4 };
-const validLand = (s) => typeof s === 'string' && s.length === LN * LN && /^[1-4]+$/.test(s) && s.includes('1');
+const validLand = (s, n = LN) => typeof s === 'string' && s.length === n * n && /^[1-4]+$/.test(s) && s.includes('1');
 /* A scenario (4.39): the maker's goals, with an optional deadline, a different start and rules, in the document's
    optional `scn` (in the fingerprint only when present):
    { intro: text, goals: [{ k: kind, n: target }] (up to 5), by: last season (1 to 5), cash: starting money, loan: owed
@@ -2938,8 +2970,9 @@ const validLine = (L) => Array.isArray(L) && L.length >= 2 && L.length <= MAX_LI
 const validMapDoc = (d) => !!d && d.v === 1 && MAP_FROM.includes(d.from) && typeof d.name === 'string' && d.name === mapName(d.name) && typeof d.h === 'string' && d.h.length < 400000
   && (d.road == null || validLine(d.road)) && (d.creeks == null || (Array.isArray(d.creeks) && d.creeks.length <= MAX_CREEKS && d.creeks.every(validLine)))
   && (d.ponds == null || (Array.isArray(d.ponds) && d.ponds.length && d.ponds.length <= MAX_PONDS && d.ponds.every(validPond)))
-  && (d.set == null || validSet(d.set)) && (d.forest == null || !!decodeForest(d.forest)) && (d.land == null || validLand(d.land)) && (d.scn == null || validScn(d.scn));
-const mapDocOf = (d) => ({ v: d.v, name: d.name, from: d.from, h: d.h, ...(d.road ? { road: d.road } : {}), ...(d.creeks ? { creeks: d.creeks } : {}), ...(d.ponds ? { ponds: d.ponds } : {}), ...(d.set ? { set: Object.fromEntries(MAP_SET_KEYS.map((k) => [k, d.set[k]])) } : {}), ...(d.forest ? { forest: d.forest } : {}), ...(d.land ? { land: d.land } : {}), ...(d.scn ? { scn: scnOf(d.scn) } : {}) }); // the document alone
+  && (d.size == null || (docSize(d) && d.size === docSize(d))) && (d.set == null || validSet(d.set)) && (d.forest == null || !!decodeForest(d.forest, MAP_SIZES[docSize(d)].wn ** 2))
+  && (d.land == null || validLand(d.land, MAP_SIZES[docSize(d)].wn / LSQ)) && (d.scn == null || validScn(d.scn));
+const mapDocOf = (d) => ({ v: d.v, name: d.name, from: d.from, h: d.h, ...(d.road ? { road: d.road } : {}), ...(d.creeks ? { creeks: d.creeks } : {}), ...(d.ponds ? { ponds: d.ponds } : {}), ...(d.set ? { set: Object.fromEntries(MAP_SET_KEYS.map((k) => [k, d.set[k]])) } : {}), ...(d.forest ? { forest: d.forest } : {}), ...(d.land ? { land: d.land } : {}), ...(d.size ? { size: d.size } : {}), ...(d.scn ? { scn: scnOf(d.scn) } : {}) }); // the document alone
 const mapKey = (id) => 'mm.map.' + id.slice(3);
 // The document behind an id: kept on this device when the mountain was made or first played, carried over a reload
 // for a visit, or inside a save on it.
@@ -2972,16 +3005,18 @@ function mapMountain(doc, id, E) {
   const B = MOUNTAINS[doc.from];
   const M = { ...B, id, custom: true, hand: true, from: doc.from, doc, grid: E, name: doc.name, level: 'Custom', dot: '#8a5cc7', photo: undefined,
     blurb: `A hand-shaped mountain, started from ${B.name}: its weather and crowds are ${B.name}’s.`,
-    height: (u, v) => sampleGrid(E, PLAY0 + u * PN, PLAY1 - v * PN) };
+    height: (u, v) => sampleGrid(E, FU0 + u * FN, FV0 - v * FN) };
   if (doc.road) { // the player's own road: the base is at its end, and what hung off the old road (a second road, more lots, the town) goes
-    M.road = easeBends(catmull(doc.road, 6), ROAD_TURN / PN); M.lotWest = doc.road[doc.road.length - 1][0] > 0.6;
+    M.road = easeBends(catmull(doc.road, 6), ROAD_TURN / FN); M.lotWest = doc.road[doc.road.length - 1][0] > 0.6;
     for (const k of ['branch', 'lots', 'town', 'townParcel']) delete M[k];
   }
   if (doc.creeks) setCreeks(M, doc.creeks);
   setMapPonds(M, doc.ponds);
   if (doc.set) applyMapSet(M, doc.set);
   M.forest = doc.forest ? decodeForest(doc.forest) : null;
-  M.landMap = validLand(doc.land) ? Uint8Array.from(doc.land, Number) : null;
+  M.size = docSize(doc);
+  if (M.size) { M.level = `Custom · ${MAP_SIZES[M.size].name}`; M.treeline = B.treeline * MAP_SIZES[M.size].fn / 160; } // (shapes from the game's mountains grow every way)
+  M.landMap = validLand(doc.land) ? Uint8Array.from(doc.land, Number) : M.size && M.size === MAP_SIZE ? sizedLand() : null;
   M.scn = validScn(doc.scn) ? scnOf(doc.scn) : null;
   if (M.scn && M.scn.cash) M.cash = M.scn.cash;
   return M;
@@ -3026,11 +3061,11 @@ function mapDef(id) {
 }
 // A built-in mountain's ground as a grid, before its road and creek are cut in: what the editor starts from.
 function gridOf(M, blank) {
-  const E = new Float32Array(NV * NV);
+  const E = new Float32Array(NV * NV), g = FN / PN; // (a bigger map's frame is bigger: heights grow with it, so slopes stay as steep)
   for (let j = 0; j < NV; j++) for (let i = 0; i < NV; i++) {
-    const u = (i - PLAY0) / PN, v = (PLAY1 - j) / PN;
+    const u = (i - FU0) / FN, v = (FV0 - j) / FN;
     // (a blank slate: gently tilted land, rising evenly toward the back with a few soft swells, for the player to raise a mountain on)
-    E[j * NV + i] = blank ? 4 + 14 * v + 1.2 * (fbm(u * 2.5, v * 2.5, 913, 3) - 0.5) : M.height(u, v);
+    E[j * NV + i] = g * (blank ? 4 + 14 * v + 1.2 * (fbm(u * 2.5, v * 2.5, 913, 3) - 0.5) : M.height(u, v));
   }
   return E;
 }
@@ -3042,7 +3077,7 @@ const NO_ROAD = [[-0.3, -0.16], [-0.16, -0.16]];
 const DRAFT_KEY = 'mm.mapdraft.', DRAFT_OPEN = 'mm.mapdraft', MAX_DRAFTS = 8;
 const ED = { key: null, name: 'My mountain', from: 'juniper', E: null, road: null, creeks: null, ponds: [], set: null, forest: null, land: null, scn: null, landPaint: LAND_CODES.sale, noRoad: false, blank: false, unnamed: false, pondObjs: [], tool: 'raise', r: 9, k: 4, wide: true, paint: true, undo: [], redo: [], stroke: null, draw: null, saved: true, trees: true };
 // The draft as a document.
-const edDoc = () => ({ v: 1, name: ED.name, from: ED.from, h: encodeHeights(ED.E), ...(ED.road ? { road: ED.road } : {}), ...(ED.creeks ? { creeks: ED.creeks } : {}), ...(ED.ponds.length ? { ponds: ED.ponds } : {}), ...(ED.set ? { set: { ...ED.set } } : {}), ...(ED.forest && encodeForest(ED.forest) ? { forest: encodeForest(ED.forest) } : {}), ...(edLandStr() ? { land: edLandStr() } : {}), ...(ED.scn && validScn(ED.scn) ? { scn: scnOf(ED.scn) } : {}) });
+const edDoc = () => ({ v: 1, name: ED.name, from: ED.from, h: encodeHeights(ED.E), ...(ED.road ? { road: ED.road } : {}), ...(ED.creeks ? { creeks: ED.creeks } : {}), ...(ED.ponds.length ? { ponds: ED.ponds } : {}), ...(ED.set ? { set: { ...ED.set } } : {}), ...(ED.forest && encodeForest(ED.forest) ? { forest: encodeForest(ED.forest) } : {}), ...(edLandStr() ? { land: edLandStr() } : {}), ...(MAP_SIZE ? { size: MAP_SIZE } : {}), ...(ED.scn && validScn(ED.scn) ? { scn: scnOf(ED.scn) } : {}) });
 // The maker's land as a document's string, or null while it's still the usual property and parcels.
 function edLandStr() { if (!ED.land) return null; const s = ED.land.join(''); return s === defaultLand().join('') ? null : s; }
 // What a draft keeps besides the document: whether it's a blank slate, and still has no road of its own.
@@ -3053,7 +3088,7 @@ function draftList() {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i); if (!k.startsWith(DRAFT_KEY)) continue;
       let d = null; try { d = JSON.parse(localStorage.getItem(k)); } catch (e) { /* skip it */ }
-      if (validMapDoc(d)) out.push({ key: k.slice(DRAFT_KEY.length), name: d.name, from: d.from, blank: !!d.blank, at: d.at || 0 });
+      if (validMapDoc(d)) out.push({ key: k.slice(DRAFT_KEY.length), name: d.name, from: d.from, blank: !!d.blank, size: docSize(d), at: d.at || 0 });
     }
   } catch (e) { /* storage blocked */ }
   return out.sort((a, b) => b.at - a.at);
@@ -3064,6 +3099,7 @@ function editorMountain() {
   let key = null, d = null;
   try { key = localStorage.getItem(DRAFT_OPEN); d = key && JSON.parse(localStorage.getItem(DRAFT_KEY + key)); } catch (e) { /* ignore */ }
   let E = validMapDoc(d) ? decodeHeights(d.h) : null;
+  if (!E && validMapDoc(d) && d.fresh && docSize(d) === MAP_SIZE) E = gridOf(MOUNTAINS[d.from], !!d.blank); // new, for a map of its size: shaped here
   if (!E) { key = null; d = { name: 'My mountain', from: 'juniper', creeks: [], noRoad: true, blank: true, unnamed: true }; E = gridOf(MOUNTAINS.juniper, true); }
   Object.assign(ED, { key, name: d.name, from: d.from, E, road: d.road || null, creeks: d.creeks || null, ponds: d.ponds || [], set: validSet(d.set) ? { ...d.set } : null, forest: (d.forest && decodeForest(d.forest)) || null, scn: validScn(d.scn) ? scnOf(d.scn) : null, land: validLand(d.land) ? Uint8Array.from(d.land, Number) : null, noRoad: !d.road && !!d.noRoad, blank: !!d.blank, unnamed: !!d.unnamed, saved: true }); // (an untouched new one has nothing to keep yet)
   const M = mapMountain({ ...d, v: 1, h: '' }, 'c:m!editor', E);
@@ -3101,8 +3137,8 @@ const FNX = WN + 2 * FAR_X, FNZ = WN + 2 * FAR_Z, FNVX = FNX + 1, FNVZ = FNZ + 1
 const farOut = (p, m = 1) => Math.abs(p.x) >= HALF + FAR_X - m || Math.abs(p.z) >= HALF + FAR_Z - m; // past the drawn ground
 let FAR = null, FARRD = null, FARCD = null;
 
-const vu = i => (i - PLAY0) / PN;
-const vv = j => (PLAY1 - j) / PN;
+const vu = i => (i - FU0) / FN;
+const vv = j => (FV0 - j) / FN;
 
 function sampleGrid(arr, gx, gz) {
   gx = clamp(gx, 0, WN - 0.0001); gz = clamp(gz, 0, WN - 0.0001);
@@ -3138,7 +3174,7 @@ PARCELS.length = 0;
 if (LANDMAP) { // a mountain with its own land: each square for sale or lease is a parcel of its own (half a side parcel)
   for (let b = 0; b < LN; b++) for (let a = 0; a < LN; a++) {
     const c = LANDMAP[b * LN + a]; if (c !== LAND_CODES.sale && c !== LAND_CODES.lease) continue;
-    PARCELS.push({ id: `Q${a}_${b}`, name: `Parcel ${'ABCDEFGHIJKLMN'[a]}${b + 1}`, sq: [a, b], half: true, lease: c === LAND_CODES.lease, i0: a * LSQ, i1: a * LSQ + LSQ, j0: b * LSQ, j1: b * LSQ + LSQ });
+    PARCELS.push({ id: `Q${a}_${b}`, name: `Parcel ${'ABCDEFGHIJKLMNOPQR'[a]}${b + 1}`, sq: [a, b], half: true, lease: c === LAND_CODES.lease, i0: a * LSQ, i1: a * LSQ + LSQ, j0: b * LSQ, j1: b * LSQ + LSQ });
   }
   return;
 }
@@ -3196,10 +3232,10 @@ function groundAt(M, u, v) {
   let [dr, ru, rv] = distPoly(u, v, M.road);
   if (M.branch) { const q = distPoly(u, v, M.branch); if (q[0] < dr) [dr, ru, rv] = q; } // a second road from town
   for (const R of M.roads || []) { const q = distPoly(u, v, R); if (q[0] < dr) [dr, ru, rv] = q; } // a match map's other roads
-  const drc = dr * PN;
+  const drc = dr * FN;
   if (drc < 4.5) h = lerp(h, M.height(ru, rv) - 0.15, 1 - sstep(1.5, 4.5, drc));
-  let dcc = distPoly(u, v, M.creek)[0] * PN / (M.creekW || 1); // a wider river: everything about the creek measured in its widths
-  for (const [P, w] of M.creeks || []) dcc = Math.min(dcc, distPoly(u, v, P)[0] * PN / w); // more creeks (Willow Valley's)
+  let dcc = distPoly(u, v, M.creek)[0] * FN / (M.creekW || 1); // a wider river: everything about the creek measured in its widths
+  for (const [P, w] of M.creeks || []) dcc = Math.min(dcc, distPoly(u, v, P)[0] * FN / w); // more creeks (Willow Valley's)
   if (dcc < 2) h -= 0.8 * (1 - sstep(0.3, 1.9, dcc));
   return [h, drc, dcc];
 }
@@ -3223,10 +3259,11 @@ function generate(M) {
   measureMountain(M);
   if (FAR_E) generateFar(M);
 }
-// The highest and lowest ground on the mountain's own land.
+// The highest and lowest ground on the mountain's own land (on Large, all the land you can hold: its summit is to buy).
 function measureMountain(M) {
   let summit = -1e9, base = 1e9;
-  for (let j = PLAY0; j <= PLAY1; j++) for (let i = PLAY0; i <= PLAY1; i++) {
+  const m0 = MAP_SIZE ? LAND_EDGE : PLAY0, m1 = MAP_SIZE ? WN - LAND_EDGE : PLAY1;
+  for (let j = m0; j <= m1; j++) for (let i = m0; i <= m1; i++) {
     const h = HT[j * NV + i]; if (h > summit) summit = h; if (h < base) base = h;
   }
   M.summitH = summit; M.baseH = base;
@@ -3246,7 +3283,7 @@ function growForest(M) {
       const tries = play ? 2 : 1;
       for (let t = 0; t < tries; t++) {
         const gx = ci + rng(), gz = cj + rng(), r1 = rng(), r2 = rng(), r3 = rng(), r4 = rng(), r5 = rng();
-        const u = (gx - PLAY0) / PN, v = (PLAY1 - gz) / PN;
+        const u = (gx - FU0) / FN, v = (FV0 - gz) / FN;
         const h = sampleGrid(HT, gx, gz), g = sampleGrid(GR, gx, gz);
         const [nu, nv] = M.toMap ? M.toMap(u, v) : [u, v]; // a slid (or turned) strip map's woods stay where they are on the map
         let p = 0.04 + 0.96 * sstep(-0.22, 0.28, fbm(nu * 4.5, nv * 4.5, M.seed + 21, 4));
@@ -3874,8 +3911,9 @@ function applyLand() {
   rehaze();
 }
 // The land a mountain has without a map of its own, as squares: the property, the parcels round it (not the town's),
-// and the ground past them that's never for sale.
+// and the ground past them that's never for sale. (A bigger map's usual land: everything inside its edge.)
 function defaultLand() {
+  if (MAP_SIZE) return sizedLand();
   const L = new Uint8Array(LN * LN).fill(LAND_CODES.never), was = LANDMAP;
   for (let b = 0; b < LN; b++) for (let a = 0; a < LN; a++) {
     const gx = a * LSQ + LSQ / 2, gz = b * LSQ + LSQ / 2;
@@ -3888,6 +3926,7 @@ function defaultLand() {
 }
 // The editor changes a mountain's land: parcels, what's yours, the haze and the line follow.
 function setLandMap(L) {
+  if (!L && MAP_SIZE) L = sizedLand(); // a bigger map's usual land is squares too
   LANDMAP = L; MOUNTAIN.landMap = L; buildParcels(); landSig = null;
   if (!L) { // back to the property square: its trees are yours to clear again
     OWNSQ = null;
@@ -4055,9 +4094,11 @@ function placeBrush(p, r, ok) {
 let W = innerWidth, H = innerHeight;
 let EL = 0.47; // the camera's tilt: right-drag or two fingers up and down; re-centring puts it back
 const EL_DEF = 0.47, EL_MIN = 22 * Math.PI / 180, EL_MAX = 72 * Math.PI / 180;
-const VIEW_MIN = 7, VIEW_MAX = 300;
+const VIEW_K = WN / 224; // a bigger map is seen whole from further out
+const VIEW_Z = FV0 - FN / 2 - HALF - 6 * VIEW_K; // aim at the mountain's middle (-6 on Standard)
+const VIEW_MIN = 7, VIEW_MAX = 300 * VIEW_K;
 const cam = { target: new THREE.Vector3(0, 40, -4), az: 0.35, azGoal: 0.35, viewH: 170, viewGoal: null };
-function defaultView() { return clamp(Math.max(185, 250 / (W / H)), 185, 300); }
+function defaultView() { return clamp(Math.max(185, 250 / (W / H)), 185, 300) * VIEW_K; }
 function updateCamera() {
   const aspect = W / H;
   camera.left = -cam.viewH * aspect / 2; camera.right = cam.viewH * aspect / 2;
@@ -4073,7 +4114,7 @@ function updateCamera() {
 }
 // The camera pivots around a point in the air, so the view is limited by the
 // ground spot at the centre of the screen rather than by that pivot point.
-const FOCUS_LIMIT = PN / 2 + 14;
+const FOCUS_LIMIT = HALF - 18;
 function focusScore() {
   updateCamera();
   const p = pickTerrain(W / 2, H / 2, true);
@@ -11250,13 +11291,13 @@ const LOT_TEX = (() => {
 const LOT_MAT = new THREE.MeshLambertMaterial({ map: LOT_TEX, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 function roadEnd() {
   const r = MOUNTAIN.road[MOUNTAIN.road.length - 1];
-  return { x: PLAY0 + r[0] * PN - HALF, z: PLAY1 - r[1] * PN - HALF };
+  return { x: FU0 + r[0] * FN - HALF, z: FV0 - r[1] * FN - HALF };
 }
-const ROAD_WORLD = MOUNTAIN.road.map(([u, v]) => ({ x: PLAY0 + u * PN - HALF, z: PLAY1 - v * PN - HALF })).filter((p) => Math.abs(p.x) < HALF - 4 && Math.abs(p.z) < HALF - 4);
+const ROAD_WORLD = MOUNTAIN.road.map(([u, v]) => ({ x: FU0 + u * FN - HALF, z: FV0 - v * FN - HALF })).filter((p) => Math.abs(p.x) < HALF - 4 && Math.abs(p.z) < HALF - 4);
 // The drive out to a second road's lot: the access road as far as the fork, then the branch.
 const BRANCH_WORLD = (() => {
   if (!MOUNTAIN.branch) return null;
-  const pts = MOUNTAIN.branch.map(([u, v]) => ({ x: PLAY0 + u * PN - HALF, z: PLAY1 - v * PN - HALF }));
+  const pts = MOUNTAIN.branch.map(([u, v]) => ({ x: FU0 + u * FN - HALF, z: FV0 - v * FN - HALF }));
   let k = 0, bd = Infinity; ROAD_WORLD.forEach((q, i) => { const d = Math.hypot(q.x - pts[0].x, q.z - pts[0].z); if (d < bd) { bd = d; k = i; } });
   return [...ROAD_WORLD.slice(0, k + 1), ...pts.slice(1)];
 })();
@@ -11330,7 +11371,7 @@ function roadPath() {
     out.push(ROAD_WORLD[ROAD_WORLD.length - 1]);
     return (roadPathCache = out.filter((p) => Math.abs(p.x) < HALF - 1 && Math.abs(p.z) < HALF - 1));
   }
-  const raw = MOUNTAIN.road.map(([u, v]) => ({ x: PLAY0 + u * PN - HALF, z: PLAY1 - v * PN - HALF }));
+  const raw = MOUNTAIN.road.map(([u, v]) => ({ x: FU0 + u * FN - HALF, z: FV0 - v * FN - HALF }));
   const K = ROAD_WORLD[LOT_DRIVE.k], out = [], last = raw.findIndex((p) => p.x === K.x && p.z === K.z); // where the bend starts
   for (let k = 0; k < last; k++) {
     const a = raw[k], b = raw[k + 1], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.5));
@@ -11343,7 +11384,7 @@ function roadPath() {
 // town. Only drawn: cars and buses still come and go at the map's edge (roadPath), as before.
 function roadOutPath() {
   if (!FAR_E) return [];
-  const raw = MOUNTAIN.road.map(([u, v]) => ({ x: PLAY0 + u * PN - HALF, z: PLAY1 - v * PN - HALF })), out = [];
+  const raw = MOUNTAIN.road.map(([u, v]) => ({ x: FU0 + u * FN - HALF, z: FV0 - v * FN - HALF })), out = [];
   const onMap = (p) => Math.abs(p.x) < HALF - 1 && Math.abs(p.z) < HALF - 1;
   for (let k = 0; k < raw.length - 1; k++) {
     const a = raw[k], b = raw[k + 1], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.5));
@@ -11483,7 +11524,7 @@ let branchPathCache = null;
 function branchPath() {
   if (!MOUNTAIN.branch) return [];
   if (branchPathCache) return branchPathCache;
-  const raw = MOUNTAIN.branch.map(([u, v]) => ({ x: PLAY0 + u * PN - HALF, z: PLAY1 - v * PN - HALF })), out = [];
+  const raw = MOUNTAIN.branch.map(([u, v]) => ({ x: FU0 + u * FN - HALF, z: FV0 - v * FN - HALF })), out = [];
   for (let k = 0; k < raw.length - 1; k++) {
     const a = raw[k], b = raw[k + 1], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.5));
     for (let i = 0; i < n; i++) out.push({ x: lerp(a.x, b.x, i / n), z: lerp(a.z, b.z, i / n) });
@@ -11515,7 +11556,7 @@ function buildRoad() {
 let mapRoadCache = null;
 function mapRoadPaths() {
   return mapRoadCache || (mapRoadCache = (MOUNTAIN.roads || []).map((R) => {
-    const W = R.map(([u, v]) => ({ x: PLAY0 + u * PN - HALF, z: PLAY1 - v * PN - HALF })), P = [W[0]];
+    const W = R.map(([u, v]) => ({ x: FU0 + u * FN - HALF, z: FV0 - v * FN - HALF })), P = [W[0]];
     for (let k = 1; k < W.length; k++) { const a = W[k - 1], b = W[k], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z))); for (let i = 1; i <= n; i++) P.push({ x: lerp(a.x, b.x, i / n), z: lerp(a.z, b.z, i / n) }); }
     return P.filter((q) => !farOut(q));
   }).filter((P) => P.length > 1));
@@ -11594,7 +11635,7 @@ function lotSite(lot) {
     lotSitesCache = [{ x: e.x, z: e.z, road: ROAD_WORLD.length, route: ROAD_WORLD, up: false, west: !!MOUNTAIN.lotWest }, ...(MOUNTAIN.lots || []).map(([u, v, , side, onBranch]) => {
       // at the end of the second road, like the main lot at the end of the first
       if (onBranch) { const R = BRANCH_WORLD, q = R[R.length - 1]; return { x: q.x, z: q.z, road: R.length, route: R, up: side !== 'south', south: side === 'south', end: true }; }
-      const p = { x: PLAY0 + u * PN - HALF, z: PLAY1 - v * PN - HALF };
+      const p = { x: FU0 + u * FN - HALF, z: FV0 - v * FN - HALF };
       let road = 0, bd = Infinity; ROAD_WORLD.forEach((q, k) => { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < bd) { bd = d; road = k; } });
       return { x: ROAD_WORLD[road].x, z: ROAD_WORLD[road].z, road: road + 1, route: ROAD_WORLD, up: side !== 'south', south: side === 'south' };
     })];
@@ -12018,7 +12059,7 @@ function rectCells(r, pad, cb) {
 // The map's own points for it, in the world. state.mainRoad replaces them once you've changed its route; the ones
 // outside your land never move.
 const ROAD_WORLD0 = ROAD_WORLD.map((p) => ({ ...p }));
-const mainCtrl0 = () => simplifyPts(MOUNTAIN.road.map(([u, v]) => [PLAY0 + u * PN - HALF, PLAY1 - v * PN - HALF]), 0.3); // a handful of points to drag, not the map's fifty
+const mainCtrl0 = () => simplifyPts(MOUNTAIN.road.map(([u, v]) => [FU0 + u * FN - HALF, FV0 - v * FN - HALF]), 0.3); // a handful of points to drag, not the map's fifty
 const mainCtrl = () => state.mainRoad || mainCtrl0();
 function setMainRoad() {
   const ctrl = mainCtrl(), pts = state.mainRoad ? easeBends(catmull(ctrl, 10), ROAD_TURN, 2).map(([x, z]) => ({ x, z })).filter((p) => Math.abs(p.x) < HALF - 4 && Math.abs(p.z) < HALF - 4) : ROAD_WORLD0.map((p) => ({ ...p }));
@@ -25124,7 +25165,7 @@ const GOALS = {
 };
 GOALS.twin = [
   { id: 'firstDay', title: 'First chair', how: 'Open for your first day.', day: (r) => r.guests > 0 },
-  { id: 'bothPeaks', title: 'Twin summits', how: 'Run lifts to the top of both summits.', day: () => [0.25, 0.76].every((u0) => world.lifts.some((L) => L.open && heightFrac(L.b) > 0.85 && Math.abs((L.b.x + HALF - PLAY0) / PN - u0) < 0.15)) },
+  { id: 'bothPeaks', title: 'Twin summits', how: 'Run lifts to the top of both summits.', day: () => [0.25, 0.76].every((u0) => world.lifts.some((L) => L.open && heightFrac(L.b) > 0.85 && Math.abs((L.b.x + HALF - FU0) / FN - u0) < 0.15)) },
   { id: 'linked', title: 'Two bases, one resort', how: 'Have guests park at both lots and cross between the bases 200 times in one day.', day: (r) => !!(r.bases && r.bases.lots[0] > 0 && r.bases.lots[1] > 0 && r.bases.crossings >= 200),
     prog: () => { const b = state.lastReport && state.lastReport.bases; return !baseSpaces(1) ? `Build the ${mapLotName(1)} first.` : !villageLifts(0, 1).length && !baseShuttle(0, 1) ? 'Link the bases with a village gondola or a shuttle station at each.' : `Most recent day: ${b ? b.crossings : 0} of 200 crossings.`; } },
   { id: 'crowd500', title: 'Busy valley', how: 'Welcome 500 guests in one day.', day: (r) => r.guests >= 500, prog: () => `Best so far: ${bestGuests()} of 500 guests.` },
@@ -25133,7 +25174,7 @@ GOALS.twin = [
 // Ridgeback: a lift tops out near each summit (within about 100 m), the beginner peak and the expert peak.
 // A green that starts near the expert summit and passes the top of the beginner peak: the ridge run.
 const ridgeRun = (t) => trailSign(t) === 0 && !t.virtual && nearSummit(t.samples[0], RB.e) && t.samples.some((p) => nearSummit(p, RB.b));
-const nearSummit = (p, c) => Math.hypot(p.x - (PLAY0 + c[0] * PN - HALF), p.z - (PLAY1 - c[1] * PN - HALF)) < 10;
+const nearSummit = (p, c) => Math.hypot(p.x - (FU0 + c[0] * FN - HALF), p.z - (FV0 - c[1] * FN - HALF)) < 10;
 GOALS.ridgeback = [
   { id: 'firstDay', title: 'First chair', how: 'Open for your first day.', day: (r) => r.guests > 0 },
   { id: 'bothPeaks', title: 'Two peaks', how: 'Run lifts to the top of both peaks on the same day.', day: () => [RB.b, RB.e].every((c) => world.lifts.some((L) => L.open && nearSummit(L.b, c))),
@@ -25161,7 +25202,7 @@ GOALS.maple = [
   { id: 'profit', title: 'Through the thaw', how: 'Finish a season with a profit.', season: (st) => st.profit > 0 },
 ];
 // Lone Pine Hill: which side of the hill a lift starts on, from the summit.
-const loneNorth = (p) => lonePolar((p.x + HALF - PLAY0) / PN, (PLAY1 - p.z - HALF) / PN)[1] > 0.5;
+const loneNorth = (p) => lonePolar((p.x + HALF - FU0) / FN, (FV0 - p.z - HALF) / FN)[1] > 0.5;
 GOALS.lonepine = [
   { id: 'firstDay', title: 'First chair', how: 'Open for your first day.', day: (r) => r.guests > 0 },
   { id: 'bothSides', title: 'Sun and shade', how: 'Run a lift up the sunny south side and another up the shady north side.', day: () => [false, true].every((n) => world.lifts.some((L) => L.open && !isVillage(L) && loneNorth(L.a) === n)),
@@ -29732,7 +29773,7 @@ $('cIn').onclick = () => zoomCenter(1 / 1.4);
 // Glide back to the standard view of the whole resort, keeping the current rotation.
 function recenter() {
   cam.viewGoal = null;
-  camTween = { t: 0, from: { x: cam.target.x, z: cam.target.z, az: cam.az, viewH: cam.viewH, el: EL }, to: { x: 0, z: -6, az: cam.azGoal, viewH: defaultView(), el: EL_DEF } };
+  camTween = { t: 0, from: { x: cam.target.x, z: cam.target.z, az: cam.az, viewH: cam.viewH, el: EL }, to: { x: 0, z: VIEW_Z, az: cam.azGoal, viewH: defaultView(), el: EL_DEF } };
   scheduleSave();
 }
 $('cHome').onclick = recenter;
@@ -30899,7 +30940,7 @@ async function openSharedMountain(id, row) {
   const rb = await rateBox(S);
   showCrisis(`<div><div class="eyebrow">A shared mountain</div><h2 id="crTitle">${esc(doc.name)}</h2></div>
     ${mbPicHtml(id).replace('mb-pic', 'mb-pic mb-hero')}
-    <p class="help">Made by <b>${esc(r.creator)}</b> in the mountain editor · ${fmtFt(Math.round(r.vertical / 10) * 10)} of vertical · ${doc.set ? esc(mapSetWords(doc.set)) : `${esc(from.name)}’s weather`}.${(doc.ponds || []).length ? ` It comes with ${doc.ponds.length === 1 ? 'a snowmaking pond' : `${doc.ponds.length} snowmaking ponds`}.` : ''}</p>
+    <p class="help">Made by <b>${esc(r.creator)}</b> in the mountain editor${docSize(doc) ? ` · a ${MAP_SIZES[docSize(doc)].name.toLowerCase()} map, up to ${fmtAcres(fullAcres(docSize(doc)))} of land` : ''} · ${fmtFt(Math.round(r.vertical / 10) * 10)} of vertical · ${doc.set ? esc(mapSetWords(doc.set)) : `${esc(from.name)}’s weather`}.${(doc.ponds || []).length ? ` It comes with ${doc.ponds.length === 1 ? 'a snowmaking pond' : `${doc.ponds.length} snowmaking ponds`}.` : ''}</p>
     ${validScn(doc.scn) ? `<p class="help"><span class="newtag scn">Scenario</span> ${esc(scnLines(scnOf(doc.scn), true) || 'A start of its own.')}</p>${doc.scn.intro ? `<p class="scn-intro">${esc(doc.scn.intro).replace(/\n/g, '<br>')}</p>` : ''}` : ''}
     ${sharedNums(S.row)}${rb.html}${smCmtBtn(id, r.owner, doc.name)}
     <p class="help">Look around it first, or play it to start a resort of your own on it.${r.allow_copy ? ' Or copy it into your editor to make your own version.' : ''}</p>${SANDBOX_TICK}
@@ -32057,7 +32098,7 @@ function edLinePoints(P) {
   for (let k = 0, i = 0; k < n; k++) {
     const t = len * k / (n - 1); while (i < P.length - 2 && at[i + 1] < t) i++;
     const f = (t - at[i]) / Math.max(1e-6, at[i + 1] - at[i]), x = lerp(P[i].x, P[i + 1].x, f), z = lerp(P[i].z, P[i + 1].z, f);
-    out.push([Math.round((x + HALF - PLAY0) / PN * 1000) / 1000, Math.round((PLAY1 - z - HALF) / PN * 1000) / 1000]);
+    out.push([Math.round((x + HALF - FU0) / FN * 1000) / 1000, Math.round((FV0 - z - HALF) / FN * 1000) / 1000]);
   }
   return { len, pts: out };
 }
@@ -32077,7 +32118,7 @@ function edDrawEnd(cancel) {
   }
   // The access road: the base (the main parking lot) goes at its end, so that has to be on the resort's own land; its
   // start is carried out past the nearest edge of the map, where cars come from.
-  const [eu, ev] = L.pts[L.pts.length - 1], [su, sv] = L.pts[0], G = PLAY0 / PN; // G: how far the map reaches past the land, in u
+  const [eu, ev] = L.pts[L.pts.length - 1], [su, sv] = L.pts[0], G = FU0 / FN; // G: how far the map reaches past the land, in u
   if (eu < 0.05 || eu > 0.95 || ev < 0.01 || ev > 0.95) { toast('End the road inside the dashed line: the base goes where it ends.', true); return; }
   const out = [[su + G, [-G - 0.16, sv]], [1 + G - su, [1 + G + 0.16, sv]], [sv + G, [su, -G - 0.16]], [1 + G - sv, [su, 1 + G + 0.16]]].sort((a, b) => a[0] - b[0])[0];
   ED.road = [out[1], ...(out[0] > 0.03 ? [L.pts[0]] : []), ...L.pts.slice(1)];
@@ -32278,15 +32319,15 @@ function edStatus(msg, bad) {
 // Opens another draft (or a new one), which needs the page loaded again: the world is built once per page.
 function edOpen(key) { if (!edSave()) return; try { if (key) localStorage.setItem(DRAFT_OPEN, key); else localStorage.removeItem(DRAFT_OPEN); } catch (e) { /* ignore */ } location.reload(); }
 // A new draft: a blank slate, a built-in mountain to change, or a copy of this one.
-function edNew(from, blank, copyOf) {
+function edNew(from, blank, copyOf, size = MAP_SIZE) {
   if (!edSave()) return;
   const list = draftList();
   if (list.length >= MAX_DRAFTS) { toast(`You can keep ${MAX_DRAFTS} mountains here. Delete one first.`, true); return; }
   const names = new Set(list.map((d) => d.name)), stem = copyOf ? mapName(`${ED.name} copy`.slice(0, 28)) : blank ? 'My mountain' : mapName(`My ${MOUNTAINS[from].name}`);
   let name = stem; for (let n = 2; names.has(name); n++) name = mapName(`${stem.slice(0, 25)} ${n}`);
   const key = Math.random().toString(36).slice(2, 10);
-  const d = { ...(copyOf ? { ...edDraft(), name } : blank ? { v: 1, name, from: 'juniper', h: encodeHeights(gridOf(MOUNTAINS.juniper, true)), creeks: [], noRoad: true, blank: true, at: Date.now() }
-    : { v: 1, name, from, h: encodeHeights(gridOf(MOUNTAINS[from])), at: Date.now() }), unnamed: true }; // asked for a name when it opens
+  // (a new one's ground is made when it opens, on a page of its size)
+  const d = { ...(copyOf ? { ...edDraft(), name } : { v: 1, name, from: blank ? 'juniper' : from, h: '', fresh: true, ...(size ? { size } : {}), ...(blank ? { creeks: [], noRoad: true, blank: true } : {}), at: Date.now() }), unnamed: true }; // asked for a name when it opens
   try { localStorage.setItem(DRAFT_KEY + key, JSON.stringify(d)); }
   catch (e) { toast('This browser’s storage is full. Delete a mountain you no longer want.', true); return; }
   edOpen(key);
@@ -32294,8 +32335,7 @@ function edNew(from, blank, copyOf) {
 // Start over: the mountain goes back to how it began (a blank slate, or the built-in mountain's own shape, road and
 // streams), keeping its name. The road is laid out when the page loads, so it opens again.
 function edReset() {
-  const d = ED.blank ? { v: 1, name: ED.name, from: ED.from, h: encodeHeights(gridOf(MOUNTAINS[ED.from], true)), creeks: [], noRoad: true, blank: true, at: Date.now() }
-    : { v: 1, name: ED.name, from: ED.from, h: encodeHeights(gridOf(MOUNTAINS[ED.from])), at: Date.now() };
+  const d = { v: 1, name: ED.name, from: ED.from, h: '', fresh: true, ...(MAP_SIZE ? { size: MAP_SIZE } : {}), ...(ED.blank ? { creeks: [], noRoad: true, blank: true } : {}), at: Date.now() };
   if (ED.key) { try { localStorage.setItem(DRAFT_KEY + ED.key, JSON.stringify(d)); } catch (e) { toast('This browser’s storage is full. Delete a mountain you no longer want.', true); return; } }
   ED.saved = true; location.reload();
 }
@@ -32416,7 +32456,7 @@ const shareErr = (e) => (sharedMissing(e) ? 'Sharing mountains isn’t switched 
 // A shared mountain's picture: its whole square of land from the resort photo's angle, taken in the editor as it's shared.
 async function sendMountainPhoto(id) {
   let photo = null;
-  try { photo = captureResortPhoto(640, 360, [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]].map(([u, v]) => ({ x: PLAY0 + u * PN - HALF, z: PLAY1 - v * PN - HALF }))); } catch (e) { /* no picture: the browser paints one */ }
+  try { photo = captureResortPhoto(640, 360, [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]].map(([u, v]) => ({ x: FU0 + u * FN - HALF, z: FV0 - v * FN - HALF }))); } catch (e) { /* no picture: the browser paints one */ }
   if (photo) await CLOUD.sb.rpc('set_shared_photo', { pid: id, pphoto: photo }).then(() => {}, () => {});
 }
 async function edShare(msg) {
@@ -32643,11 +32683,12 @@ function edAskName() {
 function edMaps() {
   const list = draftList(), full = list.length >= MAX_DRAFTS;
   showCrisis(`<div><div class="eyebrow">Mountain editor</div><h2 id="crTitle">My mountains</h2></div>
-    <div class="ed-list">${list.map((d) => `<div class="ed-row"><b>${esc(d.name)}</b><small>${d.blank ? 'Started blank' : `Started from ${esc(MOUNTAINS[d.from].name)}`}${d.key === ED.key ? ' · open now' : ''}</small>
+    <div class="ed-list">${list.map((d) => `<div class="ed-row"><b>${esc(d.name)}</b><small>${d.size ? `${MAP_SIZES[d.size].name} · ` : ''}${d.blank ? 'Started blank' : `Started from ${esc(MOUNTAINS[d.from].name)}`}${d.key === ED.key ? ' · open now' : ''}</small>
       <span>${d.key === ED.key ? '' : `<button class="btn secondary" data-ed-open="${d.key}">Open</button>`}<button class="link danger-link" data-ed-del="${d.key}">Delete</button></span></div>`).join('') || '<p class="help">Nothing kept yet: the mountain you’re shaping is kept once you change it.</p>'}</div>
     <div class="field-label">Start a new mountain</div>
     <p class="help">${full ? `You can keep ${MAX_DRAFTS} mountains here. Delete one to start another.` : 'A blank slate is gently tilted land with no road or streams: raise your mountain, then draw the road in.'}</p>
-    ${full ? '' : `<div class="ed-new"><button class="btn" data-ed-new="blank">Blank slate</button><button class="btn secondary" data-ed-new="copy">A copy of this one</button></div>
+    ${full ? '' : `<div class="ed-new ed-size"><span>Map size</span><select id="edMapSize" aria-label="Map size">${MAP_SIZES.map((z, i) => `<option value="${i}"${i === MAP_SIZE ? ' selected' : ''}>${z.name}: up to ${fmtAcres(fullAcres(i))}</option>`).join('')}</select><small>for a new one (a copy keeps this one’s size)</small></div>
+      <div class="ed-new"><button class="btn" data-ed-new="blank">Blank slate</button><button class="btn secondary" data-ed-new="copy">A copy of this one</button></div>
       <p class="help">Or change one of the game’s mountains. Its road, creek, weather and crowds come with it.</p>
       <div class="ed-new"><select id="edFrom">${MAP_FROM.map((id) => `<option value="${id}"${id === ED.from ? ' selected' : ''}>${esc(MOUNTAINS[id].name)}</option>`).join('')}</select>
       <button class="btn secondary" data-ed-new="shape">Edit this mountain</button></div>`}`,
@@ -32655,7 +32696,7 @@ function edMaps() {
   $('crNo').onclick = () => { $('crisis').hidden = true; };
   for (const b of document.querySelectorAll('#crisis [data-ed-open]')) b.onclick = () => edOpen(b.dataset.edOpen);
   for (const b of document.querySelectorAll('#crisis [data-ed-del]')) b.onclick = () => { if (b.dataset.sure) edDelete(b.dataset.edDel); else { b.dataset.sure = '1'; b.textContent = 'Really delete?'; } };
-  for (const b of document.querySelectorAll('#crisis [data-ed-new]')) b.onclick = () => edNew($('edFrom') && $('edFrom').value, b.dataset.edNew === 'blank', b.dataset.edNew === 'copy');
+  for (const b of document.querySelectorAll('#crisis [data-ed-new]')) b.onclick = () => edNew($('edFrom') && $('edFrom').value, b.dataset.edNew === 'blank', b.dataset.edNew === 'copy', $('edMapSize') ? +$('edMapSize').value : MAP_SIZE);
 }
 // Phones and tablets: a finger on the map shapes it only once a tool is picked, so the editor opens looking around.
 const edTouch = isCoarse || matchMedia('(hover: none)').matches;
@@ -32889,6 +32930,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.47.0', date: 'Dec 13, 2026', title: 'Large mountains in the editor', items: [
+    'Mountains you make in the editor can now be Large: a bigger map with room to grow. Pick Large under Map size in My mountains when you start a new one.',
+    'A Large mountain starts you on the same square of land with the same money, and has up to 1,619 acres to buy round it, against 911 on a standard map. The summit stands on land you buy, so there’s always more mountain to open up.',
+    'Starting from one of the game’s mountains, its shape grows every way, so its slopes stay as steep and its vertical grows by about a third.',
+    'Large mountains can be shared, visited and copied like any other. Mountains you already have stay the size they are.',
+  ] },
   { v: '4.46.0', date: 'Dec 13, 2026', title: 'Day saves with groomers out, and removing points', items: [
     'A resort saved while a groomer was out during the day now saves properly. Before, the rest of that day wasn’t saved, and Save to file stopped with an error.',
     'A resort saved in the evening while groomers were heading out loads again. It used to stop with an error on every frame.',
@@ -34782,7 +34829,7 @@ function freshCard() {
     <div class="sc-body"><div class="eyebrow"><i class="diff-dot" style="background:${M.dot}"></i><span id="mLevel">${esc(M.level)} mountain</span></div>
       <h2 id="mName">${esc(M.name)}</h2><p>${esc(unitBlurb(M.blurb))}</p>
       <dl class="stats"><div><dt>Summit</dt><dd>${fmtFt(ft(M.summitH))}</dd></div><div><dt>Base</dt><dd>${fmtFt(ft(M.baseH))}</dd></div>
-        <div><dt>Vertical</dt><dd>${fmtFt(ft(M.summitH) - ft(M.baseH))}</dd></div><div><dt>Area</dt><dd>${fmtAcres(Math.round(PN * PN * ACRES_PER_CELL))}</dd></div></dl>
+        <div><dt>Vertical</dt><dd>${fmtFt(ft(M.summitH) - ft(M.baseH))}</dd></div><div><dt>Area</dt><dd>${fmtAcres(Math.round(PN * PN * ACRES_PER_CELL))}${M.size ? `<small>up to ${fmtAcres(fullAcres(M.size))}</small>` : ''}</dd></div></dl>
       <div class="actions"><button class="btn" id="startBtn">Start building</button><button class="link goal-link" id="mGoals"><span class="stars">${starText(0, max)}</span> ${max} goals to earn</button></div>
       <button class="btn secondary tutbig" data-slot="tutorial"><span>🎓</span><span><b>New to tycoon games?</b><small>Take the 3-minute tutorial first</small></span></button>
       <button class="btn secondary tutbig sandbig" data-slot="sandboxStart"><span>🛠</span><span><b>Just want to build?</b><small>Sandbox: unlimited money, no goals</small></span></button></div></article>`;
@@ -35224,7 +35271,7 @@ function showTitle() {
   const t = $('title');
   t.hidden = false;
   requestAnimationFrame(() => t.classList.remove('out'));
-  cam.target.set(4, 40, -6);
+  cam.target.set(4, 40 * VIEW_K, VIEW_Z);
   cam.viewH = defaultView() * 1.08;
   cam.viewGoal = null;
 }
@@ -35261,7 +35308,7 @@ function startGame(camFrom) {
   if (state.phase === 'season') showSeasonReport();
   const goal = sv && sv.cam
     ? { x: sv.cam.x, z: sv.cam.z, az: sv.cam.az, viewH: sv.cam.viewH, el: clamp(sv.cam.el || EL_DEF, EL_MIN, EL_MAX) } // older saves: the usual tilt
-    : { x: 0, z: -6, az: 0.35, viewH: defaultView(), el: EL_DEF };
+    : { x: 0, z: VIEW_Z, az: 0.35, viewH: defaultView(), el: EL_DEF };
   // Ease from the orbiting title shot into the play view.
   let az0 = cam.az;
   const turn = Math.round((az0 - goal.az) / (Math.PI * 2));
