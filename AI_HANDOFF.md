@@ -1120,6 +1120,30 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
 
 ## AI collaboration notes
 
+### 2026-12-13 · Claude · Bigger maps: what they cost (measurements only, nothing changed in the game)
+
+Phil, Dec 13, after the feedback review (more land is the top request, ~19 players; 106 standard-mountain resorts hold 20+ of
+the 24 parcels): "I would prefer new mountain sizes rather than existing." So: bigger maps for new mountains only.
+Measured with a scratch build where `WN` came from `?wn=` (`PLAY1 = WN - 32`, the two `U = 160` generators → `PN`), Juniper,
+the 26-lift `bigBuild` resort. It ran at every size with no page errors.
+
+| Map (`WN`) | 224 (today) | 288 | 352 |
+|---|---|---|---|
+| Trees | 22,646 | 46,172 | 75,681 |
+| Frame, software drawing | 377 ms | 554 ms | 758 ms |
+| Trees' share of the frame | 146 ms | | 426 ms |
+| Ground's share of the frame | 223 ms | | 340 ms |
+| Memory with the resort | 90 MB | 128 MB | 188 MB |
+| Save with the resort | 181 KB | 225 KB | 284 KB |
+| Busy day, 3,740 guests | 20.8 s | | 18.1 s (noise) |
+| Slowest sim step | 42 ms | | 48 ms |
+
+The sim doesn't care about map size (walking grids only keep walkable squares; guests stay capped at 6,500). Drawing and
+memory do, and trees are most of it. The bench resort's own lot turned 5,768 cars away; copying `stalls` 15 times gave a
+busy day. A real version needs: the size read before `WN` (from the boot mountain), a size digit on the custom recipe
+(11 digits today, so old codes stay standard), parcel rings scaled to `PN` (`buildParcels` assumes 5 a side), terrain spread
+over the buyable land, and cheaper distant trees before the biggest size. Hand-made maps (`MOUNTAIN.doc`) stay standard at first.
+
 ### 2026-12-13 · Claude · 4.46.0 Day saves with groomers out, and removing points (branch `claude/practical-mccarthy-117fpm`, published Dec 13 on Phil's "Publish when the tests return green"; GitHub run green on 9bcc701)
 
 Phil asked for a check of the feedback from the past few days, then: "fix the save crash. And work on the worth fixing for this release".
