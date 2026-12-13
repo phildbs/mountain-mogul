@@ -7,8 +7,7 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
 ## The project
 - `index.html`: the whole game in one file (about 18,000 lines, three.js, no build step). `CHANGES` near the
   end is the player-facing changelog.
-- `guide.html` (how-to), `stats.html` (owner-only dashboard), `privacy.html`, `blog.html` (dev blog). `roadmap.html` is
-  retired (Nov 29, 2026): it only sends old links to the game.
+- `guide.html` (how-to), `stats.html` (owner-only dashboard), `privacy.html`. `blog.html` (Dec 13, 2026) and `roadmap.html` are retired: they only send old links into the game (the Dev blog is a forum category now).
 - `supabase/*.sql`: database functions and tables (project `iwhhoneaxmeiktqzwxjs`); the `match*` files are for King of the
   Mountain, retired on Nov 30, 2026 (its tables stay). `tests/`: Playwright scenarios.
 - `STYLE_GUIDE.md`: colours, fonts, icons, 3D art and writing style. `RELEASING.md`: rollback and release details.

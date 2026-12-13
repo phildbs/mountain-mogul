@@ -22,6 +22,16 @@ end; $$;
 create function pg_temp.id(k text) returns bigint language sql as $$ select v from fo_ids where k = $1 $$;
 grant execute on all functions in schema pg_temp to anon, authenticated;
 
+-- the Dev blog, moved in (forum.sql has run twice)
+select pg_temp.ok((select count(*) from public.forum_threads where cat = 'blog') = 2, 'both blog posts are threads, once');
+select pg_temp.ok((select string_agg(post, ',' order by created_at) from public.forum_threads where cat = 'blog') = 'hello-players,happy-december', 'with their own dates');
+select pg_temp.ok((select created_at from public.forum_threads where post = 'happy-december') = '2026-12-02 08:59:00+00', 'a minute before the first comment when that came before noon');
+select pg_temp.ok((select body like E'Happy December, everybody!\n\nSome of you%' and body like E'%along the way.\n\nPhil' and dev from public.forum_threads where post = 'happy-december'), 'word for word, by the Developer');
+select pg_temp.ok((select replies from public.forum_threads where post = 'happy-december') = 2 and (select count(*) from public.forum_replies r join public.forum_threads t on t.id = r.thread_id where t.post = 'happy-december') = 3, 'every comment copied once, the hidden one still hidden');
+select pg_temp.ok((select dev and created_at = '2026-12-03 10:00:00+00' from public.forum_replies where body = 'Noted!'), 'as written, when written');
+select pg_temp.ok((select last_at from public.forum_threads where post = 'happy-december') = '2026-12-03 10:00:00+00', 'last activity is the newest comment');
+select pg_temp.ok((select count(*) from public.forum_reactions) = 5, 'every reaction copied once');
+
 -- the old roadmap, copied
 select pg_temp.ok((select count(*) from public.forum_threads where idea is not null) = 22, 'roadmap ideas copied');
 select pg_temp.ok((select votes from public.forum_threads where idea = 'freeride-bowl') = 2, 'their up votes carried over (not down votes, not Phil''s)');
@@ -40,6 +50,7 @@ select pg_temp.as_user(5);
 select pg_temp.ok(pg_temp.err($$select public.forum_post('general', 'Hello all', 'hi', null)$$) = 'name_needed', 'an account without a name can''t post');
 select pg_temp.as_user(1);
 select pg_temp.ok(pg_temp.err($$select public.forum_post('news', 'Hello all', 'hi', null)$$) = 'no_such_category', 'categories checked');
+select pg_temp.ok(pg_temp.err($$select public.forum_post('blog', 'My blog', 'hi', null)$$) = 'no_such_category', 'only Phil posts on the Dev blog');
 select pg_temp.ok(pg_temp.err($$select public.forum_post('general', ' a ', 'hi', null)$$) = 'title_short', 'a title is needed');
 select pg_temp.ok(pg_temp.err($$select public.forum_post('general', 'Hello', E' \n ', null)$$) = 'empty', 'empty refused');
 select pg_temp.ok(pg_temp.err($$select public.forum_post('general', 'You BADWORD', 'hi', null)$$) = 'not_friendly', 'rude titles refused');
@@ -109,6 +120,18 @@ select pg_temp.ok((select count(*) from public.forum_replies r where r.thread_id
 select pg_temp.ok(not public.forum_delete('thread', pg_temp.id('tip')), 'taking it down twice is false');
 select pg_temp.as_user(3);
 select pg_temp.ok(pg_temp.err($$select public.forum_vote(pg_temp.id('tip'), true)$$) = 'not_found', 'no votes on a thread taken down');
+
+-- reactions on the Dev blog: guests too, once per emoji, only there
+select pg_temp.as_user(3);
+insert into public.forum_reactions (thread_id, emoji) select id, 'wow' from public.forum_threads where post = 'hello-players';
+select pg_temp.ok(pg_temp.err($$insert into public.forum_reactions (thread_id, emoji) select id, 'wow' from public.forum_threads where post = 'hello-players'$$) is not null, 'once per emoji');
+select pg_temp.ok(pg_temp.err($$insert into public.forum_reactions (thread_id, emoji) select id, 'heart' from public.forum_threads where idea = 'marketing'$$) is not null, 'only on the Dev blog');
+select pg_temp.ok((select public.forum_reaction_counts(array[(select id from public.forum_threads where post = 'hello-players')]) -> (select id::text from public.forum_threads where post = 'hello-players')) = '{"wow": 1, "party": 1}', 'everyone''s totals');
+select pg_temp.ok((select count(*) from public.forum_reactions) = 1, 'players see only their own');
+delete from public.forum_reactions where emoji = 'wow';
+select pg_temp.as_user(4);
+insert into fo_ids select 'blog', public.forum_post('blog', 'A long post', repeat('b', 9000), null);
+select pg_temp.ok((select char_length(body) = 8000 and cat = 'blog' and dev from public.forum_threads where id = pg_temp.id('blog')), 'Phil posts on the Dev blog, up to 8,000 letters');
 
 -- a blog comment can be reported from the forum
 reset role;

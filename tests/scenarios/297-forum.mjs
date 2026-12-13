@@ -1,10 +1,10 @@
-// The forum (4.48, Phil, Dec 13): threads in four categories plus the Dev blog's posts, from the title card and the
-// menu. Guests read, vote and report; named players start threads (with one of their public resorts) and reply; Phil
-// pins, locks, sets a status and works through reports. A thread's link opens it, and a visit from a thread comes back
-// to it. Before forum.sql is run, the Dev blog still shows.
+// The forum (4.48, Phil, Dec 13): threads in five categories (the Dev blog's are in 229-dev-blog), from the title card
+// and the menu. Guests read, vote and report; named players start threads (with one of their public resorts) and reply;
+// Phil pins, locks, sets a status and works through reports. A thread's link opens it, and a visit from a thread comes
+// back to it. Before forum.sql is run, it says it isn't open yet.
 import { openGame, eq, assert } from '../harness.mjs';
 const db = (g) => g.ev(`JSON.parse(localStorage.getItem('FAKE_DB'))`);
-const until = (g, code) => g.page.waitForFunction((c) => window.__dbg(c), code, { timeout: 15000 });
+const until = (g, code) => g.page.waitForFunction((c) => window.__dbg(c), code, { timeout: 15000 }).catch((e) => { throw new Error(`waiting for ${code}: ${e.message.split("\n")[0]}`); });
 const body = (g) => g.ev(`$('forum').hidden ? '' : $('fBody').innerText.replace(/\\s+/g, ' ')`);
 const rows = (g) => g.ev(`[...$('fBody').querySelectorAll('.f-row b')].map((b) => b.textContent)`);
 const toastText = (g) => g.ev(`$('toast').textContent`);
@@ -22,8 +22,12 @@ export default async function ({ browser, url }) {
       status: 'exploring', status_note: null, idea: 'freeride-bowl', pinned: false, locked: false, hidden: false, votes: 67, replies: 1, last_at: '${day(1)}', created_at: '${day(20)}' });
     T.push({ id: 26, cat: 'ideas', user_id: 'kim', name: 'Kim', dev: false, title: 'Night races', body: 'Races under the lights', resort: null, resort_name: null, resort_mt: null,
       status: 'exploring', status_note: null, pinned: false, locked: false, hidden: false, votes: 3, replies: 0, last_at: '${day(2)}', created_at: '${day(2)}' });
-    d.forum = { threads: T, replies: [{ id: 1, thread_id: 25, user_id: 'kim', name: 'Kim', dev: false, body: 'Yes please!', hidden: false, created_at: '${day(1)}' }], votes: [], reports: [] };
-    d.blogComments = [{ id: 1, post: 'happy-december', user_id: 'kim', name: 'Kim', body: 'Campaign mode!', dev: false, hidden: false, created_at: '${day(9)}' }];
+    const blog = (id, post, title, text, at, last, replies) => ({ id, cat: 'blog', user_id: 'u-phil', name: 'Phil', dev: true, title, body: text + '\\n\\nPhil', post, resort: null, resort_name: null, resort_mt: null,
+      status: null, status_note: null, pinned: false, locked: false, hidden: false, votes: 0, replies, last_at: last, created_at: at });
+    T.push(blog(27, 'hello-players', 'Hello players!', 'One month ago, I started Mountain Mogul.', new Date(H).toISOString(), new Date(H).toISOString(), 0));
+    T.push(blog(28, 'happy-december', 'Happy December!', 'Happy December, everybody!', '2026-12-02T12:00:00Z', '${day(9)}', 1));
+    d.forum = { threads: T, replies: [{ id: 1, thread_id: 25, user_id: 'kim', name: 'Kim', dev: false, body: 'Yes please!', hidden: false, created_at: '${day(1)}' },
+      { id: 2, thread_id: 28, user_id: 'kim', name: 'Kim', dev: false, body: 'Campaign mode!', hidden: false, created_at: '${day(9)}' }], votes: [], reports: [] };
     localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`;
 
   // A guest on the title screen: the Forum card says there's something new
@@ -36,12 +40,13 @@ export default async function ({ browser, url }) {
   await until(g, `FORUM && FORUM.list`);
   eq(await g.ev(`$('blogNew').hidden`), true, 'opening it clears the tag');
   let r = await rows(g);
-  eq(r.slice(0, 3), ['Freeride bowl', 'Night races', 'Happy December!'], 'Latest: newest activity first, the blog’s posts mixed in by date');
-  eq(r.length, 21, 'a page of 20 threads, plus the blog post from its dates');
+  eq(r.slice(0, 3), ['Freeride bowl', 'Night races', 'Happy December!'], 'Latest: newest activity first, the Dev blog’s posts among them');
+  eq(r.length, 20, 'a page of 20 threads');
   assert(await g.ev(`!!$('fBody').querySelector('[data-f=more]')`), 'Show more');
   await g.click(fsel('more')); await until(g, `!$('fBody').querySelector('[data-f=more]')`);
   r = await rows(g);
   eq([r.length, r[23], r[r.length - 1]], [28, 'Hello players!', 'Old thread 1'], 'the rest, with the older blog post in its place');
+  assert(/📝 Dev blog Hello players!/.test(await body(g)), 'tagged Dev blog');
   assert(/💡 Feature requests.*Exploring/.test(await body(g)), 'the category and status show under All');
 
   // Feature requests: Top first; vote as a guest
@@ -58,13 +63,10 @@ export default async function ({ browser, url }) {
   await g.click(fsel('rep')); await g.click(fsel('repYes')); await until(g, `FORUM.reported.size === 1`);
   eq((await db(g)).forum.reports.map((x) => [x.kind, x.target]), [['thread', 25]], 'a guest reports a thread');
 
-  // the Dev blog: Phil's words, its comments as replies
+  // the Dev blog: Phil's posts, newest first, with nothing to start for anyone else
   await g.click(fsel('back')); await g.click(fsel('cat', 'blog')); await until(g, `FORUM.cat === 'blog' && FORUM.list`);
   eq(await rows(g), ['Happy December!', 'Hello players!'], 'the Dev blog’s posts');
   assert(!(await g.ev(`!!$('fBody').querySelector('[data-f=new]')`)), 'no New thread on the blog');
-  await g.click(fsel('open', 'blog-happy-december')); await until(g, `FORUM.thread && FORUM.replies`);
-  b = await body(g);
-  assert(/Happy December, everybody!/.test(b) && /Kim.*Campaign mode!/.test(b) && /React on the blog/.test(b), `the post and its comments (${b.slice(0, 300)})`);
 
   // a named player: a new tip with their resort, then a reply
   await g.ev(`__fakeSwitch('user-A', 'a@example.com')`); await g.ev('location.reload()').catch(() => {}); await g.reloaded();
@@ -79,7 +81,7 @@ export default async function ({ browser, url }) {
   await g.page.fill('#fBody [data-f=ntitle]', 'Two chairs side by side');
   await g.page.fill('#fBody [data-f=nbody]', 'Build a second chair  next to the first.\n\n\n\nLines halve.');
   await g.page.selectOption('#fBody [data-f=nresort]', 'r-sam');
-  await g.click(fsel('post')); await until(g, `FORUM.view === 'thread' && FORUM.thread && FORUM.thread.id === 27`);
+  await g.click(fsel('post')); await until(g, `FORUM.view === 'thread' && FORUM.thread && FORUM.thread.id === 29`);
   b = await body(g);
   assert(/Two chairs side by side.*Sam.*Build a second chair next to the first\. Lines halve\./.test(b) && /Resort Sam Peak Visit/i.test(b), `posted, tidied, with the resort (${b})`);
   assert(!(await g.ev(`!!$('fBody').querySelector('[data-f=vote]')`)) && !(await g.ev(`!!$('fBody').querySelector('[data-f=rep]')`)), 'no vote or report on your own');
@@ -101,15 +103,15 @@ export default async function ({ browser, url }) {
   await g.ev(`$('feedbackBox').hidden = true`);
 
   // a thread's link opens it; Visit goes to the resort, and Back to the forum comes back
-  await g.page.goto(url + '?thread=27'); await until(g, `CLOUD.ready && FORUM && FORUM.thread && FORUM.thread.id === 27`);
+  await g.page.goto(url + '?thread=29'); await until(g, `CLOUD.ready && FORUM && FORUM.thread && FORUM.thread.id === 29`);
   assert(/Two chairs side by side/.test(await body(g)), 'the link opened the thread');
   eq(await g.ev(`location.search`), '', 'and is tidied from the address');
   await g.ev(`(async () => { const d = JSON.parse(localStorage.getItem('FAKE_DB')), k = d.rows.find((r) => r.id === 'r-kim');
-    k.save = saveData(false); k.summary.mt = 'juniper'; const t = d.forum.threads.find((x) => x.id === 27); Object.assign(t, { resort: 'r-kim', resort_name: 'Kim Bowl', resort_mt: 'juniper' });
-    localStorage.setItem('FAKE_DB', JSON.stringify(d)); CLOUD.boardAt = 0; await loadBoard(true); await forumOpen('27'); })()`);
+    k.save = saveData(false); k.summary.mt = 'juniper'; const t = d.forum.threads.find((x) => x.id === 29); Object.assign(t, { resort: 'r-kim', resort_name: 'Kim Bowl', resort_mt: 'juniper' });
+    localStorage.setItem('FAKE_DB', JSON.stringify(d)); CLOUD.boardAt = 0; await loadBoard(true); await forumOpen('29'); })()`);
   await g.click(fsel('visit')); await until(g, `visiting && visiting.id === 'r-kim'`);
   eq(await g.ev(`[$('visitHome').textContent, $('forum').hidden]`), ['Back to the forum', true], 'visiting, with the way back');
-  await g.click('#visitHome'); await until(g, `!visiting && FORUM && FORUM.thread && FORUM.thread.id === 27`);
+  await g.click('#visitHome'); await until(g, `!visiting && FORUM && FORUM.thread && FORUM.thread.id === 29`);
   assert(/Two chairs side by side/.test(await body(g)), 'back on the thread');
   // from a resort on another mountain the page reloads: the thread is kept for the title screen
   await g.ev(`sessionStorage.setItem('mm.forumBack', '25')`); await g.ev('location.reload()').catch(() => {}); await g.reloaded();
@@ -149,12 +151,10 @@ export default async function ({ browser, url }) {
   await p.click(fsel('open', '25')); await until(p, `FORUM.thread && FORUM.replies`);
   eq(await p.ev(`$('fBody').scrollWidth <= $('fBody').clientWidth`), true, 'a thread fits too');
 
-  // before forum.sql: the Dev blog still shows
+  // before forum.sql: it says so
   await p.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.noForum = true; localStorage.setItem('FAKE_DB', JSON.stringify(d)); closeForum(); })()`);
   await p.ev(`openForum()`); await until(p, `FORUM && FORUM.list`);
-  eq(await rows(p), ['Happy December!', 'Hello players!'], 'only the blog’s posts');
-  await p.click(fsel('cat', 'general')); await until(p, `FORUM.cat === 'general' && FORUM.list`);
-  assert(/isn’t open yet/.test(await body(p)), 'and the forum says it isn’t open yet');
+  assert(/isn’t open yet/.test(await body(p)), 'the forum says it isn’t open yet');
 
   eq(g.errors, [], 'no page errors');
   eq(p.errors, [], 'no page errors on the phone');

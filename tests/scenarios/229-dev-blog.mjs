@@ -1,87 +1,90 @@
-// The dev blog (blog.html): a title card with a New post tag until you've read the newest post; emoji reactions
-// for anyone (guests too, once per emoji, tap again to take it back); comments for players with a name, which they
-// can delete, Phil marked Developer and able to hide any; and a page that still reads fine before blog.sql is run.
+// The Dev blog (4.48, Phil, Dec 13: moved from blog.html into the forum, "as if they were on the forum all along"):
+// Phil's posts are Dev blog threads that only he starts (up to 8,000 letters, web addresses become links); anyone
+// replies, and anyone, guests too, adds emoji (once each, tap again to take it back). The Forum card says New post
+// until the newest post is seen (an old mm.blogSeen from blog.html counts), and blog.html sends old links in.
 import { openGame, eq, assert } from '../harness.mjs';
+const until = (g, code) => g.page.waitForFunction((c) => window.__dbg(c), code, { timeout: 15000 }).catch((e) => { throw new Error(`waiting for ${code}: ${e.message.split("\n")[0]}`); });
+const body = (g) => g.ev(`$('forum').hidden ? '' : $('fBody').innerText.replace(/\\s+/g, ' ')`);
+const rows = (g) => g.ev(`[...$('fBody').querySelectorAll('.f-row b')].map((b) => b.textContent)`);
+const reacts = (g) => g.ev(`[...$('fBody').querySelectorAll('.f-react')].map((b) => b.dataset.v + ' ' + b.querySelector('b').textContent + (b.classList.contains('on') ? '*' : ''))`);
+const fsel = (f, v) => `#fBody [data-f=${f}]${v != null ? `[data-v="${v}"]` : ''}`;
 export default async function ({ browser, url }) {
+  const seed = `(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{"rows":[],"users":{}}');
+    d.profiles = { kim: { name: 'Kim', public: true }, 'user-A': { name: 'Sam', public: true }, 'u-phil': { name: 'Phil', public: true } };
+    const blog = (id, post, title, text, at, replies) => ({ id, cat: 'blog', user_id: 'u-phil', name: 'Phil', dev: true, title, body: text + '\\n\\nPhil', post, resort: null, resort_name: null, resort_mt: null,
+      status: null, status_note: null, pinned: false, locked: false, hidden: false, votes: 0, replies, last_at: at, created_at: at });
+    d.forum = { threads: [blog(1, 'hello-players', 'Hello players!', 'One month ago, I started Mountain Mogul.', '2026-11-16T12:00:00Z', 0),
+        blog(2, 'happy-december', 'Happy December!', 'Happy December, everybody!\\n\\nThe guide at https://mtmogul.com/guide.html has all the details.', '2026-12-02T08:59:00Z', 1)],
+      replies: [{ id: 1, thread_id: 2, user_id: 'kim', name: 'Kim', dev: false, body: 'Campaign mode!', hidden: false, created_at: '2026-12-02T09:00:00Z' }], votes: [], reports: [],
+      reacts: [{ thread_id: 2, emoji: 'heart', user_id: 'kim' }, { thread_id: 2, emoji: 'heart', user_id: 'v2' }, { thread_id: 1, emoji: 'party', user_id: 'kim' }] };
+    localStorage.setItem('FAKE_DB', JSON.stringify(d)); localStorage.setItem('mm.forumSeen', '2'); })()`;
+  const check = async (g) => { await g.ev(`(async () => { blogAt = 0; await checkBlog(); })()`); return g.ev(`[$('blogNew').hidden, $('blogNew').textContent, $('mBlog').classList.contains('isnew')]`); };
+
+  // a guest: the Forum card says New post; one who'd read the newest post on the old blog.html isn't told again
   const g = await openGame(browser, url);
-  const check = async () => { await g.ev(`(async () => { blogAt = 0; await checkBlog(); })()`); return g.ev(`[$('blogNew').hidden, $('blogNew').textContent, $('mBlog').classList.contains('isnew')]`); };
-  eq(await g.ev(`[!$('title').hidden, $('blogCard').getAttribute('href'), $('blogCard').offsetHeight > 20]`), [true, 'blog.html', true], 'the Forum card on the title screen (a link to the blog without the game’s script)');
-  eq(await check(), [false, 'New post', true], 'tagged New post before you read it');
+  await g.ev(seed); await until(g, `CLOUD.ready`);
+  eq(await g.ev(`[$('blogCard').getAttribute('href'), $('mBlog').textContent]`), ['./?forum=blog', 'Forum and dev blog'], 'the card (a link to the Dev blog without the game’s script) and the menu');
+  eq(await check(g), [false, 'New post', true], 'tagged New post');
+  await g.ev(`localStorage.setItem('mm.blogSeen', 'happy-december')`);
+  eq(await check(g), [true, 'New post', false], 'read on the old blog: no tag');
 
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), p = await ctx.newPage(), errors = [];
-  p.on('pageerror', (e) => errors.push(e.message));
-  p.on('dialog', (d) => d.accept());
-  const ev = (c) => p.evaluate(c);
-  const load = async () => { await p.goto(url + 'blog.html'); await p.waitForFunction(() => !/Loading/.test(document.querySelector('.cform').textContent)); };
-  const reacts = () => ev(`[...document.querySelectorAll('[data-post=happy-december] .react')].map((b) => b.dataset.e + ' ' + b.querySelector('.n').textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : ''))`);
-  const form = () => ev(`document.querySelector('[data-post=happy-december] .cform').textContent.replace(/\\s+/g, ' ').trim()`);
-  const said = () => ev(`[...document.querySelectorAll('[data-post=happy-december] .clist li')].map((li) => [li.querySelector('b').textContent, li.querySelector('p').textContent, !!li.querySelector('.dev'), (li.querySelector('.del') || {}).textContent || ''])`);
-  const settle = () => p.waitForTimeout(150);
-  await load();
-  eq(await ev(`[...document.querySelectorAll('.post')].map((a) => [a.dataset.post, a.querySelector('h2').textContent])`), [['happy-december', 'Happy December!'], ['hello-players', 'Hello players!']], 'the posts, newest first');
-  eq(await ev(`[...document.querySelectorAll('.comments')].map((c) => c.classList.contains('folded'))`), [false, true], 'older posts fold their comments away');
-  await p.click('[data-post=hello-players] .comments h3 button');
-  eq(await ev(`[document.querySelector('[data-post=hello-players] .comments').classList.contains('folded'), document.querySelector('[data-post=hello-players] .comments h3 button').getAttribute('aria-expanded')]`), [false, 'true'], 'and open with a tap');
-  assert(/One month ago, I started Mountain Mogul/.test(await ev(`document.querySelector('[data-post=hello-players] .body').textContent`)) && /Happy December, everybody/.test(await ev(`document.querySelector('.post .body').textContent`)), 'Phil’s words');
-  eq(await reacts(), ['heart 0', 'thumbs 0', 'party 0', 'laugh 0', 'wow 0', 'ski 0'], 'six emoji, none yet');
-  eq(await ev(`document.querySelector('.support a.coffee').href`), 'https://buymeacoffee.com/mossquake', 'a coffee link');
-  assert(/sign in from the game’s title screen/.test(await form()), `a guest is told how to comment: ${await form()}`);
+  // the Dev blog: Phil's posts by the day they went up, his words, the comments as replies, emoji instead of votes
+  await g.ev(`openForum({ cat: 'blog' })`); await until(g, `FORUM && FORUM.list`);
+  eq(await rows(g), ['Happy December!', 'Hello players!'], 'the posts, newest first');
+  assert(!(await g.ev(`!!$('fBody').querySelector('[data-f=new]')`)), 'nothing for a guest to start here');
+  await g.click(fsel('open', '2')); await until(g, `FORUM.thread && FORUM.thread.reacts`);
+  let b = await body(g);
+  assert(/Happy December!.*Phil Developer.*Dec 2, 2026.*Happy December, everybody!/i.test(b) && /1 reply.*Kim.*Campaign mode!/.test(b), `the post and its comment (${b})`);
+  eq(await g.ev(`[...$('fBody').querySelectorAll('.f-text a')].map((a) => [a.href, a.textContent, a.target])`), [['https://mtmogul.com/guide.html', 'https://mtmogul.com/guide.html', '_blank']], 'a web address is a link');
+  eq(await g.ev(`!!$('fBody').querySelector('[data-f=vote]')`), false, 'no votes on a blog post');
+  eq(await reacts(g), ['heart 2', 'thumbs 0', 'party 0', 'laugh 0', 'wow 0', 'ski 0'], 'six emoji, with everyone’s totals');
+  await g.click(fsel('react', 'heart')); await until(g, `FORUM.thread.mine.has('heart')`);
+  eq((await reacts(g))[0], 'heart 3*', 'a guest adds a heart');
+  await g.click(fsel('react', 'heart')); await until(g, `!FORUM.thread.mine.has('heart')`);
+  eq((await reacts(g))[0], 'heart 2', 'and takes it back');
+  await g.click(fsel('react', 'ski')); await until(g, `FORUM.thread.mine.has('ski')`);
+  await g.ev(`forumOpen('blog-happy-december')`); await until(g, `FORUM.thread && FORUM.thread.reacts`);
+  eq(await reacts(g), ['heart 2', 'thumbs 0', 'party 0', 'laugh 0', 'wow 0', 'ski 1*'], 'kept, and the old blog’s link name still opens the post');
+  eq(await g.ev(`JSON.parse(localStorage.getItem('FAKE_DB')).forum.reacts.filter((r) => r.thread_id === 2).length`), 3, 'stored once');
 
-  // reactions: a guest session, once per emoji, tap again to take it back, kept after a reload
-  await p.click('[data-post=happy-december] .react[data-e=heart]'); await settle();
-  eq((await reacts())[0], 'heart 1*', 'a heart');
-  eq(await ev(`JSON.parse(localStorage.getItem('FAKE_SESSION')).user.is_anonymous`), true, 'as a guest');
-  await p.click('[data-post=happy-december] .react[data-e=heart]'); await settle();
-  eq((await reacts())[0], 'heart 0', 'tap again takes it back');
-  await p.click('[data-post=happy-december] .react[data-e=heart]'); await settle();
-  await p.click('[data-post=happy-december] .react[data-e=ski]'); await settle();
-  await load();
-  eq(await reacts(), ['heart 1*', 'thumbs 0', 'party 0', 'laugh 0', 'wow 0', 'ski 1*'], 'more than one emoji, kept after a reload');
+  // a named player replies, but can't start a Dev blog post
+  await g.ev(`__fakeSwitch('user-A', 'a@example.com')`); await g.ev('location.reload()').catch(() => {}); await g.reloaded();
+  await until(g, `CLOUD.ready && CLOUD.profile`);
+  await g.ev(`openForum({ thread: '2' })`); await until(g, `FORUM.thread && FORUM.thread.reacts`);
+  await g.page.fill('#fBody textarea[data-f=reply]', 'Count me in'); await g.click(fsel('send'));
+  await until(g, `FORUM.replies && FORUM.replies.length === 2`);
+  assert(/2 replies.*Sam.*Count me in/.test(await body(g)), 'a reply');
+  await g.click(fsel('back')); await until(g, `FORUM.view === 'list' && FORUM.list`);
+  await g.click(fsel('cat', 'general')); await until(g, `FORUM.cat === 'general' && FORUM.list`);
+  await g.click(fsel('new'));
+  eq(await g.ev(`[...$('fBody').querySelectorAll('[data-f=ncat] option')].map((o) => o.value)`), ['general', 'ideas', 'tips', 'bugs'], 'no Dev blog to pick');
+  eq(await g.ev(`CLOUD.sb.rpc('forum_post', { pcat: 'blog', ptitle: 'Mine now', pbody: 'Hi' }).then((r) => r.error && r.error.message)`), 'no_such_category', 'nor through the database');
 
-  // the game's tag clears once the newest post has been seen (the blog keeps it where the game looks)
-  const seen = await ev(`localStorage.getItem('mm.blogSeen')`);
-  eq(seen, 'happy-december', 'the blog remembers the newest post read');
-  await g.ev(`localStorage.setItem('mm.blogSeen', ${JSON.stringify(seen)})`);
-  eq(await check(), [true, 'New post', false], 'read: no tag');
+  // Phil posts from the forum, up to 8,000 letters
+  await g.ev(`__fakeSwitch('u-phil', 'phildbs@gmail.com')`); await g.ev('location.reload()').catch(() => {}); await g.reloaded();
+  await until(g, `CLOUD.ready && CLOUD.profile`);
+  await g.ev(`openForum({ cat: 'blog' })`); await until(g, `FORUM && FORUM.list`);
+  eq(await g.ev(`$('fBody').querySelector('[data-f=new]').textContent`), 'New post', 'Phil has New post');
+  await g.click(fsel('new'));
+  eq(await g.ev(`[$('fBody').querySelector('[data-f=ncat]').value, $('fBody').querySelector('[data-f=nbody]').maxLength, $('fBody').querySelector('[data-f=post]').textContent]`), ['blog', 8000, 'Post it'], 'a Dev blog post, 8,000 letters');
+  await g.page.fill('#fBody [data-f=ntitle]', 'Season two');
+  await g.page.fill('#fBody [data-f=nbody]', 'Big news.\n\n' + 'x'.repeat(5000));
+  await g.click(fsel('post')); await until(g, `FORUM.thread && FORUM.thread.title === 'Season two'`);
+  eq(await g.ev(`[FORUM.thread.cat, FORUM.thread.body.length, !!FORUM.thread.reacts]`), ['blog', 5011, true], 'posted whole, with emoji');
 
-  // a signed-in player without a name picks one, then comments
-  await ev(`__fakeSwitch('u-snowy', 'snowy@example.invalid')`); await load();
-  assert(/Pick a player name/.test(await form()), `asked for a name: ${await form()}`);
-  eq(await reacts(), ['heart 1', 'thumbs 0', 'party 0', 'laugh 0', 'wow 0', 'ski 1'], 'someone else sees the totals, not as theirs');
-  await p.fill('.pname', '  Snowy  '); await p.click('.nameform button'); await settle();
-  assert(/Commenting as Snowy/.test(await form()), `then the comment box: ${await form()}`);
-  await p.click('.cmform button'); await settle();
-  eq(await ev(`document.querySelector('.cmform .msg').textContent`), 'Write something first.', 'an empty comment');
-  await p.fill('.cmform textarea', 'Love   the game!\n\n\n\nKeep going'); await p.click('.cmform button'); await settle();
-  eq(await said(), [['Snowy', 'Love the game!\n\nKeep going', false, 'Delete']], 'posted under the name, tidied, with Delete');
-  eq(await ev(`document.querySelector('[data-post=happy-december] .comments h3').textContent`), 'Comments (1)', 'counted');
-  await p.fill('.cmform textarea', 'Again'); await p.click('.cmform button'); await settle();
-  eq(await ev(`document.querySelector('.cmform .msg').textContent`), 'Slow down a little, then try again.', 'not twice in a row');
-  await ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.blogComments.forEach((c) => { c.created_at = new Date(Date.now() - 60000).toISOString(); }); localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`);
-  await p.fill('.cmform textarea', 'Second thought'); await p.click('.cmform button'); await settle();
-  await p.click('[data-post=happy-december] .clist li:last-child .del'); await settle();
-  eq((await said()).map((c) => c[1]), ['Love the game!\n\nKeep going'], 'deleted your own');
+  // a guest sees New post for it; blog.html sends old links into the forum
+  const p = await openGame(browser, url, { width: 390, height: 800, hasTouch: true });
+  await p.ev(`(() => { localStorage.setItem('FAKE_DB', ${JSON.stringify(await g.ev(`localStorage.getItem('FAKE_DB')`))}); localStorage.setItem('mm.blogSeen', 'happy-december'); })()`);
+  await until(p, `CLOUD.ready`);
+  eq(await check(p), [false, 'New post', true], 'the new post is new');
+  await p.page.goto(url + 'blog.html#hello-players'); await until(p, `typeof FORUM !== 'undefined' && FORUM && FORUM.thread && FORUM.thread.reacts`);
+  eq(await p.ev(`[FORUM.thread.title, location.search]`), ['Hello players!', ''], 'blog.html#hello-players opens that post');
+  eq(await reacts(p), ['heart 0', 'thumbs 0', 'party 1', 'laugh 0', 'wow 0', 'ski 0'], 'with its emoji');
+  eq(await p.ev(`$('fBody').scrollWidth <= $('fBody').clientWidth`), true, 'fits a phone');
+  await p.page.goto(url + 'blog.html'); await until(p, `typeof FORUM !== 'undefined' && FORUM && FORUM.list`);
+  eq([await p.ev(`FORUM.cat`), await rows(p)], ['blog', ['Season two', 'Happy December!', 'Hello players!']], 'blog.html opens the Dev blog');
 
-  // Phil: marked Developer, and can hide anyone's
-  await ev(`__fakeSwitch('u-phil', 'phildbs@gmail.com')`); await load();
-  eq((await said())[0][3], 'Hide', 'Phil can hide anyone’s');
-  await p.fill('.pname', 'Phil'); await p.click('.nameform button'); await settle();
-  await p.fill('.cmform textarea', 'Thanks Snowy!'); await p.click('.cmform button'); await settle();
-  eq(await said(), [['Snowy', 'Love the game!\n\nKeep going', false, 'Hide'], ['Phil', 'Thanks Snowy!', true, 'Delete']], 'Phil marked Developer, Hide on others');
-  await p.click('[data-post=happy-december] .clist li:first-child .del'); await settle();
-  eq((await said()).map((c) => c[0]), ['Phil'], 'hidden');
-  await ev(`localStorage.removeItem('FAKE_SESSION')`); await load();
-  eq(await said(), [['Phil', 'Thanks Snowy!', true, '']], 'a visitor sees what’s up, with no buttons');
-  eq(await ev(`document.documentElement.scrollWidth`), 390, 'fits a phone');
-
-  // before blog.sql is run: the post still reads, and reacting says it isn't open yet
-  await ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.noBlog = true; localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`); await load();
-  await p.click('[data-post=happy-december] .react[data-e=wow]'); await settle();
-  eq([(await reacts())[4], await ev(`document.querySelector('.reacts .note').textContent`)], ['wow 0', 'Reactions aren’t open yet.'], 'not open yet');
-  eq(errors, [], 'no errors on the blog');
-
-  // the menu item opens it too
-  eq(await g.ev(`$('mBlog').textContent`), 'Forum and dev blog', 'the forum, with the blog, in the menu');
   eq(g.errors, [], 'no page errors');
-  await ctx.close(); await g.page.close();
+  eq(p.errors, [], 'no page errors on the phone');
+  await g.page.close(); await p.page.close();
 }

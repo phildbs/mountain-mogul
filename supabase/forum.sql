@@ -1,6 +1,8 @@
--- Forum (4.48, Phil, Dec 13): threads and replies in four categories (General, Feature requests, Tips & tricks,
--- Bug reports); the game shows the Dev blog's posts (blog.html, supabase/blog.sql) as a fifth, read-only to players
--- apart from replies, which are the blog's own comments.
+-- Forum (4.48, Phil, Dec 13): threads and replies in five categories: Dev blog (only Phil starts threads there, up to
+-- 8,000 letters, and anyone can add an emoji reaction, guests too), General, Feature requests, Tips & tricks and Bug reports.
+-- The Dev blog moved in from blog.html (Phil: "as if they were on the forum all along"): its posts are threads with
+-- their own dates, its comments replies (from_blog) and its reactions the threads' (blog_comments and blog_reactions
+-- stay as they were, no longer written). Running this again copies any blog comments or reactions made since.
 -- Posting (threads and replies): players with a name (a signed-in account with a profile) only, under that name,
 -- through forum_post and forum_reply, which check the words (match_clean, from match-chat.sql), chat bans and the pace.
 -- One "I'd use this" / "Helpful" / "Happens to me too" per player per thread, guests too (as roadmap votes were),
@@ -12,18 +14,19 @@
 
 create table if not exists public.forum_threads (
   id bigint generated always as identity primary key,
-  cat text not null check (cat in ('general', 'ideas', 'tips', 'bugs')),
+  cat text not null check (cat in ('blog', 'general', 'ideas', 'tips', 'bugs')),
   user_id uuid references auth.users (id) on delete cascade,
   name text not null check (char_length(name) between 1 and 24),
   dev boolean not null default false,          -- written by Phil: shows Developer
   title text not null check (char_length(title) between 3 and 80),
-  body text not null check (char_length(body) between 1 and 2000),
+  body text not null check (char_length(body) between 1 and 8000), -- 2,000 for players (forum_post)
   resort text check (resort is null or char_length(resort) between 1 and 60), -- a public resort it points to
   resort_name text check (resort_name is null or char_length(resort_name) <= 40),
   resort_mt text check (resort_mt is null or char_length(resort_mt) <= 60),
   status text check (status is null or status in ('exploring', 'planned', 'released')), -- feature requests only
   status_note text check (status_note is null or char_length(status_note) <= 80),
   idea text unique check (idea is null or idea ~ '^[a-z0-9-]{1,40}$'), -- the old roadmap idea it came from
+  post text unique check (post is null or post ~ '^[a-z0-9-]{1,60}$'), -- the blog.html post it came from (old links)
   pinned boolean not null default false,
   locked boolean not null default false,
   hidden boolean not null default false,       -- taken down by its writer or Phil
@@ -44,10 +47,28 @@ create table if not exists public.forum_replies (
   dev boolean not null default false,
   body text not null check (char_length(body) between 1 and 1000),
   hidden boolean not null default false,
+  from_blog bigint unique,                     -- the blog comment it was copied from
   created_at timestamptz not null default now()
 );
 create index if not exists forum_replies_thread on public.forum_replies (thread_id, id);
 create index if not exists forum_replies_user on public.forum_replies (user_id, created_at desc);
+
+-- A database that ran the first version of this file (Dec 13, before the Dev blog moved in) catches up.
+alter table public.forum_threads add column if not exists post text unique check (post is null or post ~ '^[a-z0-9-]{1,60}$');
+alter table public.forum_replies add column if not exists from_blog bigint unique;
+alter table public.forum_threads drop constraint if exists forum_threads_cat_check;
+alter table public.forum_threads add constraint forum_threads_cat_check check (cat in ('blog', 'general', 'ideas', 'tips', 'bugs'));
+alter table public.forum_threads drop constraint if exists forum_threads_body_check;
+alter table public.forum_threads add constraint forum_threads_body_check check (char_length(body) between 1 and 8000);
+
+-- Emoji reactions on Dev blog threads: anyone with a game session, once per emoji per thread (as on the old blog).
+create table if not exists public.forum_reactions (
+  thread_id bigint not null references public.forum_threads (id) on delete cascade,
+  emoji text not null check (emoji in ('heart', 'thumbs', 'party', 'laugh', 'wow', 'ski')),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (thread_id, emoji, user_id)
+);
 
 create table if not exists public.forum_votes (
   thread_id bigint not null references public.forum_threads (id) on delete cascade,
@@ -71,6 +92,7 @@ alter table public.forum_threads enable row level security;
 alter table public.forum_replies enable row level security;
 alter table public.forum_votes enable row level security;
 alter table public.forum_reports enable row level security;
+alter table public.forum_reactions enable row level security;
 
 -- Anyone can read what's up. Written only through the functions below.
 drop policy if exists "read threads" on public.forum_threads;
@@ -85,6 +107,17 @@ drop policy if exists "see own votes" on public.forum_votes;
 create policy "see own votes" on public.forum_votes for select using (user_id = auth.uid());
 revoke all on public.forum_votes from anon, authenticated;
 grant select on public.forum_votes to authenticated;
+
+-- Reactions: your own rows (everyone's totals through forum_reaction_counts); on a Dev blog thread that's up.
+drop policy if exists "see own reactions" on public.forum_reactions;
+create policy "see own reactions" on public.forum_reactions for select using (user_id = auth.uid());
+drop policy if exists "react to a blog post" on public.forum_reactions;
+create policy "react to a blog post" on public.forum_reactions for insert with check (user_id = auth.uid()
+  and exists (select 1 from public.forum_threads t where t.id = thread_id and t.cat = 'blog' and not t.hidden));
+drop policy if exists "take back a reaction" on public.forum_reactions;
+create policy "take back a reaction" on public.forum_reactions for delete using (user_id = auth.uid());
+revoke all on public.forum_reactions from anon, authenticated;
+grant select, insert, delete on public.forum_reactions to authenticated;
 
 -- Reports: your own rows; someone else's post that's up, once.
 drop policy if exists "own reports" on public.forum_reports;
@@ -128,17 +161,27 @@ end;
 $$;
 revoke all on function public.forum_writer() from public, anon, authenticated;
 
--- Start a thread. presort: a public resort's id to point to, or null. Returns the new thread's id.
+-- Totals for some threads: { "12": { "heart": 4, "ski": 1 }, ... }
+create or replace function public.forum_reaction_counts(pids bigint[])
+returns jsonb language sql stable security definer set search_path = public
+as $$
+  select coalesce(jsonb_object_agg(thread_id::text, e), '{}'::jsonb) from (
+    select thread_id, jsonb_object_agg(emoji, n) as e from (select thread_id, emoji, count(*) as n from forum_reactions where thread_id = any(pids) group by thread_id, emoji) x group by thread_id) y;
+$$;
+revoke all on function public.forum_reaction_counts(bigint[]) from public;
+grant execute on function public.forum_reaction_counts(bigint[]) to anon, authenticated;
+
+-- Start a thread (the Dev blog: Phil only). presort: a public resort's id to point to, or null. Returns the new thread's id.
 create or replace function public.forum_post(pcat text, ptitle text, pbody text, presort text)
 returns bigint language plpgsql security definer set search_path = public, auth
 as $$
 declare uid uuid := auth.uid(); who text := public.forum_writer(); boss boolean := public.forum_boss();
   t text; b text; rn text; rmt text; nid bigint;
 begin
-  if coalesce(pcat, '') not in ('general', 'ideas', 'tips', 'bugs') then raise exception 'no_such_category' using errcode = '22023'; end if;
+  if coalesce(pcat, '') not in ('blog', 'general', 'ideas', 'tips', 'bugs') or (pcat = 'blog' and not boss) then raise exception 'no_such_category' using errcode = '22023'; end if;
   t := left(btrim(regexp_replace(coalesce(ptitle, ''), '\s+', ' ', 'g')), 80);
   if char_length(t) < 3 then raise exception 'title_short' using errcode = '22023'; end if;
-  b := public.forum_tidy(pbody, 2000);
+  b := public.forum_tidy(pbody, case when boss then 8000 else 2000 end);
   if b = '' then raise exception 'empty' using errcode = '22023'; end if;
   if nullif(btrim(coalesce(presort, '')), '') is not null then
     select left(coalesce(nullif(btrim(m.summary ->> 'name'), ''), 'A resort'), 40), left(m.summary ->> 'mt', 60) into rn, rmt
@@ -334,6 +377,59 @@ begin
     insert into public.forum_votes (thread_id, user_id, created_at)
       select tid, v.user_id, v.created_at from public.roadmap_votes v where v.idea = i.idea and v.vote = 1 and v.user_id <> boss on conflict do nothing;
     update public.forum_threads set votes = (select count(*) from public.forum_votes where thread_id = tid) where id = tid;
+  end loop;
+end;
+$$;
+
+-- The Dev blog moves in: blog.html's posts (word for word, dated a minute before their first comment or reaction, or
+-- noon UTC on their day), then every comment and reaction they have (again on a later run: any made since).
+do $$
+declare boss uuid; who text; p record; tid bigint;
+begin
+  select u.id into boss from auth.users u where lower(u.email) = 'phildbs@gmail.com' and not coalesce(u.is_anonymous, false) order by u.created_at limit 1;
+  if boss is null then return; end if;
+  select left(coalesce(nullif(btrim(pr.name), ''), 'Phil'), 24) into who from public.profiles pr where pr.id = boss;
+  who := coalesce(who, 'Phil');
+  for p in select * from (values
+    ('hello-players', 'Hello players!', timestamptz '2026-11-16 12:00:00+00', $t$One month ago, I started Mountain Mogul with a single prompt into Claude. I had no coding experience, nor did I have any technical development experience. I still don’t. Since that first prompt, there have been 1000s more: adding features, fixing bugs, making it fun! I decided to put Mountain Mogul on the web and share it not to make money, but really because I was so impressed with what AI was able to do and create.
+
+I was, and still am, shocked at the amount of people who stumbled upon this game and started creating their own mountains and resorts. Never in my wildest dreams could I envision 100s of players logging in daily to a game I put out on the web.
+
+I do want to thank everyone for their words of encouragement, their feature requests, and bug reports submitted through the feedback button. I also appreciate the patience of players who may have errors or instability with their resorts. I do my best to try and troubleshoot with Claude and resolve the issues as soon as I can. I do have a full time job, so I try to check for feedback during my breaks to assist with players.
+
+As the game has gotten more features and has become more complicated since its v1 days, please expect updates or at least major feature releases to slow. I’ve started to notice when adding one thing, lots of unexpected changes happen elsewhere.
+
+Thank you all for playing!
+
+Phil$t$),
+    ('happy-december', 'Happy December!', timestamptz '2026-12-02 12:00:00+00', $t$Happy December, everybody!
+
+Some of you will have noticed that King of the Mountain, the multiplayer beta, has been retired. Keeping single player and multiplayer in step with every new feature and fix was getting harder and harder, and honestly, not many players were playing it.
+
+You may also have spotted something new on your mountain: groomers and groomer garages. Grooming now takes equipment of your own. Your groomers head out when the lifts close and groom as many trails as they can before morning, and the trails they miss turn to moguls and ice. It’s a big change, so every resort that already had trails gets a free garage and groomers for its mountain, and a hired crew grooms for a week until you place it. The player’s guide has all the details.
+
+Next, I’d like to add something like a campaign mode. Everyone would start on the same mountain and face the same challenges over a season, playing on their own at their own pace. Winners could be decided by money earned, guests, or even a public vote. Suggestions? Comment below.
+
+Thank you all again for playing, and an extra big thank you to everyone who has sent in feature ideas and bug reports along the way.
+
+Phil$t$)
+  ) as v(post, title, at, body) loop
+    select id into tid from public.forum_threads where post = p.post;
+    if tid is null then
+      insert into public.forum_threads (cat, user_id, name, dev, title, body, post, created_at, last_at)
+        select 'blog', boss, who, true, p.title, p.body, p.post, x.at, x.at from (select least(p.at,
+          (select min(c.created_at) - interval '1 minute' from public.blog_comments c where c.post = p.post),
+          (select min(r.created_at) - interval '1 minute' from public.blog_reactions r where r.post = p.post)) as at) x
+        returning id into tid;
+    end if;
+    insert into public.forum_replies (thread_id, user_id, name, dev, body, hidden, created_at, from_blog)
+      select tid, c.user_id, c.name, c.dev, c.body, c.hidden, c.created_at, c.id from public.blog_comments c where c.post = p.post order by c.id
+      on conflict (from_blog) do nothing;
+    insert into public.forum_reactions (thread_id, emoji, user_id, created_at)
+      select tid, r.emoji, r.user_id, r.created_at from public.blog_reactions r where r.post = p.post on conflict do nothing;
+    update public.forum_threads t set replies = (select count(*) from public.forum_replies r where r.thread_id = tid and not r.hidden),
+      last_at = greatest(t.created_at, coalesce((select max(r.created_at) from public.forum_replies r where r.thread_id = tid and not r.hidden), t.created_at))
+      where t.id = tid;
   end loop;
 end;
 $$;

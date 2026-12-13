@@ -130,6 +130,15 @@
           return { data: q.single ? rows[0] || null : rows, error: null };
         }
         if (!me) return { data: null, error: { code: '42501', message: 'permission denied for table ' + table } };
+        if (table === 'forum_reactions') { // Dev blog emoji: your own rows, once per emoji, on a blog thread that's up
+          const list = F.reacts || (F.reacts = []);
+          if (q.op === 'select') return { data: shape(pick(list.filter((r) => r.user_id === me))), error: null };
+          if (q.op === 'delete') { const gone = new Set(pick(list.filter((r) => r.user_id === me))); F.reacts = list.filter((r) => !gone.has(r)); put(d); return { data: null, error: null }; }
+          const o = q.obj, t = F.threads.find((x) => x.id === o.thread_id && x.cat === 'blog' && !x.hidden);
+          if (q.op !== 'insert' || !t || !['heart', 'thumbs', 'party', 'laugh', 'wow', 'ski'].includes(o.emoji)) return { data: null, error: { code: '42501', message: 'row-level security' } };
+          if (list.some((r) => r.thread_id === o.thread_id && r.emoji === o.emoji && r.user_id === me)) return { data: null, error: { code: '23505', message: 'duplicate key' } };
+          list.push({ thread_id: o.thread_id, emoji: o.emoji, user_id: me, created_at: new Date().toISOString() }); put(d); return { data: null, error: null };
+        }
         if (table === 'forum_votes') {
           if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table forum_votes' } };
           return { data: shape(pick(F.votes.filter((v) => v.user_id === me))), error: null };
@@ -443,10 +452,14 @@
         const tidy = (t, n) => String(t || '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, n);
         const writer = () => { if (!me || (d.users[me] || {}).anon) return [null, no('42501', 'sign_in_needed')]; const n = ((d.profiles || {})[me] || {}).name; return n ? [n] : [null, no('22023', 'name_needed')]; };
         if (/^admin_forum/.test(fn) && !boss) return no('42501', 'not allowed');
+        if (fn === 'forum_reaction_counts') {
+          const out = {}; for (const r of F.reacts || []) if ((args.pids || []).includes(r.thread_id)) { const o = out[r.thread_id] || (out[r.thread_id] = {}); o[r.emoji] = (o[r.emoji] || 0) + 1; }
+          return { data: out, error: null };
+        }
         if (fn === 'forum_post') {
           const [who, bad] = writer(); if (bad) return bad;
-          if (!['general', 'ideas', 'tips', 'bugs'].includes(args.pcat)) return no('22023', 'no_such_category');
-          const t = String(args.ptitle || '').replace(/\s+/g, ' ').trim().slice(0, 80), b = tidy(args.pbody, 2000);
+          if (!['blog', 'general', 'ideas', 'tips', 'bugs'].includes(args.pcat) || (args.pcat === 'blog' && !boss)) return no('22023', 'no_such_category');
+          const t = String(args.ptitle || '').replace(/\s+/g, ' ').trim().slice(0, 80), b = tidy(args.pbody, boss ? 8000 : 2000);
           if (t.length < 3) return no('22023', 'title_short');
           if (!b) return no('22023', 'empty');
           let rs = null;
@@ -455,7 +468,7 @@
           if (!boss && /\bshit\b/i.test(t + ' ' + b)) return no('22023', 'not_friendly');
           const row = { id: F.threads.reduce((a, x) => Math.max(a, x.id), 0) + 1, cat: args.pcat, user_id: me, name: who, dev: boss, title: t, body: b,
             resort: rs ? rs.id : null, resort_name: rs ? (rs.summary || {}).name || 'A resort' : null, resort_mt: rs ? (rs.summary || {}).mt || null : null,
-            status: args.pcat === 'ideas' ? 'exploring' : null, status_note: null, idea: null, pinned: false, locked: false, hidden: false, votes: 0, replies: 0, last_at: now, created_at: now };
+            status: args.pcat === 'ideas' ? 'exploring' : null, status_note: null, idea: null, post: null, pinned: false, locked: false, hidden: false, votes: 0, replies: 0, last_at: now, created_at: now };
           F.threads.push(row); put(d); return { data: row.id, error: null };
         }
         const th = F.threads.find((x) => x.id === +args.pthread && !x.hidden);
