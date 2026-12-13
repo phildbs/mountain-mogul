@@ -70,7 +70,8 @@
         if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table shared_mountains' } };
         const cols = q.cols === '*' ? null : q.cols.split(',').map((c) => c.trim());
         if (d.noPhotos && cols && cols.includes('photo')) return { data: null, error: { code: '42703', message: 'column shared_mountains.photo does not exist' } };
-        const data = rows.map((r) => (cols ? Object.fromEntries(cols.map((c) => [c, r[c] ?? null])) : { ...r }));
+        const inDoc = (c) => /^\w+:doc->\w+$/.test(c) && c.split(/:|->/); // alias:doc->field, like the real one
+        const data = rows.map((r) => (cols ? Object.fromEntries(cols.map((c) => { const j = inDoc(c); return j ? [j[0], r.doc?.[j[2]] ?? null] : [c, r[c] ?? null]; })) : { ...r }));
         return { data: q.single ? data[0] || null : data, error: null };
       }
       // a shared mountain's likes and ratings: your own rows only; one each; never on your own mountain; no guests

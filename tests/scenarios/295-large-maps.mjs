@@ -22,7 +22,7 @@ export default async function ({ browser, url }) {
   // play it: a new resort, on a Large page, with the start square and 156 squares round it to buy
   await a.ev(`(() => { setSandboxNext(false); ED.saved = false; edSave(); const id = keepMapDoc(edDoc()); sessionStorage.setItem(BOOT_KEY, JSON.stringify({ then: 'newMap', mt: id })); location.href = location.pathname; })()`).catch(() => {});
   await a.reloaded();
-  eq(await a.ev(`[MOUNTAIN.id, MAP_SIZE, WN, MOUNTAIN.size, MOUNTAIN.level, PARCELS.length, ownedAcres() === startAcres()]`), [id, 1, 288, 1, 'Custom · Large', 156, true], 'a resort on it: Large, the usual start, 156 squares to buy');
+  eq(await a.ev(`[MOUNTAIN.id, MAP_SIZE, WN, MOUNTAIN.size, MOUNTAIN.level, PARCELS.length, ownedAcres() === startAcres()]`), [id, 1, 288, 1, 'Custom', 156, true], 'a resort on it: Large, the usual start, 156 squares to buy');
   eq(await a.ev(`[inProperty(roadEnd().x, roadEnd().z), inProperty(0, -HALF + 30), inProperty(0, -HALF + 5)]`), [true, false, false], 'the start is yours; the north is to buy; the edge is never for sale');
   // buy the square north of the start and put a lift's top on it
   await a.ev(`(() => { for (const m of document.querySelectorAll('.modal-bg')) m.hidden = true; state.seasonStats = { ...(state.seasonStats || {}), days: 7 }; state.phase = 'closed'; state.cash = 5e7; })()`);
@@ -38,7 +38,9 @@ export default async function ({ browser, url }) {
   await a.ev(`(() => { saveNow(); for (const k of Object.keys(localStorage)) if (k.startsWith('mm.map.')) localStorage.removeItem(k); })()`);
   await a.page.reload(); await a.reloaded();
   eq(await a.ev(`[MOUNTAIN.id, MAP_SIZE, state.land.length, inProperty(${top.x}, ${top.z})]`), [id, 1, 1, true], 'kept over a reload, the size read from the save');
-  const doc = await a.ev(`mapDocOf(MOUNTAIN.doc)`);
+  await a.ev(`$('mTitle').onclick()`); await a.wait(300);
+  eq(await a.ev(`[...document.querySelectorAll('#titleHero .newtag.large')].map((e) => e.textContent)`), ['Large'], 'the title wears a Large tag');
+  const doc = await a.ev(`mapDocOf(MOUNTAIN.doc)`), h = await a.ev(`MOUNTAIN.height(0.4, 0.8)`);
   eq(a.errors, [], 'no page errors');
   await a.page.close();
   // everything else stays Standard
@@ -46,6 +48,14 @@ export default async function ({ browser, url }) {
   eq(await b.ev(`[MAP_SIZE, WN, PLAY0, FN, PARCELS.length, VIEW_Z]`), [0, 224, 32, 160, 24, -6], 'a built-in mountain is the same as ever');
   // a visit or a shared mountain's link from here: its document is kept for this tab only, and the page comes back Large
   eq(await b.ev(`keepMapDoc(${JSON.stringify(doc)}, true)`), id, 'a Standard page reads a Large document');
+  eq(await b.ev(`[mountainDef('${id}').size, Math.abs(mountainDef('${id}').height(0.4, 0.8) - ${h}) < 1e-3, sizeTag(1).includes('Large')]`), [1, true, true], 'and its card: the same ground, read at its own size, and the tag');
+  // shared: the list and the mountain's page tag it
+  await b.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{}'); d.shared = [{ id: '${id}', owner: 'u-other', creator: 'Moss', name: ${JSON.stringify(doc.name)}, doc: ${JSON.stringify(doc)}, vertical: 1900, allow_copy: true, created_at: new Date().toISOString() }]; localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`);
+  await b.ev(`openMapBrowser()`);
+  await b.page.waitForFunction(() => document.querySelector('#mbList .newtag.large'), null, { timeout: 8000 });
+  await b.ev(`openSharedMountain('${id}')`);
+  await b.page.waitForFunction(() => document.querySelector('#crTitle .newtag.large'), null, { timeout: 8000 });
+  await b.ev(`$('crisis').hidden = true`);
   await b.ev(`(() => { sessionStorage.setItem(BOOT_KEY, JSON.stringify({ mt: '${id}' })); location.reload(); })()`).catch(() => {});
   await b.reloaded();
   eq(await b.ev(`[MOUNTAIN.id, MAP_SIZE, WN]`), [id, 1, 288], 'and opens it on a Large page');

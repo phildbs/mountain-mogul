@@ -1097,6 +1097,7 @@ body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, 
 @media (max-width: 480px) { .pm-row { grid-template-columns: 84px minmax(0, 1fr); } .pm-acts .btn { padding: 6px 11px; } }
 .pm-none { font-size: 13px; color: var(--ink-2); padding: 4px 0; }
 .newtag.scn { background: #8a5cc7; flex: none; }
+.newtag.large { background: #2f7fc1; flex: none; } /* a bigger map */
 .ed-landpick { flex-wrap: wrap; } .ed-landpick button { display: inline-flex; align-items: center; gap: 6px; } .ed-landpick i { width: 11px; height: 11px; border-radius: 3px; flex: none; }
 .pmcard .actions { flex-wrap: wrap; }
 .scard.pick.off h2 { color: var(--muted); }
@@ -2370,11 +2371,16 @@ function bootMapSize(id) {
   return 0;
 }
 const MAP_SIZE = bootMapSize(LOOK || bootMountainId());
-const WN = MAP_SIZES[MAP_SIZE].wn, NV = WN + 1, HALF = WN / 2;
-const PLAY0 = (WN - 160) / 2, PLAY1 = PLAY0 + 160, PN = PLAY1 - PLAY0; // the starting square is the same size on every map
-// The frame the mountain's shape is drawn in (u and v from 0 to 1): the starting square on Standard; on Large a mountain
+// A map of each size: its grid (wn squares a side), the starting square (the same 160 on every map, from p0), and the
+// frame the mountain's shape is drawn in (u and v from 0 to 1): the starting square on Standard; on Large a mountain
 // 1.3 times the size, its foot on the square's south edge and its summit on land you buy to the north.
-const FN = MAP_SIZE ? MAP_SIZES[MAP_SIZE].fn : PN, FU0 = HALF - FN / 2, FV0 = PLAY1;
+function frameOf(z) { const wn = MAP_SIZES[z].wn, p0 = (wn - 160) / 2, fn = z ? MAP_SIZES[z].fn : 160; return { wn, nv: wn + 1, p0, fn, fu0: wn / 2 - fn / 2, fv0: p0 + 160 }; }
+const PAGE = frameOf(MAP_SIZE);
+const WN = PAGE.wn, NV = PAGE.nv, HALF = WN / 2;
+const PLAY0 = PAGE.p0, PLAY1 = PLAY0 + 160, PN = PLAY1 - PLAY0;
+const FN = PAGE.fn, FU0 = PAGE.fu0, FV0 = PAGE.fv0;
+// The tag a bigger map's mountain wears wherever it's listed.
+const sizeTag = (z) => (z ? `<span class="newtag large" title="A bigger map, with more land to buy">${MAP_SIZES[z].name}</span>` : '');
 const LAND_EDGE = 16; // on a bigger map: the haze band past the land to buy
 const HAZE = new THREE.Color(0xe8eef6);
 const VEX = 2.0; // vertical exaggeration for display, like a painted trail map
@@ -2895,14 +2901,14 @@ function encodeHeights(E) {
   for (let i = 0; i < n; i += 4096) s += String.fromCharCode.apply(null, out.subarray(i, Math.min(n, i + 4096)));
   return btoa(s);
 }
-function decodeHeights(b64) {
+function decodeHeights(b64, nv = NV) { // (nv: a map of another size, read for its card)
   let s; try { s = atob(b64); } catch (e) { return null; }
-  const q = new Int32Array(NV * NV), E = new Float32Array(NV * NV);
+  const q = new Int32Array(nv * nv), E = new Float32Array(nv * nv);
   let n = 0;
-  for (let k = 0; k < NV * NV; k++) {
+  for (let k = 0; k < nv * nv; k++) {
     let r = 0, m = 1, c;
     do { if (n >= s.length * 2 || m > 1e6) return null; c = s.charCodeAt(n >> 1); c = n++ & 1 ? c & 15 : c >> 4; r += (c & 7) * m; m *= 8; } while (c > 7);
-    const i = k % NV, j = (k - i) / NV, p = i && j ? q[k - 1] + q[k - NV] - q[k - NV - 1] : i ? q[k - 1] : j ? q[k - NV] : 0;
+    const i = k % nv, j = (k - i) / nv, p = i && j ? q[k - 1] + q[k - nv] - q[k - nv - 1] : i ? q[k - 1] : j ? q[k - nv] : 0;
     q[k] = p + (r % 2 ? -(r + 1) / 2 : r / 2);
     if (q[k] < -100 * MAP_Q || q[k] > 400 * MAP_Q) return null; // not a mountain
     E[k] = q[k] / MAP_Q;
@@ -3006,6 +3012,8 @@ function mapMountain(doc, id, E) {
   const M = { ...B, id, custom: true, hand: true, from: doc.from, doc, grid: E, name: doc.name, level: 'Custom', dot: '#8a5cc7', photo: undefined,
     blurb: `A hand-shaped mountain, started from ${B.name}: its weather and crowds are ${B.name}’s.`,
     height: (u, v) => sampleGrid(E, FU0 + u * FN, FV0 - v * FN) };
+  const F = frameOf(docSize(doc));
+  if (F.wn !== WN) M.height = (u, v) => sampleGridOf(E, F.wn, F.fu0 + u * F.fn, F.fv0 - v * F.fn); // another size than this page's: seen on a card
   if (doc.road) { // the player's own road: the base is at its end, and what hung off the old road (a second road, more lots, the town) goes
     M.road = easeBends(catmull(doc.road, 6), ROAD_TURN / FN); M.lotWest = doc.road[doc.road.length - 1][0] > 0.6;
     for (const k of ['branch', 'lots', 'town', 'townParcel']) delete M[k];
@@ -3015,7 +3023,7 @@ function mapMountain(doc, id, E) {
   if (doc.set) applyMapSet(M, doc.set);
   M.forest = doc.forest ? decodeForest(doc.forest) : null;
   M.size = docSize(doc);
-  if (M.size) { M.level = `Custom · ${MAP_SIZES[M.size].name}`; M.treeline = B.treeline * MAP_SIZES[M.size].fn / 160; } // (shapes from the game's mountains grow every way)
+  if (M.size) M.treeline = B.treeline * MAP_SIZES[M.size].fn / 160; // (shapes from the game's mountains grow every way)
   M.landMap = validLand(doc.land) ? Uint8Array.from(doc.land, Number) : M.size && M.size === MAP_SIZE ? sizedLand() : null;
   M.scn = validScn(doc.scn) ? scnOf(doc.scn) : null;
   if (M.scn && M.scn.cash) M.cash = M.scn.cash;
@@ -3056,7 +3064,7 @@ function nearMapPond(M, x, z) {
 const creekPoints = (M) => [[M.creek, 1], ...(M.creeks || [])].map(([P]) => P.filter((_, i) => i % 6 === 0 || i === P.length - 1).slice(0, MAX_LINE).map(([u, v]) => [Math.round(u * 1000) / 1000, Math.round(v * 1000) / 1000]));
 const mapDefs = new Map();
 function mapDef(id) {
-  if (!mapDefs.has(id)) { const doc = mapDocFor(id), E = doc && decodeHeights(doc.h); mapDefs.set(id, E ? mapMountain(doc, id, E) : null); }
+  if (!mapDefs.has(id)) { const doc = mapDocFor(id), E = doc && decodeHeights(doc.h, frameOf(docSize(doc)).nv); mapDefs.set(id, E ? mapMountain(doc, id, E) : null); }
   return mapDefs.get(id);
 }
 // A built-in mountain's ground as a grid, before its road and creek are cut in: what the editor starts from.
@@ -3140,6 +3148,13 @@ let FAR = null, FARRD = null, FARCD = null;
 const vu = i => (i - FU0) / FN;
 const vv = j => (FV0 - j) / FN;
 
+// The same on a grid of another size (a mountain's card, when the page is built at another).
+function sampleGridOf(arr, wn, gx, gz) {
+  gx = clamp(gx, 0, wn - 0.0001); gz = clamp(gz, 0, wn - 0.0001);
+  const nv = wn + 1, i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
+  const a = arr[j * nv + i], b = arr[j * nv + i + 1], c = arr[(j + 1) * nv + i], d = arr[(j + 1) * nv + i + 1];
+  return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
+}
 function sampleGrid(arr, gx, gz) {
   gx = clamp(gx, 0, WN - 0.0001); gz = clamp(gz, 0, WN - 0.0001);
   const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
@@ -30793,6 +30808,17 @@ async function mbLoad() {
   }
   loadCmts(); loadMySLikes();
   mbPics(MB.rows.map((r) => r.id));
+  tagSizes(MB.rows.map((r) => r.id), (id) => $('mbList')?.querySelector(`[data-mb-open="${id}"] > b`));
+}
+// Which shared mountains are on a bigger map: only the size from each document, asked once (a shared one never changes).
+const SHARED_SIZE = new Map();
+async function tagSizes(ids, place) {
+  const need = ids.filter((id) => !SHARED_SIZE.has(id));
+  if (need.length && CLOUD.ready) {
+    const { data } = await CLOUD.sb.from('shared_mountains').select('id, size:doc->size').in('id', need).then((r) => r, () => ({}));
+    for (const r of data || []) SHARED_SIZE.set(r.id, docSize(r));
+  }
+  for (const id of ids) { const z = SHARED_SIZE.get(id), el = z && place(id); if (el && !el.querySelector('.large')) el.insertAdjacentHTML('beforeend', sizeTag(z)); }
 }
 // Each shared mountain's picture: the one taken in the editor when it was shared, or, for mountains shared before
 // pictures (or if it didn't go), one painted from its ground like the title screen's. A shared mountain never
@@ -30843,7 +30869,7 @@ function renderPicks() {
   const rows = PICKS.rows;
   box.innerHTML = rows && rows.length ? rows.map(pickRow).join('')
     : `<li class="pm-none">${rows ? `Mountains other players shape show up here once ${PICKS_MIN} players have built on one.` : CLOUD.ready || CLOUD.status === 'connecting' ? 'Loading…' : 'Can’t reach the server for player mountains right now.'}</li>`;
-  if (rows && rows.length) mbPics(rows.map((r) => r.id));
+  if (rows && rows.length) { mbPics(rows.map((r) => r.id)); tagSizes(rows.map((r) => r.id), (id) => $('pickList')?.querySelector(`.pm-name[data-id="${id}"]`)); }
 }
 // Start here on a player mountain: fetch it (checked against its fingerprint), then start a resort on it.
 async function pickPlay(b) {
@@ -30938,7 +30964,7 @@ async function openSharedMountain(id, row) {
   const S = await fetchShared(id, row); if (!S) return;
   const { r, doc } = S, from = MOUNTAINS[doc.from], fromList = !!row && !$('crisis').hidden && $('crisis').classList.contains('mbrowse');
   const rb = await rateBox(S);
-  showCrisis(`<div><div class="eyebrow">A shared mountain</div><h2 id="crTitle">${esc(doc.name)}</h2></div>
+  showCrisis(`<div><div class="eyebrow">A shared mountain</div><h2 id="crTitle">${esc(doc.name)}${sizeTag(docSize(doc))}</h2></div>
     ${mbPicHtml(id).replace('mb-pic', 'mb-pic mb-hero')}
     <p class="help">Made by <b>${esc(r.creator)}</b> in the mountain editor${docSize(doc) ? ` · a ${MAP_SIZES[docSize(doc)].name.toLowerCase()} map, up to ${fmtAcres(fullAcres(docSize(doc)))} of land` : ''} · ${fmtFt(Math.round(r.vertical / 10) * 10)} of vertical · ${doc.set ? esc(mapSetWords(doc.set)) : `${esc(from.name)}’s weather`}.${(doc.ponds || []).length ? ` It comes with ${doc.ponds.length === 1 ? 'a snowmaking pond' : `${doc.ponds.length} snowmaking ponds`}.` : ''}</p>
     ${validScn(doc.scn) ? `<p class="help"><span class="newtag scn">Scenario</span> ${esc(scnLines(scnOf(doc.scn), true) || 'A start of its own.')}</p>${doc.scn.intro ? `<p class="scn-intro">${esc(doc.scn.intro).replace(/\n/g, '<br>')}</p>` : ''}` : ''}
@@ -32683,7 +32709,7 @@ function edAskName() {
 function edMaps() {
   const list = draftList(), full = list.length >= MAX_DRAFTS;
   showCrisis(`<div><div class="eyebrow">Mountain editor</div><h2 id="crTitle">My mountains</h2></div>
-    <div class="ed-list">${list.map((d) => `<div class="ed-row"><b>${esc(d.name)}</b><small>${d.size ? `${MAP_SIZES[d.size].name} · ` : ''}${d.blank ? 'Started blank' : `Started from ${esc(MOUNTAINS[d.from].name)}`}${d.key === ED.key ? ' · open now' : ''}</small>
+    <div class="ed-list">${list.map((d) => `<div class="ed-row"><b>${esc(d.name)}${sizeTag(d.size)}</b><small>${d.blank ? 'Started blank' : `Started from ${esc(MOUNTAINS[d.from].name)}`}${d.key === ED.key ? ' · open now' : ''}</small>
       <span>${d.key === ED.key ? '' : `<button class="btn secondary" data-ed-open="${d.key}">Open</button>`}<button class="link danger-link" data-ed-del="${d.key}">Delete</button></span></div>`).join('') || '<p class="help">Nothing kept yet: the mountain you’re shaping is kept once you change it.</p>'}</div>
     <div class="field-label">Start a new mountain</div>
     <p class="help">${full ? `You can keep ${MAX_DRAFTS} mountains here. Delete one to start another.` : 'A blank slate is gently tilted land with no road or streams: raise your mountain, then draw the road in.'}</p>
@@ -32934,6 +32960,7 @@ const CHANGES = [
     'Mountains you make in the editor can now be Large: a bigger map with room to grow. Pick Large under Map size in My mountains when you start a new one.',
     'A Large mountain starts you on the same square of land with the same money, and has up to 1,619 acres to buy round it, against 911 on a standard map. The summit stands on land you buy, so there’s always more mountain to open up.',
     'Starting from one of the game’s mountains, its shape grows every way, so its slopes stay as steep and its vertical grows by about a third.',
+    'Large mountains wear a blue Large tag wherever they’re listed: your mountains, the title screen, player mountains and a shared mountain’s page.',
     'Large mountains can be shared, visited and copied like any other. Mountains you already have stay the size they are.',
   ] },
   { v: '4.46.0', date: 'Dec 13, 2026', title: 'Day saves with groomers out, and removing points', items: [
@@ -34827,7 +34854,7 @@ function freshCard() {
   return `<article class="panel scard on">
     <canvas width="720" height="450" data-mt="${M.id}" aria-hidden="true"></canvas>
     <div class="sc-body"><div class="eyebrow"><i class="diff-dot" style="background:${M.dot}"></i><span id="mLevel">${esc(M.level)} mountain</span></div>
-      <h2 id="mName">${esc(M.name)}</h2><p>${esc(unitBlurb(M.blurb))}</p>
+      <h2 id="mName">${esc(M.name)}${sizeTag(M.size)}</h2><p>${esc(unitBlurb(M.blurb))}</p>
       <dl class="stats"><div><dt>Summit</dt><dd>${fmtFt(ft(M.summitH))}</dd></div><div><dt>Base</dt><dd>${fmtFt(ft(M.baseH))}</dd></div>
         <div><dt>Vertical</dt><dd>${fmtFt(ft(M.summitH) - ft(M.baseH))}</dd></div><div><dt>Area</dt><dd>${fmtAcres(Math.round(PN * PN * ACRES_PER_CELL))}${M.size ? `<small>up to ${fmtAcres(fullAcres(M.size))}</small>` : ''}</dd></div></dl>
       <div class="actions"><button class="btn" id="startBtn">Start building</button><button class="link goal-link" id="mGoals"><span class="stars">${starText(0, max)}</span> ${max} goals to earn</button></div>
@@ -34874,7 +34901,7 @@ function slotCard(r, active) {
     ${pic}
     <div class="sc-body">
       <div class="eyebrow"><i class="diff-dot" style="background:${M.dot}"></i><span>${esc(level)}</span></div>
-      <h2>${esc(r.name)}</h2>
+      <h2>${esc(r.name)}${sizeTag(M.size)}</h2>
       <p class="sc-when">${esc(r.when || sum.when || 'Not started yet')}${r.savedAt ? ` · <span>played ${ago(r.savedAt)}</span>` : ''}</p>${r.foreign ? '' : socialLine(r.id)}
       ${facts ? `<dl class="sc-facts">${facts}</dl>` : ''}
       <div class="actions">${play}${(live ? state.sandbox : sum.sandbox) ? '<span class="goal-link static">Sandbox · unlimited money</span>' : `${live ? '<button class="link goal-link" data-slot="goals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`}</div>
@@ -34912,7 +34939,7 @@ function heroCard(r, n) {
     : `${live ? '<button class="link goal-link" id="mGoals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`;
   return `<article class="panel hero">
     <div class="eyebrow"><i class="diff-dot" style="background:${M.dot}"></i><span ${live ? 'id="mLevel"' : ''}>${esc(level)}</span></div>
-    <h2 ${live ? 'id="mName"' : ''}>${esc(r.name)}</h2>
+    <h2 ${live ? 'id="mName"' : ''}>${esc(r.name)}${sizeTag(M.size)}</h2>
     <p class="sc-when">${esc(r.when || sum.when || 'Not started yet')}${r.savedAt ? ` · <span>played ${ago(r.savedAt)}</span>` : ''}</p>${r.foreign ? '' : socialLine(r.id)}
     ${warn ? `<span class="sc-badge${r.behind ? ' warn' : ''}">${esc(warn)}</span>` : ''}
     <div class="hero-row">${goals}${live && has ? lookPicker() : ''}</div>

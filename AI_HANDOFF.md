@@ -1163,6 +1163,10 @@ players since 4.3 (`CUSTOM_OFF`); 2 resorts on them in the last 14 days against 
   squares for sale, up to 1,619 acres). The usual squares price rule applies (+7.5% of base a square, linear): the last
   square costs about 12.7 times the first.
 - Camera: `VIEW_K = WN/224` scales the default zoom and the furthest out; `VIEW_Z` aims at the frame's middle (-6 on Standard).
+- Tag (Phil, Dec 13: "give larger custom mountains a special tag"): `sizeTag(z)`, a blue `.newtag.large`, on the title and
+  slot cards, the editor's list, a shared mountain's page, and the shared lists (`tagSizes` asks `shared_mountains` for
+  `size:doc->size` once per mountain; no database change). `frameOf(z)` gives any size's grid and frame, so `mapDef` reads a
+  map of another size for its card (`decodeHeights(h, nv)`, `sampleGridOf`) instead of falling back to Juniper.
 - New drafts store `h: ''` and `fresh: true`; the ground is made when the draft opens on a page of its size.
 - Scenario 295 covers: editor → Large draft, document and id, play, 156 squares, buying one and a lift on it, reload from the
   save alone, and opening a Large map from a Standard page. Related scenarios (editor, maps, sharing, visits, land, old
