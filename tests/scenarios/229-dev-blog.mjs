@@ -5,7 +5,7 @@ import { openGame, eq, assert } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url);
   const check = async () => { await g.ev(`(async () => { blogAt = 0; await checkBlog(); })()`); return g.ev(`[$('blogNew').hidden, $('blogNew').textContent, $('mBlog').classList.contains('isnew')]`); };
-  eq(await g.ev(`[!$('title').hidden, $('blogCard').getAttribute('href'), $('blogCard').offsetHeight > 20]`), [true, 'blog.html', true], 'a Dev blog card on the title screen');
+  eq(await g.ev(`[!$('title').hidden, $('blogCard').getAttribute('href'), $('blogCard').offsetHeight > 20]`), [true, 'blog.html', true], 'the Forum card on the title screen (a link to the blog without the game’s script)');
   eq(await check(), [false, 'New post', true], 'tagged New post before you read it');
 
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), p = await ctx.newPage(), errors = [];
@@ -81,7 +81,7 @@ export default async function ({ browser, url }) {
   eq(errors, [], 'no errors on the blog');
 
   // the menu item opens it too
-  eq(await g.ev(`$('mBlog').textContent`), 'Dev blog', 'Dev blog in the menu');
+  eq(await g.ev(`$('mBlog').textContent`), 'Forum and dev blog', 'the forum, with the blog, in the menu');
   eq(g.errors, [], 'no page errors');
   await ctx.close(); await g.page.close();
 }

@@ -10,7 +10,7 @@
   const uid = () => (sess() || {}).user?.id;
   window.__fakeSwitch = (id, email) => { const s = { user: mkUser(id, false, email) }; setSess(s); listeners.forEach((f) => f('SIGNED_IN', s)); };
   function query(table) {
-    const q = { filters: [], ins: [], op: 'select', cols: '*' };
+    const q = { filters: [], ins: [], op: 'select', cols: '*', ord: [], rng: null, lim: null };
     const run = () => {
       const d = db(), me = uid();
       // FAKE_OFFLINE: the connection is down, so every call fails as a real one would
@@ -110,6 +110,37 @@
         if (!c || !me || (d.users[me] || {}).anon || c.user_id === me) return { data: null, error: { code: '42501', message: 'row-level security' } };
         if (list.some((r) => r.comment_id === c.id && r.user_id === me)) return { data: null, error: { code: '23505', message: 'duplicate key' } };
         list.push({ comment_id: c.id, user_id: me, reason: q.obj.reason || null }); put(d); return { data: null, error: null };
+      }
+      // the forum (supabase/forum.sql): threads and replies that are up, for anyone (ordered, paged); written only through
+      // the forum_ functions; votes and reports are your own rows; reports once, never your own post. d.noForum: before it.
+      if (table.startsWith('forum_')) {
+        if (d.noForum) return { data: null, error: { code: '42P01', message: 'relation "public.' + table + '" does not exist' } };
+        const F = d.forum || (d.forum = { threads: [], replies: [], votes: [], reports: [] });
+        const pick = (rows) => { for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c])); return rows; };
+        const shape = (rows) => {
+          rows = rows.slice().sort((a, b) => { for (const [c, up] of q.ord) { const x = a[c], y = b[c]; if (x !== y) return (x < y ? -1 : 1) * (up ? 1 : -1); } return 0; });
+          if (q.rng) rows = rows.slice(q.rng[0], q.rng[1] + 1); else if (q.lim) rows = rows.slice(0, q.lim);
+          const cols = q.cols === '*' ? null : q.cols.split(',').map((c) => c.trim());
+          return rows.map((r) => (cols ? Object.fromEntries(cols.map((c) => [c, r[c] ?? null])) : { ...r }));
+        };
+        if (table === 'forum_threads' || table === 'forum_replies') {
+          if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table ' + table } };
+          const up = new Set(F.threads.filter((t) => !t.hidden).map((t) => t.id));
+          const rows = shape(pick(table === 'forum_threads' ? F.threads.filter((t) => !t.hidden) : F.replies.filter((r) => !r.hidden && up.has(r.thread_id))));
+          return { data: q.single ? rows[0] || null : rows, error: null };
+        }
+        if (!me) return { data: null, error: { code: '42501', message: 'permission denied for table ' + table } };
+        if (table === 'forum_votes') {
+          if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table forum_votes' } };
+          return { data: shape(pick(F.votes.filter((v) => v.user_id === me))), error: null };
+        }
+        if (q.op === 'select') return { data: shape(pick(F.reports.filter((r) => r.user_id === me))), error: null };
+        if (q.op !== 'insert') return { data: null, error: { code: '42501', message: 'permission denied for table forum_reports' } };
+        const o = q.obj, list = o.kind === 'thread' ? F.threads : o.kind === 'reply' ? F.replies : o.kind === 'blog' ? (d.blogComments || []) : [];
+        const x = list.find((r) => r.id === o.target && !r.hidden);
+        if (!x || x.user_id === me) return { data: null, error: { code: '42501', message: 'row-level security' } };
+        if (F.reports.some((r) => r.kind === o.kind && r.target === o.target && r.user_id === me)) return { data: null, error: { code: '23505', message: 'duplicate key' } };
+        F.reports.push({ kind: o.kind, target: o.target, user_id: me, reason: o.reason || null, created_at: new Date().toISOString() }); put(d); return { data: null, error: null };
       }
       // Resort of the day (supabase/rotd.sql): anyone reads; written only by rotd_today. d.noRotd: before that file is run.
       if (table === 'rotd') {
@@ -230,7 +261,8 @@
       return { data: q.single ? data[0] || null : data, error: null };
     };
     const b = {
-      select(c) { q.cols = c; return b; }, eq(c, v) { q.filters.push([c, v]); return b; }, in(c, v) { q.ins.push([c, v]); return b; }, is(c, v) { q.filters.push([c, v]); return b; }, order() { return b; }, limit() { return b; },
+      select(c) { q.cols = c; return b; }, eq(c, v) { q.filters.push([c, v]); return b; }, in(c, v) { q.ins.push([c, v]); return b; }, is(c, v) { q.filters.push([c, v]); return b; },
+      order(c, o) { q.ord.push([c, !(o && o.ascending === false)]); return b; }, limit(n) { q.lim = n; return b; }, range(a, z) { q.rng = [a, z]; return b; },
       maybeSingle() { q.single = true; return b; }, upsert(o) { q.op = 'upsert'; q.obj = o; return b; }, update(o) { q.op = 'update'; q.obj = o; return b; }, delete() { q.op = 'delete'; return b; },
       insert(o) { q.op = 'insert'; q.obj = o; return b; },
       then(res, rej) { return Promise.resolve(run()).then(res, rej); },
@@ -401,6 +433,79 @@
         if (!me) return { data: null, error: { code: '42501', message: 'sign_in_needed' } };
         if (!c || (c.user_id !== me && !boss)) return { data: false, error: null };
         c.hidden = true; put(d); return { data: true, error: null };
+      }
+      // the forum, as supabase/forum.sql (one word stands in for match_clean's list; the pace is checked for threads only)
+      if (/^(forum_|admin_forum)/.test(fn) && d.noForum) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
+      if (/^forum_|^admin_forum/.test(fn)) {
+        args = args || {};
+        const F = d.forum || (d.forum = { threads: [], replies: [], votes: [], reports: [] }), boss = ((sess() || {}).user || {}).email === 'phildbs@gmail.com';
+        const no = (code, message) => ({ data: null, error: { code, message } }), now = new Date().toISOString();
+        const tidy = (t, n) => String(t || '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, n);
+        const writer = () => { if (!me || (d.users[me] || {}).anon) return [null, no('42501', 'sign_in_needed')]; const n = ((d.profiles || {})[me] || {}).name; return n ? [n] : [null, no('22023', 'name_needed')]; };
+        if (/^admin_forum/.test(fn) && !boss) return no('42501', 'not allowed');
+        if (fn === 'forum_post') {
+          const [who, bad] = writer(); if (bad) return bad;
+          if (!['general', 'ideas', 'tips', 'bugs'].includes(args.pcat)) return no('22023', 'no_such_category');
+          const t = String(args.ptitle || '').replace(/\s+/g, ' ').trim().slice(0, 80), b = tidy(args.pbody, 2000);
+          if (t.length < 3) return no('22023', 'title_short');
+          if (!b) return no('22023', 'empty');
+          let rs = null;
+          if (args.presort) { rs = d.rows.find((r) => r.id === args.presort && r.public); if (!rs) return no('22023', 'not_found'); }
+          if (!boss && F.threads.some((x) => x.user_id === me && Date.now() - Date.parse(x.created_at) < 60000)) return no('P0001', 'slow_down');
+          if (!boss && /\bshit\b/i.test(t + ' ' + b)) return no('22023', 'not_friendly');
+          const row = { id: F.threads.reduce((a, x) => Math.max(a, x.id), 0) + 1, cat: args.pcat, user_id: me, name: who, dev: boss, title: t, body: b,
+            resort: rs ? rs.id : null, resort_name: rs ? (rs.summary || {}).name || 'A resort' : null, resort_mt: rs ? (rs.summary || {}).mt || null : null,
+            status: args.pcat === 'ideas' ? 'exploring' : null, status_note: null, idea: null, pinned: false, locked: false, hidden: false, votes: 0, replies: 0, last_at: now, created_at: now };
+          F.threads.push(row); put(d); return { data: row.id, error: null };
+        }
+        const th = F.threads.find((x) => x.id === +args.pthread && !x.hidden);
+        if (fn === 'forum_reply') {
+          const [who, bad] = writer(); if (bad) return bad;
+          if (!th) return no('22023', 'not_found');
+          if (th.locked && !boss) return no('42501', 'locked');
+          const b = tidy(args.pbody, 1000); if (!b) return no('22023', 'empty');
+          if (!boss && /\bshit\b/i.test(b)) return no('22023', 'not_friendly');
+          const row = { id: F.replies.reduce((a, x) => Math.max(a, x.id), 0) + 1, thread_id: th.id, user_id: me, name: who, dev: boss, body: b, hidden: false, created_at: now };
+          F.replies.push(row); th.replies++; th.last_at = now; put(d); return { data: row.id, error: null };
+        }
+        if (fn === 'forum_vote') {
+          if (!me) return no('42501', 'sign_in_needed');
+          if (!th) return no('22023', 'not_found');
+          if (th.user_id === me) return no('42501', 'own_post');
+          const has = F.votes.some((v) => v.thread_id === th.id && v.user_id === me);
+          if (args.pon && !has) { F.votes.push({ thread_id: th.id, user_id: me }); th.votes++; }
+          if (!args.pon && has) { F.votes = F.votes.filter((v) => !(v.thread_id === th.id && v.user_id === me)); th.votes = Math.max(0, th.votes - 1); }
+          put(d); return { data: th.votes, error: null };
+        }
+        if (fn === 'forum_delete') {
+          if (!me) return no('42501', 'sign_in_needed');
+          const list = args.pkind === 'thread' ? F.threads : F.replies, x = list.find((r) => r.id === args.pid && !r.hidden);
+          if (!x) return { data: false, error: null };
+          if (x.user_id !== me && !boss) return no('42501', 'not_yours');
+          x.hidden = true;
+          if (args.pkind === 'reply') { const t = F.threads.find((y) => y.id === x.thread_id); if (t) t.replies = Math.max(0, t.replies - 1); }
+          put(d); return { data: true, error: null };
+        }
+        if (fn === 'forum_mod') {
+          if (!boss) return no('42501', 'not_allowed');
+          const t = F.threads.find((x) => x.id === args.pid); if (!t) return no('22023', 'not_found');
+          const p = args.pset || {};
+          for (const k of ['pinned', 'locked', 'hidden', 'cat']) if (k in p) t[k] = p[k];
+          if ('status' in p) t.status = p.status || null;
+          if ('note' in p) t.status_note = String(p.note || '').trim().slice(0, 80) || null;
+          put(d); return { data: { ...t }, error: null };
+        }
+        if (fn === 'admin_forum_reports') {
+          const by = new Map();
+          for (const r of F.reports) {
+            const list = r.kind === 'thread' ? F.threads : r.kind === 'reply' ? F.replies : (d.blogComments || []), x = list.find((y) => y.id === r.target && !y.hidden); if (!x) continue;
+            const k = r.kind + ':' + r.target, t = r.kind === 'thread' ? x : r.kind === 'reply' ? F.threads.find((y) => y.id === x.thread_id) : null;
+            const o = by.get(k) || { kind: r.kind, target: r.target, reports: 0, reasons: [], name: x.name, body: x.body, created_at: x.created_at, thread_id: t ? t.id : null, thread_title: t ? t.title : null, post: x.post || null };
+            o.reports++; if (r.reason) o.reasons.push(r.reason); by.set(k, o);
+          }
+          return { data: [...by.values()].sort((a, b) => b.reports - a.reports), error: null };
+        }
+        if (fn === 'admin_forum_keep') { const n = F.reports.length; F.reports = F.reports.filter((r) => !(r.kind === args.pkind && r.target === args.ptarget)); put(d); return { data: n - F.reports.length, error: null }; }
       }
       if (fn === 'roadmap_tally') {
         const out = {}; for (const r of d.votes || []) { const t = out[r.idea] || (out[r.idea] = { up: 0, down: 0 }); if (r.vote === 1) t.up++; else t.down++; }

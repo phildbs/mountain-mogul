@@ -1,0 +1,162 @@
+// The forum (4.48, Phil, Dec 13): threads in four categories plus the Dev blog's posts, from the title card and the
+// menu. Guests read, vote and report; named players start threads (with one of their public resorts) and reply; Phil
+// pins, locks, sets a status and works through reports. A thread's link opens it, and a visit from a thread comes back
+// to it. Before forum.sql is run, the Dev blog still shows.
+import { openGame, eq, assert } from '../harness.mjs';
+const db = (g) => g.ev(`JSON.parse(localStorage.getItem('FAKE_DB'))`);
+const until = (g, code) => g.page.waitForFunction((c) => window.__dbg(c), code, { timeout: 15000 });
+const body = (g) => g.ev(`$('forum').hidden ? '' : $('fBody').innerText.replace(/\\s+/g, ' ')`);
+const rows = (g) => g.ev(`[...$('fBody').querySelectorAll('.f-row b')].map((b) => b.textContent)`);
+const toastText = (g) => g.ev(`$('toast').textContent`);
+const fsel = (f, v) => `#fBody [data-f=${f}]${v != null ? `[data-v="${v}"]` : ''}`;
+export default async function ({ browser, url }) {
+  const day = (n) => new Date(Date.now() - n * 864e5).toISOString();
+  const seed = `(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{"rows":[],"users":{}}');
+    d.rows.push({ id: 'r-sam', owner: 'user-A', public: true, updated_at: '${day(0)}', summary: { name: 'Sam Peak', season: 2, bestGuests: 800, lifts: 4, trails: 9, mt: 'juniper', creator: 'Sam' } });
+    d.rows.push({ id: 'r-kim', owner: 'kim', public: true, updated_at: '${day(0)}', summary: { name: 'Kim Bowl', season: 3, bestGuests: 900, lifts: 5, trails: 12, mt: 'maple', creator: 'Kim' } });
+    d.profiles = { 'user-A': { name: 'Sam', public: true }, kim: { name: 'Kim', public: true }, 'u-phil': { name: 'Phil', public: true } };
+    const T = [], H = Date.parse('Nov 16, 2026'); // the older blog post's date: four old threads are older still
+    for (let i = 1; i <= 24; i++) T.push({ id: i, cat: i % 2 ? 'general' : 'tips', user_id: 'kim', name: 'Kim', dev: false, title: 'Old thread ' + i, body: 'Words ' + i, resort: null, resort_name: null, resort_mt: null,
+      status: null, status_note: null, pinned: false, locked: false, hidden: false, votes: 0, replies: 0, last_at: new Date(H + (i - 4.5) * 3600e3).toISOString(), created_at: '${day(30)}' });
+    T.push({ id: 25, cat: 'ideas', user_id: 'u-phil', name: 'Phil', dev: true, title: 'Freeride bowl', body: 'Mark out an ungroomed bowl.\\n\\nFrom the old roadmap.', resort: null, resort_name: null, resort_mt: null,
+      status: 'exploring', status_note: null, idea: 'freeride-bowl', pinned: false, locked: false, hidden: false, votes: 67, replies: 1, last_at: '${day(1)}', created_at: '${day(20)}' });
+    T.push({ id: 26, cat: 'ideas', user_id: 'kim', name: 'Kim', dev: false, title: 'Night races', body: 'Races under the lights', resort: null, resort_name: null, resort_mt: null,
+      status: 'exploring', status_note: null, pinned: false, locked: false, hidden: false, votes: 3, replies: 0, last_at: '${day(2)}', created_at: '${day(2)}' });
+    d.forum = { threads: T, replies: [{ id: 1, thread_id: 25, user_id: 'kim', name: 'Kim', dev: false, body: 'Yes please!', hidden: false, created_at: '${day(1)}' }], votes: [], reports: [] };
+    d.blogComments = [{ id: 1, post: 'happy-december', user_id: 'kim', name: 'Kim', body: 'Campaign mode!', dev: false, hidden: false, created_at: '${day(9)}' }];
+    localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`;
+
+  // A guest on the title screen: the Forum card says there's something new
+  const g = await openGame(browser, url);
+  await g.ev(seed);
+  await until(g, `CLOUD.ready`);
+  await g.ev(`(async () => { blogAt = 0; await checkBlog(); })()`);
+  eq(await g.ev(`[$('blogNew').hidden, $('blogCard').querySelector('b').textContent]`), [false, 'Forum'], 'the Forum card is tagged new');
+  await g.click('#blogCard');
+  await until(g, `FORUM && FORUM.list`);
+  eq(await g.ev(`$('blogNew').hidden`), true, 'opening it clears the tag');
+  let r = await rows(g);
+  eq(r.slice(0, 3), ['Freeride bowl', 'Night races', 'Happy December!'], 'Latest: newest activity first, the blog’s posts mixed in by date');
+  eq(r.length, 21, 'a page of 20 threads, plus the blog post from its dates');
+  assert(await g.ev(`!!$('fBody').querySelector('[data-f=more]')`), 'Show more');
+  await g.click(fsel('more')); await until(g, `!$('fBody').querySelector('[data-f=more]')`);
+  r = await rows(g);
+  eq([r.length, r[23], r[r.length - 1]], [28, 'Hello players!', 'Old thread 1'], 'the rest, with the older blog post in its place');
+  assert(/💡 Feature requests.*Exploring/.test(await body(g)), 'the category and status show under All');
+
+  // Feature requests: Top first; vote as a guest
+  await g.click(fsel('cat', 'ideas')); await until(g, `FORUM.cat === 'ideas' && FORUM.list`);
+  eq([await rows(g), await g.ev(`FORUM.sort`)], [['Freeride bowl', 'Night races'], 'top'], 'feature requests, most wanted first');
+  await g.click(fsel('open', '25')); await until(g, `FORUM.thread && FORUM.replies`);
+  let b = await body(g);
+  assert(/Freeride bowl.*Phil Developer.*Mark out an ungroomed bowl\. From the old roadmap\./i.test(b) && /1 reply.*Kim.*Yes please!/.test(b), `the thread and its replies (${b})`);
+  assert(/Sign in on the title screen to reply/.test(b), 'a guest is told how to reply');
+  await g.click(fsel('vote')); await until(g, `FORUM.votes.has(25)`);
+  eq(await g.ev(`$('fBody').querySelector('[data-f=vote]').textContent`), '👍 I’d use this · 68', 'a guest votes');
+  await g.click(fsel('vote')); await until(g, `!FORUM.votes.has(25)`);
+  eq(await g.ev(`$('fBody').querySelector('[data-f=vote]').textContent`), '👍 I’d use this · 67', 'and takes it back');
+  await g.click(fsel('rep')); await g.click(fsel('repYes')); await until(g, `FORUM.reported.size === 1`);
+  eq((await db(g)).forum.reports.map((x) => [x.kind, x.target]), [['thread', 25]], 'a guest reports a thread');
+
+  // the Dev blog: Phil's words, its comments as replies
+  await g.click(fsel('back')); await g.click(fsel('cat', 'blog')); await until(g, `FORUM.cat === 'blog' && FORUM.list`);
+  eq(await rows(g), ['Happy December!', 'Hello players!'], 'the Dev blog’s posts');
+  assert(!(await g.ev(`!!$('fBody').querySelector('[data-f=new]')`)), 'no New thread on the blog');
+  await g.click(fsel('open', 'blog-happy-december')); await until(g, `FORUM.thread && FORUM.replies`);
+  b = await body(g);
+  assert(/Happy December, everybody!/.test(b) && /Kim.*Campaign mode!/.test(b) && /React on the blog/.test(b), `the post and its comments (${b.slice(0, 300)})`);
+
+  // a named player: a new tip with their resort, then a reply
+  await g.ev(`__fakeSwitch('user-A', 'a@example.com')`); await g.ev('location.reload()').catch(() => {}); await g.reloaded();
+  await until(g, `CLOUD.ready && CLOUD.profile`);
+  await g.ev(`CLOUD.own = [{ id: 'r-sam', name: 'Sam Peak', mt: 'juniper', public: true }]`);
+  await g.click('#blogCard'); await until(g, `FORUM && FORUM.list`);
+  await g.click(fsel('cat', 'tips')); await until(g, `FORUM.cat === 'tips' && FORUM.list`);
+  await g.click(fsel('new'));
+  eq(await g.ev(`$('fBody').querySelector('[data-f=ncat]').value`), 'tips', 'a new thread starts in the category you were in');
+  await g.click(fsel('post')); await g.wait(100);
+  assert(/title of a few words/.test(await toastText(g)), 'a title is needed');
+  await g.page.fill('#fBody [data-f=ntitle]', 'Two chairs side by side');
+  await g.page.fill('#fBody [data-f=nbody]', 'Build a second chair  next to the first.\n\n\n\nLines halve.');
+  await g.page.selectOption('#fBody [data-f=nresort]', 'r-sam');
+  await g.click(fsel('post')); await until(g, `FORUM.view === 'thread' && FORUM.thread && FORUM.thread.id === 27`);
+  b = await body(g);
+  assert(/Two chairs side by side.*Sam.*Build a second chair next to the first\. Lines halve\./.test(b) && /Resort Sam Peak Visit/i.test(b), `posted, tidied, with the resort (${b})`);
+  assert(!(await g.ev(`!!$('fBody').querySelector('[data-f=vote]')`)) && !(await g.ev(`!!$('fBody').querySelector('[data-f=rep]')`)), 'no vote or report on your own');
+  await g.page.fill('#fBody textarea[data-f=reply]', 'Worked for me.');
+  await g.click(fsel('send')); await until(g, `FORUM.replies && FORUM.replies.length === 1`);
+  assert(/1 reply.*Sam Started it.*Worked for me\./i.test(await body(g)), 'a reply, marked as from the thread’s starter');
+  await g.click(fsel('back')); await until(g, `FORUM.view === 'list' && FORUM.list`);
+  eq((await rows(g))[0], 'Two chairs side by side', 'the new thread is first in Tips');
+  await g.click(fsel('new')); await g.page.fill('#fBody [data-f=ntitle]', 'Another one'); await g.page.fill('#fBody [data-f=nbody]', 'x');
+  await g.click(fsel('post')); await g.wait(200);
+  assert(/Slow down/.test(await toastText(g)), 'one thread a minute');
+  await g.click(fsel('back'));
+
+  // bug reports point to private feedback
+  await g.click(fsel('cat', 'bugs')); await until(g, `FORUM.cat === 'bugs' && FORUM.list`);
+  assert(/Send it privately/.test(await body(g)), 'bug reports offer private feedback');
+  await g.click(fsel('feedback'));
+  eq(await g.ev(`[$('forum').hidden, $('feedbackBox').hidden]`), [true, false], 'which opens Feedback');
+  await g.ev(`$('feedbackBox').hidden = true`);
+
+  // a thread's link opens it; Visit goes to the resort, and Back to the forum comes back
+  await g.page.goto(url + '?thread=27'); await until(g, `CLOUD.ready && FORUM && FORUM.thread && FORUM.thread.id === 27`);
+  assert(/Two chairs side by side/.test(await body(g)), 'the link opened the thread');
+  eq(await g.ev(`location.search`), '', 'and is tidied from the address');
+  await g.ev(`(async () => { const d = JSON.parse(localStorage.getItem('FAKE_DB')), k = d.rows.find((r) => r.id === 'r-kim');
+    k.save = saveData(false); k.summary.mt = 'juniper'; const t = d.forum.threads.find((x) => x.id === 27); Object.assign(t, { resort: 'r-kim', resort_name: 'Kim Bowl', resort_mt: 'juniper' });
+    localStorage.setItem('FAKE_DB', JSON.stringify(d)); CLOUD.boardAt = 0; await loadBoard(true); await forumOpen('27'); })()`);
+  await g.click(fsel('visit')); await until(g, `visiting && visiting.id === 'r-kim'`);
+  eq(await g.ev(`[$('visitHome').textContent, $('forum').hidden]`), ['Back to the forum', true], 'visiting, with the way back');
+  await g.click('#visitHome'); await until(g, `!visiting && FORUM && FORUM.thread && FORUM.thread.id === 27`);
+  assert(/Two chairs side by side/.test(await body(g)), 'back on the thread');
+  // from a resort on another mountain the page reloads: the thread is kept for the title screen
+  await g.ev(`sessionStorage.setItem('mm.forumBack', '25')`); await g.ev('location.reload()').catch(() => {}); await g.reloaded();
+  await until(g, `CLOUD.ready && FORUM && FORUM.thread && FORUM.thread.id === 25`);
+  eq(await g.ev(`sessionStorage.getItem('mm.forumBack')`), null, 'back on the thread after a reload, once');
+  await g.ev(`closeForum()`);
+
+  // Phil: owner tools and the reports queue
+  await g.ev(`__fakeSwitch('u-phil', 'phildbs@gmail.com')`); await g.ev('location.reload()').catch(() => {}); await g.reloaded();
+  await until(g, `CLOUD.ready && CLOUD.profile`);
+  await g.ev(`openForum({ thread: '26' })`); await until(g, `FORUM.thread && FORUM.thread.id === 26`);
+  await g.page.selectOption('#fBody [data-f=modstatus]', 'planned'); await until(g, `FORUM.thread.status === 'planned'`);
+  await g.page.fill('#fBody [data-f=modnote]', 'Next month'); await g.click(fsel('modnoteSave')); await until(g, `FORUM.thread.status_note === 'Next month'`);
+  await g.click(`#fBody [data-f=mod][data-k=pinned]`); await until(g, `FORUM.thread.pinned`);
+  await g.click(`#fBody [data-f=mod][data-k=locked]`); await until(g, `FORUM.thread.locked`);
+  assert(/📌 Pinned.*Planned · Next month.*🔒 Locked/.test(await body(g)), 'pinned, planned with a note, locked');
+  await g.click(fsel('back')); await until(g, `FORUM.view === 'list' && FORUM.list`);
+  eq((await rows(g))[0], 'Night races', 'a pinned thread comes first');
+  await g.click(fsel('cat', 'reports')); await until(g, `FORUM.reports`);
+  assert(/Phil.*1 report.*Freeride bowl/i.test(await body(g)), `the reported thread is in the queue (${await body(g)})`);
+  await g.click(fsel('qkeep')); await until(g, `FORUM.reports && FORUM.reports.length === 0`);
+  assert(/No reports waiting/.test(await body(g)), 'kept: the queue is empty');
+  eq((await db(g)).forum.reports.length, 0, 'and its report is cleared');
+
+  // others can't reply to a locked thread
+  await g.ev(`__fakeSwitch('user-A', 'a@example.com')`); await g.ev('location.reload()').catch(() => {}); await g.reloaded();
+  await until(g, `CLOUD.ready && CLOUD.profile`);
+  await g.ev(`openForum({ thread: '26' })`); await until(g, `FORUM.thread && FORUM.thread.id === 26`);
+  assert(/This thread is locked/.test(await body(g)) && !(await g.ev(`!!$('fBody').querySelector('textarea')`)), 'locked: no reply box');
+  assert(!(await g.ev(`!!$('fBody').querySelector('.f-mod')`)), 'no owner tools for players');
+
+  // on a phone: the whole screen, nothing wider than it
+  const p = await openGame(browser, url, { width: 390, height: 800, hasTouch: true });
+  await p.ev(seed); await until(p, `CLOUD.ready`);
+  await p.ev(`openForum()`); await until(p, `FORUM && FORUM.list`);
+  eq(await p.ev(`(() => { const r = document.querySelector('#forum .fmodal').getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), $('fBody').scrollWidth <= $('fBody').clientWidth]; })()`), [390, 800, true], 'full screen on a phone');
+  await p.click(fsel('open', '25')); await until(p, `FORUM.thread && FORUM.replies`);
+  eq(await p.ev(`$('fBody').scrollWidth <= $('fBody').clientWidth`), true, 'a thread fits too');
+
+  // before forum.sql: the Dev blog still shows
+  await p.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.noForum = true; localStorage.setItem('FAKE_DB', JSON.stringify(d)); closeForum(); })()`);
+  await p.ev(`openForum()`); await until(p, `FORUM && FORUM.list`);
+  eq(await rows(p), ['Happy December!', 'Hello players!'], 'only the blog’s posts');
+  await p.click(fsel('cat', 'general')); await until(p, `FORUM.cat === 'general' && FORUM.list`);
+  assert(/isn’t open yet/.test(await body(p)), 'and the forum says it isn’t open yet');
+
+  eq(g.errors, [], 'no page errors');
+  eq(p.errors, [], 'no page errors on the phone');
+  await g.page.close(); await p.page.close();
+}
