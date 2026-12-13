@@ -2218,7 +2218,8 @@ window.mmBootTrouble = function (why) {
       ? 'Your browser couldn’t start the 3D view. This usually follows a graphics crash: the browser pauses 3D for a little while.'
       : 'This is taking longer than it should.') + '</p>'
     + '<p class="small">If it keeps happening, close the browser completely (swipe it away) and open the game again.' + (low ? '' : ' Low graphics is lighter on older phones.') + '</p>'
-    + '<div class="row"><button type="button" id="bootRetry">Try again</button>' + (low ? '' : '<button type="button" id="bootLow">Low graphics</button>') + '</div>';
+    + '<div class="row"><button type="button" id="bootRetry">Try again</button>' + (low ? '' : '<button type="button" id="bootLow">Low graphics</button>') + '</div>'
+    + '<p class="small">Meanwhile, <a href="guide.html">the player’s guide</a> works without 3D.</p>';
   L.appendChild(box);
   document.getElementById('bootRetry').onclick = function () { location.reload(); };
   var lb = document.getElementById('bootLow');
@@ -4269,7 +4270,7 @@ function saveNow() {
   if (visiting || simulating || !saveKey() || !onThisMountain()) return; // someone else's resort is on screen; never overwrite your own save
   if (tabBehind()) { showBehind(); return; } // another tab saved this resort since: never put the older one back
   if (state.started && state.phase !== 'open') refreshResortPhoto();
-  let stored = false;
+  let stored = false, broke = null;
   try {
     const text = JSON.stringify(saveData(true));
     lastSaveLen = text.length;
@@ -4279,7 +4280,12 @@ function saveNow() {
     if (!stored && state.phase === 'open') { stored = storeSet(saveKey(), JSON.stringify(saveData(false))); }
     if (!stored) storeFull(text.length);
     if (stored) noteOpened();
-  } catch (e) { /* ignore */ }
+  } catch (e) { broke = e; } // the save couldn't be made at all: a fault in the game, not the browser's storage
+  if (broke) {
+    noteError(`A save couldn’t be made: ${broke && broke.message || broke}`, broke && broke.stack, { phase: state.phase, day: state.day });
+    if (!saveBrokeWarned) { saveBrokeWarned = true; toast('The game couldn’t save just now because of a problem on our side, not your browser’s storage. Your last save is safe, and the details were sent to the developer. Keep playing: it tries again as you go.', true); }
+    return; // nothing new to list: the slot keeps the last save that went in
+  }
   const s = !practice && activeSlot();
   // localAt: when this device's copy was last written. Only a write that went in counts: a full browser used to leave
   // an old copy here while the list said "saved just now", and the old copy was later loaded and sent online over the
@@ -4287,7 +4293,7 @@ function saveNow() {
   if (s) { const sum = summaryDoc(); Object.assign(s, { name: state.resortName, when: sum.when, stars: starsOf(), savedAt: Date.now(), sum }); if (stored) s.localAt = Date.now(); if (CLOUD.uid && !CLOUD.guest && !s.pendSince) s.pendSince = Date.now(); writeSlots(); warnBehind(s); }
   if (s && !stored && !storeWarned) { storeWarned = true; toast(CLOUD.uid && !CLOUD.guest ? 'This browser’s storage is full, so your progress is only saved online (after each day). Delete a mountain you no longer play, or clear this site’s other data, to keep a copy here too.' : 'This browser’s storage is full, so your latest progress can’t be saved on this device. Sign in to keep it safe online, or delete a mountain you no longer play.', true); }
 }
-let storeWarned = false;
+let storeWarned = false, saveBrokeWarned = false;
 // pendSince (on a slot): when this device first saved progress that hasn't gone online since (cleared by an upload or a
 // download). Uploads go every few minutes between days, so progress waiting over an hour means they're failing, whatever
 // the reason: the player is told, and the mountain's card says so (Elk Basin played a week unsaved online, Nov 23).
@@ -4865,7 +4871,7 @@ function updateCash(flash) {
     box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash');
   }
 }
-let toastTimer = 0;
+let toastTimer = 0, toastFade = 0;
 let warnUntil = 0; // a warning stays up until then; routine messages don't replace it
 // A short message at the bottom. `act` ({ label, fn }) adds a button that takes the player straight there.
 function toast(msg, bad, act) {
@@ -4886,8 +4892,8 @@ function toast(msg, bad, act) {
   // Longer messages stay up longer; warnings longest.
   const ms = Math.min(7000, 2600 + msg.length * 25) + (bad ? 1000 : 0);
   if (bad) warnUntil = now + ms;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.style.opacity = '0'; setTimeout(() => { t.hidden = true; }, 260); }, ms);
+  clearTimeout(toastTimer); clearTimeout(toastFade); // (the last message's fade mustn't hide this one)
+  toastTimer = setTimeout(() => { t.style.opacity = '0'; toastFade = setTimeout(() => { t.hidden = true; }, 260); }, ms);
 }
 
 function setTool(tool) {
@@ -29620,7 +29626,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === '4') leaveDraft(openLandscape);
   else if (k === '5') leaveDraft(() => setTool('bld'));
   else if (k === '6') leaveDraft(() => openRoads());
-  else if (k === 'b') { state.landMode = 'doze'; openLandscape(); }
+  else if (k === 'b') leaveDraft(() => { state.landMode = 'doze'; openLandscape(); }); // (asks first about a drawn trail or lift, as 1 to 6 do)
   else if (k === 'r' && draft.kind === 'bld') setDraftDegrees(draft.rot * 90 + 90);
   else if (k === 'backspace' && draft.kind) { e.preventDefault(); draftUndo(); }
   else if (k === 'enter' && draft.kind) buildDraft();
@@ -30255,6 +30261,14 @@ async function cloudSave(manual, forReferral = false) {
   }
   CLOUD.uploading = false;
   refreshCommunity();
+}
+// Public or private, online at once: the full save waits for the day's end (cloudSave), but this mustn't. False when it
+// couldn't go (offline, signed out): the next full save carries it.
+async function cloudVisibility() {
+  const slot = activeSlot();
+  if (NO_SAVE || !CLOUD.ready || !CLOUD.uid || visiting || practice || !slot || (slot.owner && slot.owner !== CLOUD.uid) || !onThisMountain()) return false;
+  const { error } = await CLOUD.sb.from('mountains').update({ public: listed() }).eq('id', slot.id).then((r) => r, (e) => ({ error: e }));
+  return !error;
 }
 // The owner can open any resort read-only (see the privacy page); everyone else only sees public ones.
 const isOwner = () => !CLOUD.guest && (CLOUD.email || '').toLowerCase() === OWNER_EMAIL;
@@ -31071,7 +31085,7 @@ async function visitFromLink(id) {
 async function shareResort() {
   if (REFERRAL_PREVIEW) { openReferralPreview(); return; }
   if (!CLOUD.ready) { toast('Can’t reach the server right now, so there’s no link to share.', true); return; }
-  if (CLOUD.guest) { toast('Sign in on the title screen to share your resort. Guest resorts stay private.', true); return; }
+  if (CLOUD.guest) { toast(`Sign in on the title screen to get a link to share. ${isPublic() ? 'Your resort still shows on the leaderboards and in Explore resorts; turn off Public resort in Profile and settings to hide it.' : 'Your resort is private, so only you can see it.'}`, true); return; }
   if (!isPublic()) { toast('Your resort is private. Make it public in Profile and settings to share it.', true); return; }
   if (!slots.active || state.devRun) { toast('This resort can’t be shared.', true); return; }
   CLOUD.lastUp = 0;
@@ -32866,7 +32880,8 @@ $('cmProfile').onsubmit = (e) => {
   saveNow();
   CLOUD.lastUp = 0;
   cloudSave(false);
-  toast(wasPublic && !isPublic() ? 'Your resort is now private.' : !wasPublic && isPublic() ? 'Your resort is now public.' : 'Resort saved');
+  if (wasPublic === isPublic()) toast('Resort saved');
+  else cloudVisibility().then((ok) => toast(ok ? `Your resort is now ${isPublic() ? 'public' : 'private'}.` : `Saved here. Your resort goes ${isPublic() ? 'public' : 'private'} online as soon as the game can reach the server.`, !ok));
   fillProfile();
   if (!state.started) refreshTitle();
   refreshCommunity();
@@ -32967,6 +32982,15 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.47.2', date: 'Dec 13, 2026', title: 'Fixes from a game audit', small: true, items: [
+    'When the game can’t save because of a problem on our side, it now says so, and sends us the details, instead of telling you your browser’s storage is full.',
+    'Pressing B for Bulldoze with a trail or lift drawn but not built now asks first, like the other tool keys, instead of throwing the drawing away.',
+    'Making your resort private (or public) during an open day now takes effect online straight away. The message only says it’s done once it is.',
+    'A warning that arrives just as another message fades out no longer disappears with it.',
+    'Share now says correctly that a guest’s resort shows on the leaderboards unless it’s made private.',
+    'The welcome on a new resort is no longer used up by a quick first click before it appears.',
+    'If the 3D view can’t start, that screen links to the player’s guide. The guide lists the mountain editor in its contents and puts the first day’s steps first.',
+  ] },
   { v: '4.47.1', date: 'Dec 13, 2026', title: 'Picking a map size', small: true, items: [
     'Opening the mountain editor from the game now asks first: keep shaping your last mountain, or start a new one. A new one starts with its size, Standard or Large, as two clear buttons.',
     'Start over in the editor is now Start this one over, since it takes the mountain you have open back to how it began, at its size. To start another, use My mountains.',
@@ -35363,8 +35387,7 @@ function startGame(camFrom) {
   if (state.bankrupt && !visiting) showGameOver();
   if (MOUNTAIN.scn && !practice && !visiting && !state.scnSeen && !EDITOR && !LOOK) { state.scnSeen = true; scheduleSave(); setTimeout(scnIntro, 600); }
   if (!practice && !visiting && !state.welcomed && preOpening() && !world.lifts.length) {
-    state.welcomed = true; scheduleSave();
-    setTimeout(() => { if (tipsOn && state.started && !selected && state.tool === 'explore') select({ kind: 'advice', obj: 'welcome' }); }, 1700);
+    setTimeout(() => { if (tipsOn && state.started && !state.welcomed && !selected && state.tool === 'explore') { select({ kind: 'advice', obj: 'welcome' }); state.welcomed = true; scheduleSave(); } }, 1700); // seen once it shows: a quick first click mustn't use it up
   }
   refreshTips();
 }

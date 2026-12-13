@@ -10,12 +10,15 @@ and keep thousands of skiers happy through a full winter of weather.
 - `index.html` is the whole game (three.js for the 3D mountain).
 - `vendor/` holds the libraries it loads: three.js r128 and supabase-js 2.110.0.
 - Online features (accounts, cloud saves, leaderboards, visiting other resorts) use
-  [Supabase](https://supabase.com). `supabase/schema.sql` creates the one table they need.
+  [Supabase](https://supabase.com). `supabase/schema.sql` creates the saves table; each later online feature
+  (comments, shared mountains, invitations, stats and more) has its own file in `supabase/`, run after it. Files
+  starting `match` belong to King of the Mountain, retired on Nov 30, 2026; its tables are kept as a record.
 - The page is served by GitHub Pages straight from the `main` branch.
 
 ## Setting up Supabase (one time)
 
-1. SQL Editor → New query → paste `supabase/schema.sql` → Run.
+1. SQL Editor → New query → paste `supabase/schema.sql` → Run. Then run the other files in `supabase/` that the
+   features you want need (the live project already has them all).
 2. Authentication → Sign In / Providers → turn on **Allow anonymous sign-ins**
    (players start as guests, no sign-up needed). Email should already be on.
 3. Authentication → URL Configuration → set **Site URL** to

@@ -574,6 +574,7 @@ One row per active branch, so nobody edits the same thing at once. Remove the ro
 
 | Branch | Who | What | Started |
 |---|---|---|---|
+| `claude/practical-mccarthy-117fpm` | Claude | **4.47.2 Fixes from a game audit (Phil, Dec 13: "make the 4.47.2 fixes you agree with").** Waiting for Phil's "Publish". See the Dec 13 audit note. | Dec 13 |
 | `claude/practical-mccarthy-117fpm` | Claude | **Large custom mountains (Phil, Dec 13: "I would prefer new mountain sizes rather than existing", then agreed: Large first, today's starting square with more land to buy, Large allowed on phones).** 4.47.0 Large mountains in the editor, with a Large tag (Phil: "give larger custom mountains a special tag"). Published Dec 13 on Phil's "Publish when green" (all six groups green on 6e02972). 4.47.1 Picking a map size (the editor asks first; size as two buttons): published Dec 13 on Phil's "Publish" (all six groups green on e0b511b; the first run caught scenario 214 expecting the old first screen, updated). Recipe mountains are off for players (`CUSTOM_OFF`), so the size lives in the editor's map documents. See the Dec 13 Large maps note. | Dec 13 |
 | `claude/practical-mccarthy-117fpm` | Claude | **4.46.0 Day saves with groomers out, and removing points (Phil, Dec 13: "fix the save crash. And work on the worth fixing for this release"). Published Dec 13 on Phil's "Publish when the tests return green" (all six groups green on 9bcc701).** See the Dec 13 note. | Dec 13 |
 | `claude/upbeat-hawking-9h99o8` | Claude | **4.45.2 Resort pictures on shared mountains (Phil, Dec 11: "I don't see resort pictures when browsing custom mountains"). Published Dec 11 on Phil's "Publish" (scenarios 214 and 224 passed; quick-fix tier).** `smResorts` never called `rpicWatch`, so its cards stayed blank; now it does, and `rpicOr` falls back to the shared mountain's picture (`MB_PICS`) for resorts with no photo. Scenario 214 checks both (fails without the fix). (Claude, Dec 11) | Dec 11 |
@@ -1144,6 +1145,23 @@ memory do, and trees are most of it. The bench resort's own lot turned 5,768 car
 busy day. A real version needs: the size read before `WN` (from the boot mountain), a size digit on the custom recipe
 (11 digits today, so old codes stay standard), parcel rings scaled to `PN` (`buildParcels` assumes 5 a side), terrain spread
 over the buyable land, and cheaper distant trees before the biggest size. Hand-made maps (`MOUNTAIN.doc`) stay standard at first.
+
+### 2026-12-13 · Claude · 4.47.2 Fixes from an outside audit (GPT Astra's PDF, on 4.47.0)
+
+Checked every concrete claim against the code; the confirmed ones are fixed, scenario 296 covers them.
+- `saveNow`: an exception building the save (`saveData`, `JSON.stringify`) used to be swallowed and then reported as
+  "storage is full". Now `noteError('A save couldn’t be made: …')`, one honest toast (`saveBrokeWarned`), and the slot
+  keeps its last save. The 4.46 groomer crash went through exactly this path unreported. (Real "didn’t fit" errors: 0 in 30 days.)
+- B (Bulldoze) goes through `leaveDraft` like 1 to 6. `toast` cancels the last message's fade timer (`toastFade`).
+- Going public or private: `cloudVisibility()` updates only `mountains.public` straight away (the full save still waits
+  for the day's end); the toast says "now private" only once it went, else that it goes when the server is reachable.
+  (Updating `public` alone fires no save triggers. The fake now has `update`.)
+- Share as a guest no longer says guest resorts stay private (they're public by default, on the boards as Guest).
+- The welcome is marked seen when it shows, not before its 1.7 s wait. Boot recovery links the guide.
+- Guide: editor in the contents, first-day steps before units and files, "all four themes". README: the database is
+  more than one file. Privacy: King of the Mountain's "who can play" in the past tense.
+- Not taken: the orange contrast (3.81 vs 4.5: Phil's call on the look), keyboard-only placement, splitting the file,
+  bundle work, a guest-story first day (worth testing with data first), like-reward rebalance (measure first).
 
 ### 2026-12-13 · Claude · 4.47.0 Large maps (published Dec 13)
 

@@ -203,6 +203,10 @@
         for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v);
         return { data: rows, error: null };
       }
+      if (q.op === 'update') { // your own rows only, like the "update own" policy
+        for (const r of d.rows.filter((x) => x.owner === me && q.filters.every(([c, v]) => x[c] === v))) Object.assign(r, q.obj);
+        put(d); return { data: null, error: null };
+      }
       if (q.op === 'upsert') {
         const o = { ...q.obj, summary: { ...(q.obj.summary || {}), guest: !!(d.users[me] || {}).anon } }, ex = d.rows.find((r) => r.id === o.id);
         if (d.referrals && Number(o.save?.clock?.referralCredit || 0) !== Number(d.referrals.balances?.[o.id] || 0)) return { data: null, error: { code: '40001', message: 'referral_save_conflict' } };
@@ -227,7 +231,7 @@
     };
     const b = {
       select(c) { q.cols = c; return b; }, eq(c, v) { q.filters.push([c, v]); return b; }, in(c, v) { q.ins.push([c, v]); return b; }, is(c, v) { q.filters.push([c, v]); return b; }, order() { return b; }, limit() { return b; },
-      maybeSingle() { q.single = true; return b; }, upsert(o) { q.op = 'upsert'; q.obj = o; return b; }, delete() { q.op = 'delete'; return b; },
+      maybeSingle() { q.single = true; return b; }, upsert(o) { q.op = 'upsert'; q.obj = o; return b; }, update(o) { q.op = 'update'; q.obj = o; return b; }, delete() { q.op = 'delete'; return b; },
       insert(o) { q.op = 'insert'; q.obj = o; return b; },
       then(res, rej) { return Promise.resolve(run()).then(res, rej); },
     };
