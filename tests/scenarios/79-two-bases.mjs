@@ -32,6 +32,11 @@ export default async function ({ browser, url }) {
   eq(await g.ev(SETUPS.finishDay), 'report', 'the day ends');
   const r = await g.ev(`state.lastReport.bases`);
   assert(r && r.crossings > 0 && r.stranded === 0 && r.gondola, `the report counts crossings: ${JSON.stringify(r)}`);
+  // the wind stops the village gondola: no advice to build one (Adum888, Dec 13), and the report says it was the wind
+  const wind = await g.ev(`(() => { const L = world.lifts.find(isVillage); L.windHold = true; const no = advice().some((a) => /can’t get between your two bases/.test(a.text));
+    const rr = { ...state.lastReport, complaints: {}, turnedAway: 0, avgWait: 0, bases: { ...state.lastReport.bases, stranded: 40, wind: 40 } }, tip = adviceFor(rr); L.windHold = false;
+    return { no, link: crossCost(0, 1) < Infinity, tip: /The wind stopped your village gondola/.test(tip || '') }; })()`);
+  eq([wind.no, wind.link, wind.tip], [false, true, true], 'a village gondola on wind hold still counts as a link for advice');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
 }

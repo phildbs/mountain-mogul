@@ -9553,7 +9553,7 @@ function trailDraftSheet() {
   const n = draft.pts.length, info = draft.info;
   const help = n === 0 ? 'Click in the clearing at the top of a lift, or on an existing trail to branch off it.'
     : n === 1 ? 'Now click down the mountain to shape the trail.'
-      : 'Keep adding points, or drag them to adjust. Finish at the base area or on a trail that leads back to it.';
+      : 'Keep adding points, or drag them to adjust (double-click one to remove it). Finish at the base area or on a trail that leads back to it.';
   let body = '';
   if (info) {
     const an = info.an;
@@ -9572,7 +9572,7 @@ function trailDraftSheet() {
   }
   return `<div class="sheet-title"><h3>${editing ? 'Edit route' : 'New trail'}</h3><button class="x" data-action="exitTool" aria-label="Close" title="Close (Esc)">✕</button></div>
     ${n ? '' : TRAIL_MODES('trail')}
-    <p class="help">${editing ? 'Drag points to reshape the trail. Tap + between points to add another, then drag it. Zoom in if the points are close together. New clearing is charged at the normal price; grading only where the trail didn’t already run. Machine snow is lost; name, signs and installed equipment stay. Other trails may lose their connections.' : help}</p>
+    <p class="help">${editing ? 'Drag points to reshape the trail. Tap + between points to add another, then drag it; double-click or double-tap a point to remove it. Zoom in if the points are close together. New clearing is charged at the normal price; grading only where the trail didn’t already run. Machine snow is lost; name, signs and installed equipment stay. Other trails may lose their connections.' : help}</p>
     <div class="field-label">Width</div>
     <div class="seg" role="group" aria-label="Trail width">${Object.entries(TRAIL_WIDTHS).map(([k, w]) =>
       `<button data-action="width" data-v="${k}" aria-pressed="${!draft.ws && draft.width === k}">${w.label}<small>${fmtFt(widthFt(k))}</small></button>`).join('')}</div>
@@ -10692,6 +10692,26 @@ function insertTrailPoint(after) {
   return true;
 }
 let dragHandle = null;
+// Two quick taps (or a double-click) on a middle point of a trail or road remove it; a player asked how (Dec 11). The ends
+// stay: they set where a trail starts and finishes, and where a road joins.
+let lastTap = null;
+function pointTapped(key, e, down) {
+  if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) { lastTap = null; return false; } // a drag, not a tap
+  const t = performance.now(), hit = lastTap && lastTap.key === key && t - lastTap.t < 450 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 16;
+  lastTap = hit ? null : { key, t, x: e.clientX, y: e.clientY };
+  return hit;
+}
+function removeTrailPoint(i) {
+  if (draft.kind !== 'trail' || !(i > 0 && i < draft.pts.length - 1)) return false;
+  draft.pts.splice(i, 1); draft.dirty = true; syncHandles(); renderSheet();
+  return true;
+}
+function removeRoadPoint(i) {
+  const d = rdraft;
+  if (!d || !(i > 0 && i < d.pts.length - 1) || (d.main && isFixed(d.pts[i]))) return false;
+  d.pts.splice(i, 1); d.info = null; d.dirty = true; roadHandlesSig = null; showRGhost(); renderSheet();
+  return true;
+}
 // Two dots per station, one on each edge; dragging either sets that station's width (both edges move).
 function syncShapeHandles() {
   const n = draft.ws.length;
@@ -10729,7 +10749,7 @@ function syncHandles() {
     el.addEventListener('pointerdown', (e) => {
       e.stopPropagation(); e.preventDefault();
       el.setPointerCapture(e.pointerId);
-      dragHandle = { i, el };
+      dragHandle = { i, el, x: e.clientX, y: e.clientY, p: { ...draft.pts[i] } };
       el.classList.add('drag');
     });
     el.addEventListener('pointermove', (e) => {
@@ -10742,11 +10762,15 @@ function syncHandles() {
       draft.pts[i] = q;
       draft.dirty = true;
     });
-    const end = () => { if (dragHandle && dragHandle.el === el) { dragHandle = null; el.classList.remove('drag'); } };
+    const end = (e) => {
+      if (!dragHandle || dragHandle.el !== el) return;
+      const down = dragHandle; dragHandle = null; el.classList.remove('drag');
+      if (e.type === 'pointerup' && draft.kind === 'trail' && pointTapped('t' + i, e, down)) { draft.pts[i] = down.p; removeTrailPoint(i); }
+    };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
     handleLayer.appendChild(el);
-    el.title = `Point ${i + 1}`;
+    el.title = draft.kind === 'trail' && i > 0 && i < draft.pts.length - 1 ? `Point ${i + 1} · drag to move, double-click to remove` : `Point ${i + 1}`;
     pt.el = el;
   });
   if (draft.movingTrail && draft.pts.length < 40) {
@@ -13186,10 +13210,12 @@ function updateRoadMarks() {
     for (const h of specs) {
       const el = document.createElement('div');
       el.className = `handle rh ${h.k}`; el.setAttribute('aria-hidden', 'true');
-      el.title = { pt: 'Drag to move this point', mid: 'Drag to add a bend', move: 'Drag to move the lot', turn: 'Drag to turn the lot', size: 'Drag to change its size' }[h.k];
-      el.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); el.setPointerCapture(e.pointerId); rDrag = { h, el }; el.classList.add('drag'); });
+      el.title = h.k === 'pt' && h.i > 0 && h.i < rdraft.pts.length - 1 ? 'Drag to move this point, or double-click to remove it' : { pt: 'Drag to move this point', mid: 'Drag to add a bend', move: 'Drag to move the lot', turn: 'Drag to turn the lot', size: 'Drag to change its size' }[h.k];
+      el.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); el.setPointerCapture(e.pointerId); rDrag = { h, el, x: e.clientX, y: e.clientY }; el.classList.add('drag'); });
       el.addEventListener('pointermove', (e) => { if (!rDrag || rDrag.el !== el) return; const p = pickTerrain(e.clientX, e.clientY); if (p) handleDrag(h, p); });
-      const end = () => { if (rDrag && rDrag.el === el) { rDrag = null; el.classList.remove('drag'); roadHandlesSig = null; if (rdraft) rdraft.info = null; if (ldraft) ldraft.info = null; showRGhost(); renderSheet(); } };
+      const end = (e) => { if (rDrag && rDrag.el === el) { const down = rDrag; rDrag = null; el.classList.remove('drag'); roadHandlesSig = null; if (rdraft) rdraft.info = null; if (ldraft) ldraft.info = null;
+        if (e.type === 'pointerup' && h.k === 'pt' && pointTapped('r' + h.i, e, down) && removeRoadPoint(h.i)) return;
+        showRGhost(); renderSheet(); } };
       el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
       roadHandleLayer.appendChild(el); roadHandleEls.push({ el, h });
     }
@@ -14082,7 +14108,11 @@ function crossSites() {
 }
 // The village gondolas open between two bases, with the base each end is at (`a`, `b`): looked up by the pair, as
 // guests weigh crossing thousands of times a step (a third of a busy morning at Mosiland, Dec 3).
-const villageLinks = (za, zb) => { const out = []; for (const e of (za === zb ? crossSites().lifts.filter((x) => x.a === za || x.b === za) : crossSites().pair.get(za * 64 + zb) || [])) if (e.L.open && !e.L.windHold) out.push(e); return out; };
+const villageLinks = (za, zb) => { const out = []; for (const e of (za === zb ? crossSites().lifts.filter((x) => x.a === za || x.b === za) : crossSites().pair.get(za * 64 + zb) || [])) if (xBuilt || (e.L.open && !e.L.windHold)) out.push(e); return out; };
+// Whether two bases are linked by what's built, whatever the wind or a lift stopped today: advice to build a village
+// gondola was shown for one that was only on wind hold (Adum888, Dec 13).
+let xBuilt = false;
+function crossBuilt(za, zb) { xBuilt = true; try { return crossCost(za, zb) < Infinity; } finally { xBuilt = false; } }
 const villageLifts = (za, zb) => villageLinks(za, zb).map((e) => e.L);
 // Open shuttle stations at a base, worked out once with the sites (time doesn't move within a step). Don't sort it in place.
 const zoneStations = (z) => { const r = crossSites(), o = r.open || (r.open = []); return o[z] || (o[z] = (r.stns[z] || []).filter(bldOpenNow)); };
@@ -14155,6 +14185,7 @@ function crossTo(g, zone, next) {
 function stranded(g) {
   const car = cars.find((c) => c.id === g.car), s = car ? stalls[car.stall] : roadEnd();
   g.sat = Math.max(0, g.sat - 18); today.complaints.stranded++; today.crossStranded = (today.crossStranded || 0) + AGENT;
+  if (crossSites().lifts.some((e) => e.L.windHold)) today.crossWind = (today.crossWind || 0) + AGENT; // a village gondola was on wind hold
   thought(g, 'Ended up at the wrong base with no way back to the car. Waited ages for a ride.');
   g.xNext = { k: 'car' }; g.st = 'xride'; g.xUntil = state.time + 35; g.xAt = { x: s.x + 0.25, z: s.z };
 }
@@ -15544,7 +15575,7 @@ function endDay() {
     liftRides: Object.fromEntries(world.lifts.map((L) => [L.id, today.liftRiders[L.id] || 0])), // favourites, for which lot guests choose
     lotCars: today.lotCars || null,
     noRoad: newLots() && parks().some((P, i) => !parkReached(i)) ? parks().map((P, i) => (parkReached(i) ? null : [P.name, parkSpaces(P)])).filter(Boolean) : undefined, // empty all day, whatever the crowd
-    bases: baseCount() > 1 ? { lots: Array.from({ length: baseCount() }, (_, k) => (today.lotCars || {})[k] || 0), names: Array.from({ length: baseCount() }, (_, k) => baseName(k)), crossings: today.crossings || 0, stranded: today.crossStranded || 0, xQuit: today.xQuit || 0, xQuitWait: today.xQuitWait || 0,
+    bases: baseCount() > 1 ? { lots: Array.from({ length: baseCount() }, (_, k) => (today.lotCars || {})[k] || 0), names: Array.from({ length: baseCount() }, (_, k) => baseName(k)), crossings: today.crossings || 0, stranded: today.crossStranded || 0, wind: today.crossWind || undefined, xQuit: today.xQuit || 0, xQuitWait: today.xQuitWait || 0,
       gondola: crossSites().lifts.some((e) => e.L.open), shuttle: crossSites().stns.filter((S) => S && S.some(bldOpenNow)).length > 1 } : null, // more than one base: who parked where, and getting between them
     liftWaits: Object.fromEntries(world.lifts.filter((L) => (today.liftRiders[L.id] || 0) >= 10).map((L) => [L.id, Math.round(today.liftWait[L.id] / today.liftRiders[L.id] * 10) / 10])), // for Upgrade lift
     liftTypes: Object.fromEntries(world.lifts.map((L) => [L.id, L.type])),
@@ -16885,10 +16916,28 @@ function unpackGuests(p) {
     return o;
   });
 }
+// Today's grooming holds trails and garages: a save keeps their ids and a reload links them up again. Tonight's plan
+// (gplan, full of sets that JSON empties) is left out and made again: a save that kept it crashed on load.
+const objId = (o) => (o && typeof o === 'object' ? o.id : o);
+function packToday(t) {
+  const { gplan, dayGroom: D, ...rest } = t;
+  if (!D) return rest;
+  return { ...rest, dayGroom: { ...D, jobs: D.jobs.map((j) => ({ ...j, t: objId(j.t), c: { B: objId(j.c.B), i: j.c.i }, back: { ...j.back, B: objId(j.back.B) } })) } };
+}
+function unpackToday(t) {
+  delete t.gplan;
+  const D = t.dayGroom; if (!D) return t;
+  const tr = new Map(world.trails.map((x) => [x.id, x])), bl = new Map(world.buildings.map((B) => [B.id, B]));
+  D.jobs = (D.jobs || []).filter((j) => tr.has(objId(j.t)) && bl.has(objId(j.c && j.c.B))).map((j) => {
+    const T = tr.get(objId(j.t)), B = bl.get(objId(j.c.B)), s = T.samples, near = (p) => (j.to ? Math.hypot(p.x - j.to.x, p.z - j.to.z) : 0);
+    return { ...j, t: T, c: { B, i: j.c.i }, to: j.cut || !j.to ? j.to : near(s[s.length - 1]) < near(s[0]) ? s[s.length - 1] : s[0], back: { ...j.back, B } };
+  });
+  return t;
+}
 function serializeSim() {
   if (state.phase !== 'open') return null;
   return {
-    today, schedule, nextGid, nextCid, buses, busPending, nextBusAt, nextParkAt, offCars,
+    today: packToday(today), schedule, nextGid, nextCid, buses, busPending, nextBusAt, nextParkAt, offCars,
     buildingToday: world.buildings.map((B) => ({ id: B.id, today: { ...B.today, services: { ...B.today.services } } })),
     offQueue: offQueue.map((q) => ({ car: q.car.id, since: q.since })),
     guests: [], gp: packGuests(guests.map(saveGuest)), classes: classes.length ? classes.map(({ _leg, ...c }) => c) : undefined, // guests: [] so an older page loading this save just has no guests
@@ -16903,7 +16952,7 @@ function restoreSim(sim) {
   for (const L of world.lifts) initLiftSim(L);
   for (const B of world.buildings) initBldSim(B);
   if (state.phase !== 'open' || !sim) { if (state.phase === 'open') state.phase = 'closed'; return; }
-  today = sim.today; schedule = sim.schedule || [];
+  today = unpackToday(sim.today); schedule = sim.schedule || [];
   if (!today.meals) { today.meals = { onTime: 0, delayed: 0, missed: 0 }; today.complaints.food = 0; today.hungry = null; } // old mid-day saves counted delays as missed meals
   today.apres = today.apres || { guests: 0, rev: 0, cogs: 0, byB: {}, peak: 0 }; today.night = today.night || { guests: 0, stayed: 0, lifts: 0, runs: {} }; // a day saved before après and night skiing
   resumeOps(today.ops); nextGid = sim.nextGid || 1; nextCid = sim.nextCid || 1;
@@ -24823,10 +24872,10 @@ function advice() {
   if (!state.summer && baseCount() > 1 && baseLift) { // two bases: park by the lifts, and a way between them
     const zoneLifts = (z) => world.lifts.some((L) => L.fromBase && !isVillage(L) && baseOf(L.a) === z), other = mapLotName(1);
     // a base of your own with lifts and no way to or from the main base
-    const lone = Array.from({ length: baseCount() }, (_, k) => k).filter((k) => k >= mapBaseCount() && zoneLifts(k) && baseSpaces(k) && crossCost(0, k) === Infinity);
+    const lone = Array.from({ length: baseCount() }, (_, k) => k).filter((k) => k >= mapBaseCount() && zoneLifts(k) && baseSpaces(k) && !crossBuilt(0, k));
     if (lone.length) add(!!(r && r.bases && r.bases.stranded), `Guests at ${esc(baseName(lone[0]))} can’t get to your other bases, so they only ski the lifts by where they parked, and anyone who ends up elsewhere waits a long time for a ride back. Link it with a village gondola, or a shuttle station at each base.`, 'Build a village gondola', () => { draft.liftType = 'village'; setTool('lift'); });
     if (zoneLifts(1) && !baseSpaces(1)) add(false, `You have lifts at the ${esc(other.replace(/ lot$/, ''))} base but no parking there. Build the ${esc(other)} so guests can park by those lifts.`, 'Parking', () => openManage('lotgrow'));
-    else if (baseSpaces(1) && zoneLifts(0) && zoneLifts(1) && crossCost(0, 1) === Infinity) add(!!(r && r.bases && r.bases.stranded), `Guests can’t get between your two bases, so they only ski the lifts by where they parked${r && r.bases && r.bases.stranded ? `, and ${r.bases.stranded} ended up stuck at the wrong one` : ''}. Link them with a village gondola, or a shuttle station at each base.`, 'Build a village gondola', () => { draft.liftType = 'village'; setTool('lift'); });
+    else if (baseSpaces(1) && zoneLifts(0) && zoneLifts(1) && !crossBuilt(0, 1)) add(!!(r && r.bases && r.bases.stranded), `Guests can’t get between your two bases, so they only ski the lifts by where they parked${r && r.bases && r.bases.stranded ? `, and ${r.bases.stranded} ended up stuck at the wrong one` : ''}. Link them with a village gondola, or a shuttle station at each base.`, 'Build a village gondola', () => { draft.liftType = 'village'; setTool('lift'); });
   }
   if (GROOM_ON && !state.summer && net.length && !fleetSize() && !practice) {
     const G = giftGarage();
@@ -27942,7 +27991,8 @@ function adviceFor(r) {
     ...opsTips(r),
     [r.bases && r.bases.xQuit ? r.bases.xQuit * 30 : 0, r.bases && r.bases.xQuit ? `${r.bases.xQuit.toLocaleString('en-US')} guests gave up waiting for the base shuttle, some after ${r.bases.xQuitWait} minutes. ${SHUTTLE_TIP}` : ''],
     [r.bases ? r.bases.stranded * 60 + (!r.bases.gondola && !r.bases.shuttle && r.bases.lots[1] && r.bases.lots[0] ? 600 : 0) : 0, r.bases && r.bases.stranded
-      ? `${r.bases.stranded} guests ended up at the wrong base with no way back to their car. A village gondola between the bases, or a shuttle station at each one, gets them home.`
+      ? r.bases.wind >= r.bases.stranded / 2 ? `The wind stopped your village gondola, and ${r.bases.stranded} guests ended up at the wrong base with no way back to their car. A shuttle station at each base keeps guests moving on windy days.`
+      : `${r.bases.stranded} guests ended up at the wrong base with no way back to their car. A village gondola between the bases, or a shuttle station at each one, gets them home.`
       : `Guests at one base can’t reach the other’s lifts. Link the bases with a village gondola (Lifts) or a shuttle station at each base (Buildings).`],
     [r.baseBare ? (c.mud || 0) * 12 + (c.noLessons || 0) * P.lesson : 0, state.baseSm
       ? `The base area was bare. Set base snowmaking to Always on cold nights (Manage › Snow).`
@@ -28066,7 +28116,7 @@ function showReport(r = state.lastReport, past = false) {
   if (r.patched) note(1, `${r.patched} injured guests were patched up at the clinic and went back out.`);
   if (r.bases && (r.bases.lots.some((n, k) => k && n) || r.bases.crossings)) note(1, `Guests by base: ${r.bases.lots.map((n, k) => `${esc((r.bases.names || [])[k] || mapLotName(k))} ${n.toLocaleString('en-US')}`).join(', ')}.${r.bases.crossings ? ` Guests crossed between the bases ${r.bases.crossings.toLocaleString('en-US')} times${r.bases.gondola && r.bases.shuttle ? ' by gondola and shuttle' : r.bases.gondola ? ' on the village gondola' : ' on the base shuttle'}.` : ''}`);
   if (r.bases && r.bases.xQuit) note(4, `${r.bases.xQuit.toLocaleString('en-US')} guests gave up on the base shuttle line (some after ${r.bases.xQuitWait} minutes) and stayed at the base they were at. ${SHUTTLE_TIP}`);
-  if (r.bases && r.bases.stranded) note(4, `${r.bases.stranded} guests ended up at the wrong base with no way back to their car and waited a long time for a ride.`);
+  if (r.bases && r.bases.stranded) note(4, `${r.bases.stranded} guests ended up at the wrong base with no way back to their car and waited a long time for a ride.${r.bases.wind >= r.bases.stranded / 2 ? ' The wind had stopped your village gondola.' : ''}`);
   if (r.full) note(3, `Full house: more people wanted to ski here today than the mountain can hold. A day takes up to ${(MAX_G * AGENT).toLocaleString('en-US')} day skiers, hotel guests and condo owners, plus the night crowd. ${ticketOn(r.day) >= ticketMax(state.ticketPeak != null && peakDay(r.day)) ? 'Your ticket is already at the highest price there is, so this is simply your resort at its busiest.' : 'Raising ticket prices now earns more from the same crowd.'}`);
   if (r.busGuests) note(1, `${r.busGuests} guests arrived by town bus without needing a parking space.`);
   if (r.hotel && r.hotel.all) note(2, `Your hotels were ${Math.round(r.hotel.rooms / r.hotel.all * 100)}% full: ${r.hotel.rooms} of ${r.hotel.all} rooms. ${r.hotel.guests} hotel guests skied today without needing a parking space${r.hotel.naps ? `, and ${r.hotel.naps} went back to their rooms for a rest, then out again` : ''}.`);
@@ -32839,6 +32889,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.46.0', date: 'Dec 13, 2026', title: 'Day saves with groomers out, and removing points', items: [
+    'A resort saved while a groomer was out during the day now saves properly. Before, the rest of that day wasn’t saved, and Save to file stopped with an error.',
+    'A resort saved in the evening while groomers were heading out loads again. It used to stop with an error on every frame.',
+    'Double-click (or double-tap) a point in the middle of a trail or road to remove it, while drawing or editing a route.',
+    'A village gondola stopped by the wind no longer brings advice to build one. The day report says it was the wind and suggests shuttle stations for windy days. Thanks Adum888!',
+  ] },
   { v: '4.45.2', date: 'Dec 11, 2026', title: 'Resort pictures on shared mountains', small: true, items: [
     'The resorts listed on a custom mountain’s page show their pictures again. A resort without a picture of its own shows the mountain’s.',
   ] },

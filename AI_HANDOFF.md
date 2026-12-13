@@ -572,6 +572,7 @@ One row per active branch, so nobody edits the same thing at once. Remove the ro
 
 | Branch | Who | What | Started |
 |---|---|---|---|
+| `claude/practical-mccarthy-117fpm` | Claude | **4.46.0 Day saves with groomers out, and removing points (Phil, Dec 13: "fix the save crash. And work on the worth fixing for this release").** Not published. See the Dec 13 note. | Dec 13 |
 | `claude/upbeat-hawking-9h99o8` | Claude | **4.45.2 Resort pictures on shared mountains (Phil, Dec 11: "I don't see resort pictures when browsing custom mountains"). Published Dec 11 on Phil's "Publish" (scenarios 214 and 224 passed; quick-fix tier).** `smResorts` never called `rpicWatch`, so its cards stayed blank; now it does, and `rpicOr` falls back to the shared mountain's picture (`MB_PICS`) for resorts with no photo. Scenario 214 checks both (fails without the fix). (Claude, Dec 11) | Dec 11 |
 | `claude/loving-edison-bnsd1f` | Claude | **4.45.1 Faster big resorts (Phil, Dec 10: "Can we see if we can speed up the largest resorts even more. Really optimize performance"). Published Dec 10 on Phil's "Publish." (all six groups green on 26c9dfc).** Display: lifts, park features, lots and building glow batched (`batchTick`, `LIFT_BATCH`, `PARK_BATCH`, `GLOW_BATCH`, shared `LIFT_MATS`). Sim, identical results: per-step caches (`canLoad`/`lessonsOnly` on the lift, `baseLoading`, `apresStepCache`, `doorHub`/`doorBase`, `bldById` index), walker list (`walkers`, `walkNote`, `addGuest`), path searches that stop early (`floodTo`). Feature tier: full GitHub run. See the Dec 10 speed note. | Dec 10 |
 | `claude/loving-edison-bnsd1f` | Claude | **4.45.0 Aerial tram. Published Dec 10 on Phil's "Publish when green" (all six groups green on 5a9dc19).** Phil, Dec 10: both a fast way to the summit and a landmark; its line crosses anything; one 100-person cabin size; no limit per resort; lights inside at dusk. Done: `tram` lift type, `tramSupports`, `tramStation`, `tramTower`, `tramCabinGeo`, `tramMove`/`boardBottom`/`boardTop`, `tramNext`/`tramNote`, `tramLights`, `?tramDemo=1`. Scenario 292. | Dec 10 |
@@ -1116,6 +1117,28 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
   Skip run at the same pace, which is what a Firefox player reported.
 
 ## AI collaboration notes
+
+### 2026-12-13 · Claude · 4.46.0 Day saves with groomers out, and removing points (branch `claude/practical-mccarthy-117fpm`, not published)
+
+Phil asked for a check of the feedback from the past few days, then: "fix the save crash. And work on the worth fixing for this release".
+- **Evening saves crashed on load** (errors table: `today.gplan.done.has is not a function`, 7 players since 4.37.2 on Dec 4, 3 on 4.45.2; one
+  sent it 9 times in 10 minutes). `serializeSim` saved `today` whole, so tonight's grooming plan (`today.gplan`, made after `DAY_CLOSE` while
+  still open) went into the save; its Sets (`done`, each cat's `reach`) came back as `{}`. Now `packToday` leaves `gplan` out and
+  `unpackToday` deletes it from older saves; `drawGroomers` makes it again and refills `done` from the clock.
+- **Day grooming broke saves** (found while testing): `today.dayGroom.jobs` held the trail and garage objects, and a trail links back to
+  itself (`from.obj.feeders`), so `JSON.stringify` threw. `saveNow` swallows the error, so from a day's first daytime grooming job on,
+  nothing was saved locally that day, and Save to file threw ("Converting circular structure", 2 players on 4.45.2). Jobs are now saved
+  with ids (`objId`) and linked again on load; `to` goes back to the trail's end sample (`catAt` checks it by identity).
+- **Wind and the village gondola** (Adum888, Granite Ridge): `villageLinks` skips lifts on wind hold, so between days the advice said
+  "Guests can't get between your two bases… build a village gondola". The advice now uses `crossBuilt` (the links as built, via the
+  `xBuilt` flag). `stranded()` counts guests stranded while a village gondola was on wind hold (`today.crossWind` → `r.bases.wind`); when
+  that's at least half of them, the tip and note name the wind and suggest shuttle stations.
+- **Removing points** (a player asked Dec 11): double-click or double-tap a middle trail point (drawing or Edit route) or road point
+  (`pointTapped`, `removeTrailPoint`, `removeRoadPoint`). Ends stay; a drag between clicks doesn't count.
+- **Not changed: Normal difficulty.** A guest at Fox Lake said Normal is too hard. Of 543 first-season games past day 15 (started at least 4
+  days ago, last 3 weeks), 107 (20%) were broke and in debt at their last save (2.2 lifts on average, day 56), but they stopped playing
+  at the same rate as the rest (85% vs 87–88%). Sandbox already exists (title and mountain cards); the same player asked for it as an idea.
+- Tests: new 293-groom-save-reload, 294-remove-points; 79-two-bases checks the wind advice.
 
 ### 2026-12-10 · Claude · 4.45.1 Faster big resorts (branch `claude/loving-edison-bnsd1f`, published Dec 10 on Phil's "Publish."; GitHub run green on 26c9dfc)
 
