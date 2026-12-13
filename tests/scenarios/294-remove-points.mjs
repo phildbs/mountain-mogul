@@ -21,11 +21,12 @@ export default async function ({ browser, url }) {
   await g.ev(`cancelTrailMove()`);
 
   // a road: double-click a bend away
-  const r0 = await g.ev(`(() => { startRoadEdit(MAIN_ROAD); const i = rdraft.pts.findIndex((q, k) => k > 0 && k < rdraft.pts.length - 1 && !isFixed(q)); window.__ri = i; return { n: rdraft.pts.length, i }; })()`);
-  if (r0.i > 0) {
+  const r0 = await g.ev(`(() => { setTool('roads'); startRoadEdit(MAIN_ROAD); const i = rdraft.pts.findIndex((q, k) => k > 0 && k < rdraft.pts.length - 1 && !isFixed(q)); window.__ri = i; return { n: rdraft.pts.length, i }; })()`);
+  assert(r0.i > 0, 'the access road has a bend to remove');
+  {
     await settle(); await settle();
-    const q = await g.ev(`(() => { const s = roadHandleEls.find((x) => x.h.k === 'pt' && x.h.i === window.__ri); const r = s.el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, vis: !s.el.hidden }; })()`);
-    assert(q.vis, 'the road point is on screen');
+    const q = await g.ev(`(() => { const s = roadHandleEls.find((x) => x.h.k === 'pt' && x.h.i === window.__ri); if (!s) return { vis: false, n: roadHandleEls.length, tool: state.tool }; const p = rdraft.pts[window.__ri]; const r = s.el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, vis: !s.el.hidden }; })()`);
+    assert(q.vis, 'the road point is on screen: ' + JSON.stringify(q));
     await g.page.mouse.dblclick(q.x, q.y); await settle();
     eq(await g.ev(`rdraft.pts.length`), r0.n - 1, 'double-clicking a road bend removes it');
   }
