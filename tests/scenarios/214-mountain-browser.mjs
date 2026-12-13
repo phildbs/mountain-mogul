@@ -121,6 +121,8 @@ export default async function ({ browser, url }) {
   await d.ev(`document.getElementById('crisis').hidden = true`);
   await d.click('[data-slot=new]'); await d.wait(100); // the picker again (the browser closed Your mountains)
   await d.click('[data-slot=editor]'); await d.reloaded();
-  assert(await d.ev('EDITOR && !!document.getElementById("edAskName")'), 'Make your own in the new-mountain list opens the editor, asking for a name');
+  eq(await d.ev(`[EDITOR, document.getElementById('crTitle').textContent, document.querySelectorAll('#crisis [data-mapsize]').length]`), [true, 'Make a mountain', 2], 'Make your own in the new-mountain list opens the editor, asking what to make first (4.47.1), size and all');
+  await d.click('#crNo');
+  assert(await d.ev('!!document.getElementById("edAskName")'), 'Not now: shaping the blank slate, asked for its name');
   eq(d.errors, [], 'no errors'); await d.page.close();
 }
