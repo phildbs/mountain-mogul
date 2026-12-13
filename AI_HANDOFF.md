@@ -574,7 +574,7 @@ One row per active branch, so nobody edits the same thing at once. Remove the ro
 
 | Branch | Who | What | Started |
 |---|---|---|---|
-| `claude/practical-mccarthy-117fpm` | Claude | **Large custom mountains (Phil, Dec 13: "I would prefer new mountain sizes rather than existing", then agreed: Large first, today's starting square with more land to buy, Large allowed on phones).** 4.47.0 Large mountains in the editor: built, waiting for Phil's "Publish". Recipe mountains are off for players (`CUSTOM_OFF`), so the size lives in the editor's map documents. See the Dec 13 Large maps note. | Dec 13 |
+| `claude/practical-mccarthy-117fpm` | Claude | **Large custom mountains (Phil, Dec 13: "I would prefer new mountain sizes rather than existing", then agreed: Large first, today's starting square with more land to buy, Large allowed on phones).** 4.47.0 Large mountains in the editor, with a Large tag (Phil: "give larger custom mountains a special tag"). Published Dec 13 on Phil's "Publish when green" (all six groups green on 6e02972). Recipe mountains are off for players (`CUSTOM_OFF`), so the size lives in the editor's map documents. See the Dec 13 Large maps note. | Dec 13 |
 | `claude/practical-mccarthy-117fpm` | Claude | **4.46.0 Day saves with groomers out, and removing points (Phil, Dec 13: "fix the save crash. And work on the worth fixing for this release"). Published Dec 13 on Phil's "Publish when the tests return green" (all six groups green on 9bcc701).** See the Dec 13 note. | Dec 13 |
 | `claude/upbeat-hawking-9h99o8` | Claude | **4.45.2 Resort pictures on shared mountains (Phil, Dec 11: "I don't see resort pictures when browsing custom mountains"). Published Dec 11 on Phil's "Publish" (scenarios 214 and 224 passed; quick-fix tier).** `smResorts` never called `rpicWatch`, so its cards stayed blank; now it does, and `rpicOr` falls back to the shared mountain's picture (`MB_PICS`) for resorts with no photo. Scenario 214 checks both (fails without the fix). (Claude, Dec 11) | Dec 11 |
 | `claude/loving-edison-bnsd1f` | Claude | **4.45.1 Faster big resorts (Phil, Dec 10: "Can we see if we can speed up the largest resorts even more. Really optimize performance"). Published Dec 10 on Phil's "Publish." (all six groups green on 26c9dfc).** Display: lifts, park features, lots and building glow batched (`batchTick`, `LIFT_BATCH`, `PARK_BATCH`, `GLOW_BATCH`, shared `LIFT_MATS`). Sim, identical results: per-step caches (`canLoad`/`lessonsOnly` on the lift, `baseLoading`, `apresStepCache`, `doorHub`/`doorBase`, `bldById` index), walker list (`walkers`, `walkNote`, `addGuest`), path searches that stop early (`floodTo`). Feature tier: full GitHub run. See the Dec 10 speed note. | Dec 10 |
@@ -1145,7 +1145,7 @@ busy day. A real version needs: the size read before `WN` (from the boot mountai
 (11 digits today, so old codes stay standard), parcel rings scaled to `PN` (`buildParcels` assumes 5 a side), terrain spread
 over the buyable land, and cheaper distant trees before the biggest size. Hand-made maps (`MOUNTAIN.doc`) stay standard at first.
 
-### 2026-12-13 · Claude · 4.47.0 Large maps (built on the branch above, not published yet)
+### 2026-12-13 · Claude · 4.47.0 Large maps (published Dec 13)
 
 Phil agreed: Large first (Huge waits for cheaper distant trees), the same starting square and money with more land round
 it, Large allowed on phones. **The size went into the editor, not the recipe builder:** recipe mountains are off for
