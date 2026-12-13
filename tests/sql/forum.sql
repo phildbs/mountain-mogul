@@ -1,6 +1,6 @@
 -- Checks supabase/forum.sql on a throwaway database (after Supabase stubs, schema.sql, profiles.sql, profile-names.sql,
 -- social.sql, multiplayer.sql, match-chat.sql, blog.sql, roadmap.sql and forum.sql, run with Phil's test account in
--- auth.users before forum.sql so the roadmap ideas are copied). Synthetic users only.
+-- auth.users before forum.sql so the Dev blog is copied). Synthetic users only.
 create temp table fo_users(n integer primary key, id uuid, email text, anon boolean);
 insert into fo_users(n, id, email, anon) select 4, id, email, false from auth.users where email = 'phildbs@gmail.com';
 insert into fo_users(n, id, email, anon) values (1, gen_random_uuid(), 'a@fo.invalid', false), (2, gen_random_uuid(), 'b@fo.invalid', false), (3, gen_random_uuid(), '', true), (5, gen_random_uuid(), 'c@fo.invalid', false);
@@ -32,11 +32,8 @@ select pg_temp.ok((select dev and created_at = '2026-12-03 10:00:00+00' from pub
 select pg_temp.ok((select last_at from public.forum_threads where post = 'happy-december') = '2026-12-03 10:00:00+00', 'last activity is the newest comment');
 select pg_temp.ok((select count(*) from public.forum_reactions) = 5, 'every reaction copied once');
 
--- the old roadmap, copied
-select pg_temp.ok((select count(*) from public.forum_threads where idea is not null) = 22, 'roadmap ideas copied');
-select pg_temp.ok((select votes from public.forum_threads where idea = 'freeride-bowl') = 2, 'their up votes carried over (not down votes, not Phil''s)');
-select pg_temp.ok((select status from public.forum_threads where idea = 'quick-snowmaking') = 'released' and (select dev from public.forum_threads where idea = 'marketing'), 'statuses set, marked Developer');
-select pg_temp.ok((select last_at from public.forum_threads where idea = 'freeride-bowl') < now() - interval '1 day', 'dated from the roadmap, so new threads come first');
+-- no feature requests of their own: they start empty
+select pg_temp.ok((select count(*) from public.forum_threads where cat = 'ideas') = 0, 'feature requests start empty');
 
 set role authenticated;
 select pg_temp.as_user(1); select public.set_profile('Snowy', true);
@@ -125,7 +122,7 @@ select pg_temp.ok(pg_temp.err($$select public.forum_vote(pg_temp.id('tip'), true
 select pg_temp.as_user(3);
 insert into public.forum_reactions (thread_id, emoji) select id, 'wow' from public.forum_threads where post = 'hello-players';
 select pg_temp.ok(pg_temp.err($$insert into public.forum_reactions (thread_id, emoji) select id, 'wow' from public.forum_threads where post = 'hello-players'$$) is not null, 'once per emoji');
-select pg_temp.ok(pg_temp.err($$insert into public.forum_reactions (thread_id, emoji) select id, 'heart' from public.forum_threads where idea = 'marketing'$$) is not null, 'only on the Dev blog');
+select pg_temp.ok(pg_temp.err($$insert into public.forum_reactions (thread_id, emoji) select pg_temp.id('idea'), 'heart'$$) is not null, 'only on the Dev blog');
 select pg_temp.ok((select public.forum_reaction_counts(array[(select id from public.forum_threads where post = 'hello-players')]) -> (select id::text from public.forum_threads where post = 'hello-players')) = '{"wow": 1, "party": 1}', 'everyone''s totals');
 select pg_temp.ok((select count(*) from public.forum_reactions) = 1, 'players see only their own');
 delete from public.forum_reactions where emoji = 'wow';

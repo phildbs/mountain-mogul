@@ -1204,7 +1204,11 @@ body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, 
 .slotcard > .link { justify-self: start; }
 .vtags { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 #feedbackBox textarea { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid var(--line); border-radius: 10px; font: 500 14px/1.45 var(--ui); color: var(--ink); background: #fff; resize: vertical; }
-#feedbackBox .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+#feedbackBox .fb-pub { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 0; font: 500 13.5px/1.4 var(--ui); color: var(--ink); cursor: pointer; }
+#feedbackBox .fb-pub input { margin: 2px 0 0; width: 17px; height: 17px; flex: none; accent-color: var(--accent); }
+#fbPubMore input { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; font: 600 14px var(--ui); color: var(--ink); background: #fff; }
+#fbPubMore .help { margin: 6px 0 0; }
+#feedbackBox .row { margin-top: 10px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .vtag { align-self: flex-start; border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); font: 600 12px var(--ui); padding: 5px 10px; border-radius: 999px; cursor: pointer; backdrop-filter: blur(6px); }
 .vtag:hover { color: var(--ink); }
 a.vtag { text-decoration: none; }
@@ -2103,6 +2107,9 @@ body.visiting #tbAuto, body.visiting .rp-auto { display: none; }
       <div class="seg" id="fbKind" role="group" aria-label="What kind of note"><button type="button" data-k="idea">Feature idea</button><button type="button" data-k="fb">Feedback or a problem</button></div>
       <p class="help" id="fbHelp"></p>
       <textarea id="fbText" maxlength="2000" rows="6"></textarea>
+      <label class="fb-pub" id="fbPubRow" hidden><input type="checkbox" id="fbPub"><span id="fbPubText"></span></label>
+      <div id="fbPubMore" hidden><input id="fbPTitle" maxlength="80" autocomplete="off" placeholder="A title for the forum" aria-label="Title for the forum">
+        <p class="help">Only the title and your words go to the forum, under your player name. The game details stay private.</p></div>
       <div class="row"><button class="btn" id="fbSend">Send</button><span class="help" id="fbMsg"></span></div>
     </div>
   </div>
@@ -33476,7 +33483,8 @@ const CHANGES = [
     'A forum for players and the developer: open the Forum card on the title screen, or Forum and dev blog in the menu.',
     'Five categories: Dev blog, General, Feature requests, Tips & tricks and Bug reports. Latest shows the newest activity first, Top the most popular.',
     'Sign in with a player name to start a thread or reply. Anyone can read, and anyone, guests too, can tap I’d use this, Helpful or Happens to me too, and report a post.',
-    'Feature requests show where each idea stands: Exploring, Planned or Released. The old roadmap’s ideas are back, with their votes.',
+    'Feature requests show where each idea stands: Exploring, Planned or Released.',
+    'Sending a feature idea or a problem from Feedback? Tick the box to post it in the forum too, so other players can vote. Your game’s details stay private.',
     'Show one of your public resorts in a thread for others to visit, then come straight back to the thread. Share copies a link to a thread.',
     'The Dev blog has moved into the forum, with every post, comment and emoji from before. Reply and add emoji right there.',
   ] },
@@ -34821,9 +34829,21 @@ function setFbKind(k) {
   fbKind = k;
   for (const b of $('fbKind').children) b.setAttribute('aria-pressed', String(b.dataset.k === k));
   $('fbHelp').textContent = FB_KINDS[k].help; $('fbText').placeholder = FB_KINDS[k].ph;
+  fbPubSync();
 }
+// Players signed in with a name can also post it in the forum (4.48): ideas as Feature requests, the rest as Bug
+// reports, so others can vote. Only the title and words go there; the game snapshot stays private.
+const FB_CAT = { idea: ['ideas', 'Feature requests', 'so other players can vote for it'], fb: ['bugs', 'Bug reports', 'so other players can say it happens to them too'] };
+function fbPubSync() {
+  const ok = !!(CLOUD.ready && !CLOUD.guest && CLOUD.profile && CLOUD.profile.name), [, nm, why] = FB_CAT[fbKind];
+  $('fbPubRow').hidden = !ok; if (!ok) $('fbPub').checked = false;
+  $('fbPubText').innerHTML = `Also post it in the forum’s <b>${nm}</b>, ${why}`;
+  $('fbPubMore').hidden = !$('fbPub').checked;
+}
+const fbAutoTitle = (t) => { let s = t.trim().split(/\n|(?<=[.!?])\s/)[0].trim(); if (s.length > 70) s = s.slice(0, 70).replace(/\s+\S*$/, '') + '…'; return s; };
 function openFeedback(kind) {
   closeMenu();
+  $('fbPub').checked = false; $('fbPTitle').value = '';
   setFbKind(kind === 'idea' ? 'idea' : 'fb');
   $('fbMsg').textContent = '';
   $('feedbackBox').hidden = false;
@@ -34843,14 +34863,21 @@ async function sendFeedback() {
   if (text.length < 3) return say('Write a few words first.');
   if (Date.now() - fbSentAt < 30000) return say('Thanks! Give it a moment before sending another.');
   if (!CLOUD.ready) return say('Can’t reach the server right now. Try again later.');
+  const pub = $('fbPub').checked && !$('fbPubRow').hidden, title = pub ? $('fbPTitle').value.trim() || fbAutoTitle(text) : '';
+  if (pub && title.length < 3) { $('fbPTitle').focus(); return say('Give it a title of a few words for the forum.'); }
   $('fbSend').disabled = true; say('Sending…');
-  let error = null;
-  try { ({ error } = await CLOUD.sb.from('feedback').insert({ message: (fbKind === 'idea' ? '💡 Idea: ' : '') + text.slice(0, 2000), context: feedbackContext() })); } catch (e) { error = e; }
+  let thread = null, perr = null, error = null;
+  if (pub) { const r = await CLOUD.sb.rpc('forum_post', { pcat: FB_CAT[fbKind][0], ptitle: title, pbody: text, presort: null }).then((x) => x, (e) => ({ error: e })); if (r.error) perr = r.error; else thread = r.data; }
+  const context = { ...feedbackContext(), ...(pub ? { forum: thread || 'failed' } : {}) };
+  try { ({ error } = await CLOUD.sb.from('feedback').insert({ message: (fbKind === 'idea' ? '💡 Idea: ' : '') + text.slice(0, 2000), context })); } catch (e) { error = e; }
   $('fbSend').disabled = false;
-  if (error) return say('Couldn’t send it right now. Please try again later.');
+  if (error && !thread) return say('Couldn’t send it right now. Please try again later.');
   fbSentAt = Date.now();
-  $('fbText').value = '';
-  say('Sent. Thank you!');
+  $('fbText').value = ''; $('fbPTitle').value = ''; $('fbPub').checked = false; fbPubSync();
+  if (perr) return say(`Sent privately, but it couldn’t go in the forum: ${fWhy(perr)}`);
+  if (!thread) return say('Sent. Thank you!');
+  $('fbMsg').innerHTML = 'Thank you! It’s in the forum too. <button class="linkb" id="fbOpen">Open it</button>';
+  $('fbOpen').onclick = () => { $('feedbackBox').hidden = true; openForum({ thread: String(thread) }); };
 }
 $('mFeedback').onclick = () => openFeedback();
 $('fbLink').onclick = () => openFeedback('idea'); // back on the title (4.30.2): players missed it in the menu
@@ -34858,6 +34885,7 @@ $('mBlog').onclick = () => openForum();
 if (location.hash === '#idea') { history.replaceState(null, '', location.pathname + location.search); openFeedback('idea'); } // from old roadmap links
 $('fbKind').onclick = (e) => { const b = e.target.closest('button'); if (b) setFbKind(b.dataset.k); };
 $('fbSend').onclick = sendFeedback;
+$('fbPub').onchange = () => { if ($('fbPub').checked && !$('fbPTitle').value.trim()) $('fbPTitle').value = fbAutoTitle($('fbText').value); fbPubSync(); if ($('fbPub').checked) $('fbPTitle').focus(); };
 $('fbClose').onclick = () => { $('feedbackBox').hidden = true; };
 $('feedbackBox').addEventListener('click', (e) => { if (e.target.id === 'feedbackBox') $('feedbackBox').hidden = true; });
 $('cmShare').onclick = shareResort;

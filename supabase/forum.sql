@@ -9,7 +9,6 @@
 -- never on your own: forum_vote. Reports: anyone with a game session, once per post, never their own.
 -- Phil: posts marked Developer, pins, locks, moves, sets a feature request's status (Exploring, Planned, Released, with
 -- a note such as the version), takes anything down and clears reports (forum_mod, forum_delete, admin_forum_reports).
--- Feature requests start with the old roadmap's ideas, their up votes carried over (they were up votes for the idea).
 -- Run after schema.sql, profiles.sql, match-chat.sql, blog.sql and roadmap.sql. Additive only. Safe to run more than once.
 
 create table if not exists public.forum_threads (
@@ -334,52 +333,8 @@ $$;
 revoke all on function public.admin_forum_keep(text, bigint) from public, anon;
 grant execute on function public.admin_forum_keep(text, bigint) to authenticated;
 
--- Feature requests to start with: the old roadmap's open ideas, written by Phil, dated from their first and newest
--- votes so new threads come first, with the up votes they had (not Phil's own). Only once each (by idea), and only
--- where Phil's account is there.
-do $$
-declare boss uuid; who text; i record; tid bigint;
-begin
-  select u.id into boss from auth.users u where lower(u.email) = 'phildbs@gmail.com' and not coalesce(u.is_anonymous, false) order by u.created_at limit 1;
-  if boss is null then return; end if;
-  select left(coalesce(nullif(btrim(p.name), ''), 'Phil'), 24) into who from public.profiles p where p.id = boss;
-  who := coalesce(who, 'Phil');
-  for i in select * from (values
-    ('freeride-bowl', 'Freeride bowl', 'Mark out an ungroomed bowl for experts and host a freeride competition there. The bowl stays open between events.', 'exploring', null),
-    ('summer-season', 'Summer season', 'Mountain biking, an alpine slide, scenic lift rides and weddings to keep the resort earning after the snow melts.', 'planned', 'Being built'),
-    ('more-mountains', 'More mountains', 'New peaks with their own terrain, weather and crowds, beyond Juniper Ridge, Maple Notch and Raven Peak.', 'released', '4.39 mountain editor · 4.47 Large mountains'),
-    ('more-events', 'More events', 'New events beyond races, torchlight parades and pond skims, and ways to advertise après-ski.', 'released', '4.36 the event planner'),
-    ('more-lift-types', 'More lift types', 'Bubble chairlifts with covers that keep the wind off, bigger gondola cabins, an aerial tram and a 3S gondola for long, high spans.', 'released', '4.45 aerial trams'),
-    ('roads-and-bridges', 'Editable roads and bridges', 'Place new roads and bridges around your resort, and edit their routes and positions as your mountain grows.', 'released', '4.17 roads · 4.20 bridges over roads'),
-    ('second-base-area', 'A second base area', 'Open another base on a different side of the mountain, with its own access road, parking and shuttle.', 'planned', null),
-    ('groomer-garages', 'Groomer garages', 'A garage for your snowcat groomers. They start the night’s grooming from there, so where you put it matters.', 'released', '4.32 groomers of your own'),
-    ('marketing', 'Marketing', 'Ad campaigns, a snow report, and deals that bring in the crowds you want, when you want them.', 'exploring', null),
-    ('interconnected-passes', 'Interconnected passes', 'Partner with another player’s resort on a joint season pass.', 'exploring', null),
-    ('live-tree-snow', 'Snow on the trees, live', 'Trees turn white after a storm, but only overnight. Watch them frost over while the snow falls, then drip clean through a sunny afternoon.', 'exploring', null),
-    ('terrain-smoothing', 'Terrain smoothing', 'A tool to smooth the ground into gentle slopes, so the flat spots you level for buildings blend in instead of leaving little cliffs.', 'exploring', null),
-    ('skier-obstacle-avoidance', 'Skiers steer around obstacles', 'Skiers steer around other skiers, buildings, trees and other obstacles instead of passing through them.', 'exploring', null),
-    ('guest-targeting', 'Choose your guest audience', 'Choose the type of guests you want to attract: thrill seekers for steep, extreme terrain, or beginners for a smaller, gentler mountain.', 'exploring', null),
-    ('pumphouses', 'Pumphouses', 'Snowmaking that needs a pumphouse by the water: build and place them, and the snow guns they feed make better snow.', 'planned', null),
-    ('quick-snowmaking', 'Quick snowmaking', 'One button to put snowmaking on your busiest trails.', 'released', '4.30 all snow guns at once'),
-    ('theme-packs', 'More building themes', 'New looks for your buildings, like an Alpine village, a rustic mining town or a Japanese onsen resort. Mix them to give each base its own character.', 'planned', null),
-    ('decorations', 'More decorations', 'More to place just for looks: trail map boards, statues, fountains, flags and banners, snowmen, ice sculptures, fences, igloos and an entrance arch with your resort’s name.', 'planned', null),
-    ('staff', 'Staff', 'Hire lift operators, instructors and cooks yourself, and see pay, training and morale in line speed and service.', 'exploring', null),
-    ('visit-rewards', 'Visit rewards', 'Earn something for visiting, liking and exploring other players’ resorts.', 'exploring', null),
-    ('stash-buildings', 'Stash buildings while rearranging', 'Lift buildings off the map for a moment while you reshape a guest area or move lifts, then put them back before the next day starts.', 'exploring', null),
-    ('shared-challenges', 'Shared challenges', 'Everyone starts the same mountain on the same day; compare profit and guest happiness at season’s end.', 'exploring', null)
-  ) as v(idea, title, body, status, note) loop
-    if exists (select 1 from public.forum_threads t where t.idea = i.idea) then continue; end if;
-    insert into public.forum_threads (cat, user_id, name, dev, title, body, status, status_note, idea, created_at, last_at)
-      values ('ideas', boss, who, true, i.title, i.body || E'\n\nFrom the old roadmap: votes for it there count here too.', i.status, i.note, i.idea,
-        coalesce((select min(created_at) from public.roadmap_votes where idea = i.idea), now() - interval '30 days'),
-        coalesce((select max(created_at) from public.roadmap_votes where idea = i.idea), now() - interval '30 days'))
-      returning id into tid;
-    insert into public.forum_votes (thread_id, user_id, created_at)
-      select tid, v.user_id, v.created_at from public.roadmap_votes v where v.idea = i.idea and v.vote = 1 and v.user_id <> boss on conflict do nothing;
-    update public.forum_threads set votes = (select count(*) from public.forum_votes where thread_id = tid) where id = tid;
-  end loop;
-end;
-$$;
+-- Feature requests start empty (Phil, Dec 13: "clear all"). The first version seeded the old roadmap's 22 ideas as
+-- Phil's threads (idea = the roadmap key, with their up votes); on the live database they were hidden, not deleted.
 
 -- The Dev blog moves in: blog.html's posts (word for word, dated a minute before their first comment or reaction, or
 -- noon UTC on their day), then every comment and reaction they have (again on a later run: any made since).
