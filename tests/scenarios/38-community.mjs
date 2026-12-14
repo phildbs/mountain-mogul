@@ -47,12 +47,12 @@ export default async function ({ browser, url }) {
   const other = await h.ev(`$('cmBoard').innerText`);
   assert(/Bluebird Bowl/.test(other) && /Guest/i.test(other) && /Visit/.test(other), 'another player sees it, tagged Guest, with Visit');
   // every mountain is listed together; one menu shows all mountains or just one (4.25: it was a row of chips)
-  eq(await h.ev(`(() => { const o = [...document.querySelectorAll('#cmBoard select.boardmt option')]; return [o.length === Object.keys(MOUNTAINS).length + 2, o.find((x) => x.selected).textContent]; })()`), [true, 'All mountains'], 'a menu with every mountain and Custom, All mountains by default');
+  eq(await h.ev(`(() => { const o = [...document.querySelectorAll('#cmBoard select.boardmt option')]; return [o.length === Object.values(MOUNTAINS).filter((M) => !M.season).length + 2, o.find((x) => x.selected).textContent]; })()`), [true, 'All mountains'], 'a menu with every mountain (but the season one) and Custom, All mountains by default');
   await h.page.selectOption('#cmBoard select.boardmt', 'maple'); await h.wait(100);
   assert(!/Bluebird Bowl/.test(await h.ev(`$('cmBoard').innerText`)), 'Maple Notch only hides Juniper’s resorts');
   eq(await h.ev(`[JSON.parse(localStorage.getItem('mm.boardMts')), document.querySelector('#cmBoard select.boardmt').value]`), [['maple'], 'maple'], 'the choice is remembered, and the menu shows it');
   await h.page.selectOption('#cmBoard select.boardmt', ''); await h.wait(100);
-  assert(/Bluebird Bowl/.test(await h.ev(`$('cmBoard').innerText`)) && (await h.ev(`boardMts().size`)) === (await h.ev(`Object.keys(MOUNTAINS).length + 1`)), 'and All mountains shows it again');
+  assert(/Bluebird Bowl/.test(await h.ev(`$('cmBoard').innerText`)) && (await h.ev(`boardMts().size`)) === (await h.ev(`BOARD_MTS().length`)), 'and All mountains shows it again');
   // on the Most liked board the like count shows once, in the value column
   await h.ev(`(() => { CLOUD.mountains.forEach((m) => { m.likes = 3; }); CLOUD.board = 'likes'; refreshCommunity(); })()`); await h.wait(100);
   eq(await h.ev(`document.querySelectorAll('#cmBoard .board .hearts').length`), 0, 'no extra heart tag on the likes board');

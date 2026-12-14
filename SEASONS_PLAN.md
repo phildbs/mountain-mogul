@@ -47,7 +47,7 @@ resort, so three winters fit comfortably in the window for a late entrant.
 
 Status Dec 14: items 1–6 are built on the branch (tests 306, 307, `tests/sql/seasons.sql`). `supabase/seasons.sql` is
 on the live database (all of it, gallery and votes included, Dec 14). People's Choice, results and the copy to an ordinary
-slot are built too (test 308). Still to come: Phil's own season mountain, a Hall of Fame across seasons.
+slot are built too (test 308). First Tracks is on Birch Hollow (`MOUNTAINS.birch`, Dec 14), a Maple Notch-like hill made for it: flat summit, green east ridge (`BIRCH.east`), ledgy west spur; season-only for now (`season: true` keeps it out of the new-mountain list and the boards' menu). Still to come: a Hall of Fame across seasons.
 
 1. **Same randomness by date.** Done on this branch: `SEASONS`, `seasonRoll(d, salt)`; `genDay`/`nextPattern`, the daily
    crowd swing in `demandForDay` and `summerDemand`, `summerWx` and summer booking offers draw from the season's seed,

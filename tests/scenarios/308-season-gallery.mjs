@@ -11,10 +11,10 @@ export default async function({browser,url}) {
   await g.page.evaluate(() => { localStorage.setItem('FAKE_SESSION', JSON.stringify({ user: { id: 'me1', is_anonymous: false, email: 'me1@example.com' } })); const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{"rows":[],"users":{}}'); d.users = d.users || {}; d.users.me1 = { anon: false }; localStorage.setItem('FAKE_DB', JSON.stringify(d)); });
   await g.page.reload();await g.reloaded();
   eq(await g.ev(`[CLOUD.uid,CLOUD.guest]`),['me1',false],'signed in');
-  const away=await g.ev(`MOUNTAIN.id!=='juniper'`);
+  const away=await g.ev(`MOUNTAIN.id!=='birch'`);
   await g.click('#seasonCard [data-slot=seasonJoin]');if(away)await g.reloaded();await g.wait(400);
-  eq(await g.ev(`[MOUNTAIN.id,!!state.cmp,state.started]`),['juniper',true,true],'in the season');
-  await g.ev(SETUPS.juniperStarter);
+  eq(await g.ev(`[MOUNTAIN.id,!!state.cmp,state.started]`),['birch',true,true],'in the season');
+  await g.ev(`buildStarter(true)`);
   await g.ev(`(() => {for(let k=0;k<NV*NV;k++)NS[k]=50;refreshSnowState(todayWx());openDay();state.speed=0;})()`);await g.ev(SETUPS.finishDay);await g.ev(`nextDay()`);
   const sid=await g.ev(`slots.active`);
   // other entrants: four public resorts with photos

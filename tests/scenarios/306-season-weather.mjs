@@ -11,12 +11,12 @@ const note=`(() => {for(const w of state.wx.days)(window.__fc[w.d]=window.__fc[w
 const fc=`window.__fc`;
 export default async function({browser,url}) {
   // A: a starter resort that opens every day, with guests drawing random numbers all day
-  const a=await openGame(browser,url);await a.click('#startBtn');await a.ev(SETUPS.juniperStarter);await a.ev(join);
+  const a=await openGame(browser,url,{mountain:'birch'});await a.click('#startBtn');await a.ev(`buildStarter(true)`);await a.ev(join);
   const swA={};
   for(let k=0;k<6;k++){const n=await a.ev(note);swA[n.d]=n.swing;await a.ev(`(() => {openDay();state.speed=0;})()`);await a.ev(SETUPS.finishDay);await a.ev(`nextDay()`);}
   const guestsA=await a.ev(`(state.history||[]).filter((h)=>h.season===1||h.season==null).map((h)=>h.guests||0)`);
   // B: an empty mountain that waits out the days, stirs the random numbers in between and reloads half way
-  const b=await openGame(browser,url);await b.click('#startBtn');await b.ev(join);
+  const b=await openGame(browser,url,{mountain:'birch'});await b.click('#startBtn');await b.ev(join);
   const swB={};
   for(let k=0;k<12;k++){
     if(k===5){const keep=await b.ev(`JSON.stringify(window.__fc)`);await b.ev(`saveNow()`);await b.page.reload();await b.reloaded();await b.ev(`(() => {$('startBtn').click();state.speed=0;})()`);await b.ev(`window.__fc=${keep}`);
