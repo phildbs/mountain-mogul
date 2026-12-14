@@ -186,7 +186,7 @@ const POI = `(() => { const real = world.trails.filter((t) => !t.virtual), P = [
   const len = (l) => Math.hypot(l.b.x - l.a.x, l.b.z - l.a.z);
   const big = world.lifts.filter((l) => l.type === 'tram').sort((a, b) => len(b) - len(a))[0] || world.lifts.filter((l) => l.type === 'gondola').sort((a, b) => len(b) - len(a))[0];
   const top = world.lifts.slice().sort((a, b) => heightAt(b.b.x, b.b.z) - heightAt(a.b.x, a.b.z))[0];
-  const homes = world.buildings.filter((B) => ['lodge', 'restaurant', 'cafe', 'bar', 'fine', 'store', 'gift', 'rental', 'school', 'pizza', 'firepit', 'picnic', 'hotel', 'tree'].includes(B.type));
+  const homes = world.buildings.filter((B) => ['lodge', 'restaurant', 'cafe', 'bar', 'fine', 'store', 'gift', 'rental', 'school', 'pizza', 'firepit', 'picnic', 'hotel'].includes(B.type));
   const rides = world.buildings.filter((B) => ['zip', 'bike'].includes(B.type));
   return { box: { x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: (h0 + h1) / 2, size: Math.max(x1 - x0, z1 - z0) }, crowd: hot(gp, 14), village: hot(homes, 30), rides: hot(rides, 30),
     big: big && { a: big.a, b: big.b, len: len(big) }, top: top && { x: top.b.x, z: top.b.z } }; })()`;
