@@ -205,7 +205,7 @@ const play = async (g, u, i, st) => step(g, st.c(u));
 for (const k of ['ov1', 'ov2', 'ov3', 'ov4']) defShot(k, 2.6, async () => {
   const { g, p } = await scene(k, [WINTER], 11 * 60);
   const b = p.box, v = b.size * 0.9;
-  return { g, c: move({ x: b.x, z: b.z, y: b.y, viewH: v * 1.04, az: 0.2 }, { x: b.x, z: b.z, y: b.y, viewH: v, az: 0.42 }, (u) => u) };
+  return { g, c: move({ x: b.x, z: b.z, y: b.y, viewH: v * 1.04, az: 0.2, tallK: 1.25 }, { x: b.x, z: b.z, y: b.y, viewH: v, az: 0.42, tallK: 1.25 }, (u) => u) };
 }, play);
 
 // Busy midday close-ups, drifting across the spot.
