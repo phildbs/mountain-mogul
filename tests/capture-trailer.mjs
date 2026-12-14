@@ -178,7 +178,7 @@ defShot('grow', 8, async () => {
 // rides, its tram (or longest gondola) and the top of its highest lift.
 const POI = `(() => { const real = world.trails.filter((t) => !t.virtual), P = [];
   for (const t of real) for (const s of t.samples) P.push(s); for (const l of world.lifts) P.push(l.a, l.b); for (const B of world.buildings) P.push(B);
-  const xs = P.map((p) => p.x), zs = P.map((p) => p.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+  const hs = P.map((p) => heightAt(p.x, p.z)), h0 = Math.min(...hs), h1 = Math.max(...hs), xs = P.map((p) => p.x), zs = P.map((p) => p.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
   const hot = (list, cell) => { const m = new Map(); let best = null; for (const p of list) { const k = Math.floor(p.x / cell) + ',' + Math.floor(p.z / cell), n = (m.get(k) || 0) + 1; m.set(k, n); if (!best || n > best.n) best = { n, k }; }
     if (!best) return null; const [i, j] = best.k.split(',').map(Number), inC = list.filter((p) => Math.floor(p.x / cell) === i && Math.floor(p.z / cell) === j);
     return { x: inC.reduce((s, p) => s + p.x, 0) / inC.length, z: inC.reduce((s, p) => s + p.z, 0) / inC.length, n: best.n }; };
@@ -188,7 +188,7 @@ const POI = `(() => { const real = world.trails.filter((t) => !t.virtual), P = [
   const top = world.lifts.slice().sort((a, b) => heightAt(b.b.x, b.b.z) - heightAt(a.b.x, a.b.z))[0];
   const homes = world.buildings.filter((B) => ['condo', 'hotel', 'lodge', 'restaurant', 'cafe', 'bar', 'fine', 'store', 'gift', 'rental', 'school'].includes(B.type));
   const rides = world.buildings.filter((B) => ['zip', 'bike'].includes(B.type));
-  return { box: { x: (x0 + x1) / 2, z: (z0 + z1) / 2, size: Math.max(x1 - x0, z1 - z0) }, crowd: hot(gp, 14), village: hot(homes, 30), rides: hot(rides, 30),
+  return { box: { x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: (h0 + h1) / 2, size: Math.max(x1 - x0, z1 - z0) }, crowd: hot(gp, 14), village: hot(homes, 30), rides: hot(rides, 30),
     big: big && { a: big.a, b: big.b, len: len(big) }, top: top && { x: top.b.x, z: top.b.z } }; })()`;
 
 // Which resort each shot comes from (beyond the building shots on Pine Pines). Every shot shows a different one.
@@ -204,7 +204,7 @@ const play = async (g, u, i, st) => step(g, st.c(u));
 for (const k of ['ov1', 'ov2', 'ov3', 'ov4']) defShot(k, 2.6, async () => {
   const { g, p } = await scene(k, [WINTER], 11 * 60);
   const b = p.box, v = b.size * 0.82;
-  return { g, c: move({ x: b.x, z: b.z, viewH: v * 1.04, az: 0.2 }, { x: b.x, z: b.z, viewH: v, az: 0.42 }, (u) => u) };
+  return { g, c: move({ x: b.x, z: b.z, y: b.y, viewH: v * 1.04, az: 0.2 }, { x: b.x, z: b.z, y: b.y, viewH: v, az: 0.42 }, (u) => u) };
 }, play);
 
 // Busy midday close-ups, drifting across the spot.
@@ -233,7 +233,7 @@ defShot('summer', 4, async () => {
 // Dusk to night over a whole mountain: the trail lights come on.
 defShot('dusk', 6, async () => {
   const { g, p } = await scene('dusk', [WINTER, TORCH_NIGHT], 15 * 60 + 20), b = p.box;
-  return { g, c: move({ x: b.x, z: b.z, viewH: b.size * 0.78, az: 0.5 }, { x: b.x, z: b.z + b.size * 0.08, viewH: b.size * 0.6, az: 0.3 }, (u) => u) };
+  return { g, c: move({ x: b.x, y: b.y, z: b.z, viewH: b.size * 0.78, az: 0.5 }, { x: b.x, y: b.y, z: b.z + b.size * 0.08, viewH: b.size * 0.6, az: 0.3 }, (u) => u) };
 }, async (g, u, i, st) => step(g, st.c(u), { sim: 75 * 60 / (6 * FPS) })); // 75 game minutes in 6 seconds
 
 // The torchlight parade and fireworks over the base.
@@ -248,21 +248,21 @@ defShot('fireworks', 5, async () => {
 defShot('finale', 7, async () => {
   const { g, p } = await scene('finale', [WINTER, TORCH_NIGHT], TORCH_FW_AT + 4), b = p.box;
   const s = await g.ev(`(() => { const s = fireworksSpot(); return { x: s.x, z: s.z, y: heightAt(s.x, s.z) + 20 }; })()`);
-  return { g, c: move({ ...s, viewH: 80, az: 0.4, el: 0.36 }, { x: b.x, z: b.z, y: s.y, viewH: b.size * 0.85, az: 0.3, el: 0.47 }) };
+  return { g, c: move({ ...s, viewH: 80, az: 0.4, el: 0.36 }, { x: b.x, z: b.z, y: b.y, viewH: b.size * 0.85, az: 0.3, el: 0.47 }) };
 }, play);
 
 // ---------- Stills ----------
 // name: [resort, setup snippets, time, camera from the resort's places]. One picture each, no text.
 const STILLS = {
-  overview: ['glacier-crest', [WINTER], 11 * 60, (p) => ({ x: p.box.x, z: p.box.z, viewH: p.box.size * 0.78, az: 0.35, el: 0.5 })],
-  custom: ['powder-pass', [WINTER], 11 * 60, (p) => ({ x: p.box.x, z: p.box.z, viewH: p.box.size * 0.78, az: 0.3, el: 0.5 })],
+  overview: ['glacier-crest', [WINTER], 11 * 60, (p) => ({ x: p.box.x, y: p.box.y, z: p.box.z, viewH: p.box.size * 0.78, az: 0.35, el: 0.5 })],
+  custom: ['powder-pass', [WINTER], 11 * 60, (p) => ({ x: p.box.x, y: p.box.y, z: p.box.z, viewH: p.box.size * 0.78, az: 0.3, el: 0.5 })],
   base: ['cannon', [WINTER], 11 * 60 + 30, (p) => ({ ...p.crowd, viewH: 40, az: 0.3, el: 0.55 })],
   crowd: ['storm-lake', [WINTER], 11 * 60 + 30, (p) => ({ ...p.crowd, viewH: 24, az: 0.25, el: 0.6 })],
   village: ['glacier-hollow', [WINTER], 12 * 60, (p) => ({ ...p.village, viewH: 34, az: 0.5, el: 0.6 })],
   tram: ['wolf-pines', [WINTER], 12 * 60, (p) => ({ x: (p.big.a.x + p.big.b.x) / 2, z: (p.big.a.z + p.big.b.z) / 2, viewH: p.big.len * 0.65, az: 0.3, el: 0.5 })],
   summit: ['granite-ridge', [WINTER], 12 * 60, (p) => ({ ...p.top, viewH: 46, az: 0.2, el: 0.5 })],
-  golden: ['spruce-valley', [WINTER], 16 * 60 + 6, (p) => ({ x: p.box.x, z: p.box.z, viewH: p.box.size * 0.62, az: 0.5, el: 0.5 })],
-  night: ['aspen-pass', [WINTER, TORCH_NIGHT], 1000, (p) => ({ x: p.box.x, z: p.box.z, viewH: p.box.size * 0.65, az: 0.35, el: 0.45 })],
+  golden: ['spruce-valley', [WINTER], 16 * 60 + 6, (p) => ({ x: p.box.x, y: p.box.y, z: p.box.z, viewH: p.box.size * 0.62, az: 0.5, el: 0.5 })],
+  night: ['aspen-pass', [WINTER, TORCH_NIGHT], 1000, (p) => ({ x: p.box.x, y: p.box.y, z: p.box.z, viewH: p.box.size * 0.65, az: 0.35, el: 0.45 })],
   summer: ['elk-basin', [SUMMER_DAY, SUMMER], 13 * 60, (p) => ({ ...(p.rides || p.crowd), viewH: 60, az: 0.3, el: 0.52 })],
 };
 
