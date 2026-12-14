@@ -31076,7 +31076,7 @@ function renderReferrals() {
   const head = title => `<div class="cm-head"><div><div class="eyebrow">Invite friends</div><h2 id="refTitle">${title}</h2></div><button class="x" data-ref="close" aria-label="Close invitations">✕</button></div>`;
   const rules = '<p class="help">A new friend must create a resort, confirm their account, and complete 7 operating days across at least 3 real days. Each completed day must save online. Up to 3 friends can earn you $100,000 each, for $300,000 total across your account.</p>';
   const ready = (data.friends || []).find(f => f.qualified && !f.claimed);
-  const canClaim = ready && paid < 3 && !state.sandbox && !state.devRun && !state.bankrupt && state.phase !== 'open';
+  const canClaim = ready && paid < 3 && !state.sandbox && !state.devRun && !state.bankrupt && state.phase !== 'open' && !cmpOn(); // seasons: everyone starts with the same money
   let body;
   if (refMode === 'prompt') {
     body = `${head('Your mountain is worth sharing')}${referralPhotoHtml()}<p>Invite a friend to explore <b>${esc(state.resortName)}</b> and start a mountain of their own.</p>
@@ -31092,7 +31092,7 @@ function renderReferrals() {
     body = `${head('Bring friends to the mountain')}<div class="ref-reward"><strong>${money(paid*100000)}</strong><span>earned · ${qualified} of 3 friends qualified</span></div>
       <div class="ref-steps">${[1,2,3].map(n=>`<div class="ref-step ${qualified >= n ? 'done' : ''}"><b>Friend ${n}</b>$100,000</div>`).join('')}</div>
       ${rows || '<p>No friends yet. Share your mountain and give someone their first look at Mountain Mogul.</p>'}
-      ${canClaim ? `<button class="btn wide" data-ref="claim" data-invitation="${esc(ready.id)}" ${refClaimBusy ? 'disabled' : ''}>${refClaimBusy ? 'Receiving…' : 'Claim $100,000'}</button><p class="help">Paid into ${esc(state.resortName)}. Each reward can go to one resort.</p>` : ready && paid<3 ? '<p class="help">Open a regular resort and finish the day to claim your reward.</p>' : ''}
+      ${canClaim ? `<button class="btn wide" data-ref="claim" data-invitation="${esc(ready.id)}" ${refClaimBusy ? 'disabled' : ''}>${refClaimBusy ? 'Receiving…' : 'Claim $100,000'}</button><p class="help">Paid into ${esc(state.resortName)}. Each reward can go to one resort.</p>` : ready && paid<3 ? `<p class="help">${cmpOn() ? 'Rewards can’t go into a season resort. Open one of your own mountains to claim it.' : 'Open a regular resort and finish the day to claim your reward.'}</p>` : ''}
       ${referralPhotoHtml()}<button class="btn ${canClaim ? 'secondary' : ''} wide" data-ref="share">Share my mountain</button>
       <label class="field-label" for="refLink">Your invitation link</label><input id="refLink" class="ref-link" readonly value="${esc(link)}" aria-label="Your invitation link"><button class="link" data-ref="copy">Copy invitation link</button>
       ${paid>=3 ? '<p class="help">All three cash rewards received. You can keep inviting friends.</p>' : ''}
@@ -31109,7 +31109,7 @@ async function copyInvitation() {
   catch (e) { $('refLink')?.select(); $('refFeedback').textContent = 'Select and copy your invitation link above.'; }
 }
 async function claimReferral(invitation) {
-  if (refClaimBusy || !UUID_RE.test(invitation || '') || visiting || practice || state.phase === 'open' || state.sandbox || state.devRun || state.bankrupt || CLOUD.guest) return;
+  if (refClaimBusy || !UUID_RE.test(invitation || '') || visiting || practice || state.phase === 'open' || state.sandbox || state.devRun || state.bankrupt || CLOUD.guest || cmpOn()) return;
   const uid = CLOUD.uid, id = slots.active;
   refClaimBusy = true; renderReferrals();
   try {
@@ -33906,6 +33906,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.53.1', date: 'Dec 14, 2026', title: 'First Tracks: fairer standings', small: true, items: [
+    'Invitation rewards can’t be paid into a season resort, so every First Tracks entry starts with the same money. Claim them in one of your own mountains.',
+    'A place in the First Tracks standings comes with your first finished winter, and a tie goes to whoever got there first.',
+    'Restarting a season resort also takes its People’s Choice photo out of the gallery.'] },
   { v: '4.53.0', date: 'Dec 15, 2026', title: 'First Tracks, the first season', items: [
     'New: Seasons. First Tracks is a beta competition for December: one mountain, the same start and the same weather for everyone, and three winters to build the best resort. Its card is at the top of the title screen.',
     'First Tracks is on a new mountain, Birch Hollow: a small wooded New England hill with a broad, flat summit to build on, a long, gentle ridge that brings a green trail down from the top, ledges for the steep stuff and a hollow in between.',
@@ -35997,6 +36001,7 @@ async function loadStandings(force, id = SEASON_NOW) {
   if (!state.started) renderSlots();
 }
 const myStand = () => (STAND.rows || []).find((r) => r.owner === CLOUD.uid);
+const rankedN = () => (STAND.rows || []).filter((r) => r.rank != null).length; // a place comes with the first finished winter
 function visitEntry(id) {
   const r = (STAND.rows || []).find((x) => x.id === id); if (!r) return;
   if (!CLOUD.mountains.some((m) => m.id === id)) CLOUD.mountains.push({ ...r.summary, id, owner: r.owner, updatedAt: Date.parse(r.at) || 0 });
@@ -36029,6 +36034,10 @@ function restartSeason() {
   const name = state.resortName, run = (state.cmp.run || 1) + 1;
   cancelAuto(); clearUndo(); select(null);
   $('report').hidden = true;
+  const wasPc = sl.pc; delete sl.pc; // the People's Choice photo goes too (the server also drops it when the run changes)
+  if (GAL.photos) GAL.photos.delete(sl.id);
+  if (GAL.rows) GAL.rows = GAL.rows.filter((r) => r.id !== sl.id);
+  if (wasPc && wasPc.sent && !SEASON_TRY && CLOUD.ready) CLOUD.sb.from('season_gallery').delete().eq('mountain_id', sl.id).then(() => {}, () => {});
   sl.run = run; writeSlots();
   try { localStorage.removeItem(slotKey(sl.id)); } catch (e) { /* ignore */ }
   CLOUD.sentJson = '';
@@ -36062,14 +36071,14 @@ function seasonPanel() {
     : pendingFor(sl) ? '<b class="cmp-warn">Your latest changes haven’t saved online yet.</b>' : m ? `Last saved online ${ago(m.updatedAt)}.` : 'Not saved online yet: it saves after the next day.';
   const me = myStand(), rows = STAND.rows || [];
   const top = rows.slice(0, 10), mine = me && !top.includes(me) ? [me] : [];
-  const row = (r) => `<li class="${r.owner === CLOUD.uid ? 'me' : ''}"><span class="rk">${r.rank}</span><span class="nm">${esc(r.name)}${r.guest ? ' <i class="g">Guest</i>' : ''}<small>${r.done ? 'Finished' : `Year ${r.y}${r.d != null && !r.sum ? ` · ${esc(dateLabel(r.d).replace(/^\w+, /, ''))}` : r.sum ? ' · summer' : ''}`}${r.live != null ? ` · this winter ${ptsWord(r.live)}` : ''}</small></span><b>${ptsWord(r.score)}</b>${r.owner === CLOUD.uid ? '' : `<button class="link" data-action="cmpVisit" data-v="${r.id}">Visit</button>`}</li>`;
+  const row = (r) => `<li class="${r.owner === CLOUD.uid ? 'me' : ''}"><span class="rk"${r.rank == null ? ' title="A place comes with the first finished winter"' : ''}>${r.rank == null ? '–' : r.rank}</span><span class="nm">${esc(r.name)}${r.guest ? ' <i class="g">Guest</i>' : ''}<small>${r.done ? 'Finished' : `Year ${r.y}${r.d != null && !r.sum ? ` · ${esc(dateLabel(r.d).replace(/^\w+, /, ''))}` : r.sum ? ' · summer' : ''}`}${r.live != null ? ` · this winter ${ptsWord(r.live)}` : ''}</small></span><b>${ptsWord(r.score)}</b>${r.owner === CLOUD.uid ? '' : `<button class="link" data-action="cmpVisit" data-v="${r.id}">Visit</button>`}</li>`;
   const stand = STAND.err ? '<p class="help">The standings couldn’t load. Try again in a moment.</p>' : !STAND.rows ? '<p class="help">Loading the standings…</p>'
     : rows.length ? `<ol class="cmp-stand">${top.map(row).join('')}${mine.length ? '<li class="gap">…</li>' + mine.map(row).join('') : ''}</ol>` : '<p class="help">No one has saved online yet. Be the first.</p>';
   const restart = visiting || ph !== 'open' ? '' : sheetConfirm ? `<div class="cmp-restart"><p class="help">Start ${esc(state.resortName)} over from Year 1? Everything you’ve built and earned goes, and so does your score. This can’t be undone.</p>
       <div class="row"><button class="btn danger" data-action="cmpYes">Restart from Year 1</button><button class="btn secondary" data-action="cmpNo">Keep playing</button></div></div>`
     : `<button class="btn secondary" data-action="cmpRestart" ${state.phase === 'open' ? 'disabled title="Restart once the day is over"' : ''}>Restart from Year 1</button>`;
   return `<p class="help">${cmpDone() ? `All ${S.years} winters are in.` : `Year ${Math.min(state.season, S.years)} of ${S.years}.`} ${when}</p>
-    <div class="cmp-score"><span>${visiting ? 'Score' : 'Your score'}</span><b>${ptsWord(cmpTotal())}</b>${me ? `<span>#${me.rank} of ${rows.length}</span>` : ''}</div>
+    <div class="cmp-score"><span>${visiting ? 'Score' : 'Your score'}</span><b>${ptsWord(cmpTotal())}</b>${me && me.rank != null ? `<span>#${me.rank} of ${rankedN()}</span>` : ''}</div>
     ${yrs ? `<table class="cmp-years"><thead><tr><th></th><th>Profit</th><th>Happiness</th><th>Score</th></tr></thead><tbody>${yrs}</tbody></table>` : '<p class="help">Your first winter’s score comes in when it ends. Until then, the standings show this winter so far.</p>'}
     ${saved ? `<p class="help">${saved}</p>` : ''}
     <div class="field-label">Standings <button class="link" data-action="cmpStand">Refresh</button></div>${stand}
@@ -36255,7 +36264,7 @@ function renderGallery() {
     : 'The season is over. Here are the results.';
   let podium = '';
   if (over) {
-    const pc = rows.filter((r) => r.place && r.place <= 3 && r.votes > 0), st = (STAND.rows || []).filter((r) => r.rank <= 3);
+    const pc = rows.filter((r) => r.place && r.place <= 3 && r.votes > 0), st = (STAND.rows || []).filter((r) => r.rank != null && r.rank <= 3);
     const li = (me, k, name, by, what) => `<li class="${me ? 'me' : ''}">${medal(k)} ${esc(name)}${by ? ` <small>by ${esc(by)}</small>` : ''} <small>· ${what}</small></li>`;
     podium = `<div class="gal-podium"><div><div class="field-label">Season winners</div>${st.length ? `<ol>${st.map((r) => li(r.owner === CLOUD.uid, r.rank, r.name, r.guest ? 'Guest' : r.summary && r.summary.creator, ptsWord(r.score))).join('')}</ol>` : '<p class="help">Loading…</p>'}</div>
       <div><div class="field-label">People’s Choice</div>${pc.length ? `<ol>${pc.map((r) => li(r.mine, r.place, r.name, r.creator, `${r.votes} ${r.votes === 1 ? 'vote' : 'votes'}`)).join('')}</ol>` : '<p class="help">No votes this time.</p>'}</div></div>`;
@@ -36342,9 +36351,9 @@ function seasonCard() {
   const ph = seasonPhase(S), e = seasonEntry(SEASON_NOW);
   const r = e && slotRows().find((x) => x.id === e.id), sum = (r && (r.id === slots.active && onThisMountain() && state.cmp ? summaryDoc() : r.sum)) || {}, c = sum.cmp;
   if (CLOUD.ready && (!STAND.rows || Date.now() - STAND.at > 60000)) setTimeout(() => loadStandings(false), 0);
-  const me = myStand(), n = (STAND.rows || []).length;
+  const me = myStand(), n = rankedN();
   const when = ph === 'soon' ? `Opens ${whenLocal(S.opens)}` : ph === 'open' ? `${leftWords(Date.parse(S.locks) - Date.now())} left · closes ${whenLocal(S.locks)}` : ph === 'voting' ? `Closed · voting until ${whenLocal(S.closes)}` : 'Closed · results are in';
-  const mineLine = e ? `<p class="cmp-mine"><b>${esc((r && r.name) || 'Your resort')}</b> · ${c ? (c.done ? `${ptsWord(c.score)} · finished` : `Year ${Math.min(c.y, S.years)} of ${S.years} · ${ptsWord(c.score)}`) : 'Year 1'}${me ? ` · #${me.rank} of ${n}` : ''}${ph === 'voting' || ph === 'over' ? ' · <button class="link" data-slot="seasonJoin">Open</button>' : ''}</p>` : '';
+  const mineLine = e ? `<p class="cmp-mine"><b>${esc((r && r.name) || 'Your resort')}</b> · ${c ? (c.done ? `${ptsWord(c.score)} · finished` : `Year ${Math.min(c.y, S.years)} of ${S.years} · ${ptsWord(c.score)}`) : 'Year 1'}${me && me.rank != null ? ` · #${me.rank} of ${n}` : ''}${ph === 'voting' || ph === 'over' ? ' · <button class="link" data-slot="seasonJoin">Open</button>' : ''}</p>` : '';
   const btn = ph === 'voting' ? `<button class="btn" data-slot="galOpen">Vote<span class="cmp-long"> for People’s Choice</span></button>`
     : ph === 'over' ? `<button class="btn" data-slot="galOpen">See the results</button>`
     : e ? `<button class="btn" data-slot="seasonJoin">Continue</button>` : `<button class="btn" data-slot="seasonJoin"${ph === 'soon' ? ` disabled title="Opens ${esc(whenLocal(S.opens))}"` : ''}>Enter<span class="cmp-long"> ${esc(S.name)}</span></button>`;

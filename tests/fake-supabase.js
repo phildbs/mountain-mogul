@@ -26,9 +26,12 @@ function seasonCheck(d, ex, o, me) {
   if (at !== 'open') return 'season_locked';
   const nc = (o.summary && o.summary.cmp) || null;
   if (!nc || nc.id !== now || nc.rules !== 1) return 'season_rules';
+  if (!Array.isArray(nc.years) || nc.years.length > 3 || nc.years.some((v) => !Number.isInteger(v))) return 'season_rules';
   if (!ex) { if (d.rows.some((r) => r.owner === me && r.season === now && r.id !== o.id)) return 'season_entry'; o.season_at = new Date().toISOString(); return null; }
   const oc = ex.summary && ex.summary.cmp, k = (c) => [c.run || 1, c.y || 1, c.d || 0];
   if (oc) { const a = k(nc), b = k(oc); for (let i = 0; i < 3; i++) { if (a[i] > b[i]) break; if (a[i] < b[i]) return 'season_rewind'; } }
+  if (oc && (nc.run || 1) === (oc.run || 1) && (oc.years || []).some((v, i) => nc.years[i] !== v)) return 'season_rewind'; // finished winters stay
+  if (oc && (nc.run || 1) > (oc.run || 1)) d.gallery = (d.gallery || []).filter((g) => g.mountain_id !== ex.id); // a restart takes its photo with it
   if (!oc || JSON.stringify(oc.years) !== JSON.stringify(nc.years) || oc.run !== nc.run) o.season_at = new Date().toISOString();
   return null;
 }
@@ -394,10 +397,12 @@ function query(table) {
       if (fn === 'season_standings') { // as supabase/seasons.sql ranks them
         const yrs = 3, num = (v) => (typeof v === 'number' ? v : null);
         const e = d.rows.filter((r) => r.season === args.pid && r.public).map((r) => { const c = (r.summary && r.summary.cmp) || {};
-          return { id: r.id, owner: r.owner, name: r.summary.name, guest: !!r.summary.guest, score: (Array.isArray(c.years) ? c.years.slice(0, yrs) : []).reduce((a, v) => a + v, 0), live: num(c.live),
+          const w = (Array.isArray(c.years) ? c.years.slice(0, yrs) : []).filter((v) => typeof v === 'number');
+          return { id: r.id, owner: r.owner, name: r.summary.name, guest: !!r.summary.guest, n: w.length, score: w.reduce((a, v) => a + v, 0), live: num(c.live),
             y: c.y, d: c.d, sum: !!c.sum, done: !!c.done, years: c.years, at: r.season_at, summary: r.summary }; });
-        e.sort((a, b) => b.score - a.score || (b.live ?? -1e15) - (a.live ?? -1e15) || String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
-        return { data: e.map((r, i) => ({ rank: i + 1, ...r })), error: null };
+        // a place needs a finished winter; ties go to whoever got there first; the rest follow unranked by this winter so far
+        e.sort((a, b) => (b.n > 0) - (a.n > 0) || b.score - a.score || (a.n > 0 ? String(a.at).localeCompare(String(b.at)) : 0) || (b.live ?? -1e15) - (a.live ?? -1e15) || String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
+        return { data: e.map(({ n, ...r }, i) => ({ rank: n > 0 ? i + 1 : null, ...r })), error: null };
       }
       if (fn === 'season_vote') { // three votes each, signed-in players only, not your own, while voting
         const at = seasonAt(d, args.pid), V = d.votes || (d.votes = []);

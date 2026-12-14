@@ -34,17 +34,34 @@ select pg_temp.ok(pg_temp.up(1, pg_temp.i('s1'), 'first-tracks', '{"id":"first-t
 select pg_temp.ok(pg_temp.up(1, pg_temp.i('s1'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":1,"d":150,"years":[]}') like '%season_rewind%', 'back to Year 1 is refused');
 select pg_temp.ok(pg_temp.up(1, pg_temp.i('s1'), 'first-tracks', '{"id":"first-tracks","run":2,"rules":1,"y":1,"d":9,"years":[],"score":0}') is null, 'a restart goes back to Year 1');
 select pg_temp.ok(pg_temp.up(1, pg_temp.i('s1'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":3,"d":9,"years":[1,2]}') like '%season_rewind%', 'the run before a restart can''t come back');
--- standings: 2 and 3 tie on 900 (2 first), 4 is a guest with 300, 1 has 0 so far with 50 this winter; a private one is left out
+-- standings: 2 and 3 tie on 900 (2 got there first), 4 is a guest with 300, 1 has no finished winter (unranked) with 50 this winter; a private one is left out
 select pg_temp.ok(pg_temp.up(1, pg_temp.i('s1'), 'first-tracks', '{"id":"first-tracks","run":2,"rules":1,"y":1,"d":30,"years":[],"score":0,"live":50}') is null, 'resort 1 plays on');
 select pg_temp.ok(pg_temp.up(2, pg_temp.i('s2'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":2,"d":10,"years":[400,500],"score":999999}') is null, 'resort 2');
 select pg_sleep(0.05);
 select pg_temp.ok(pg_temp.up(3, pg_temp.i('s3'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":3,"d":10,"years":[900],"score":900}') is null, 'resort 3');
-select pg_temp.ok(pg_temp.up(4, pg_temp.i('s4'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":4,"d":10,"years":[100,100,100,5000],"score":5300,"done":true}') is null, 'resort 4 (a guest, four winters)');
+select pg_temp.ok(pg_temp.up(4, pg_temp.i('s4'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":4,"d":10,"years":[100,100,100,5000],"score":5300,"done":true}') like '%season_rules%', 'four winters are refused');
+select pg_temp.ok(pg_temp.up(4, pg_temp.i('s4'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":2,"d":10,"years":[100,"x"]}') like '%season_rules%', 'a winter that isn''t a number is refused');
+select pg_temp.ok(pg_temp.up(4, pg_temp.i('s4'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":2,"d":10,"years":{"a":1}}') like '%season_rules%', 'winters that aren''t a list are refused');
+select pg_temp.ok(pg_temp.up(4, pg_temp.i('s4'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":3,"d":10,"years":[100,100],"score":200}') is null, 'resort 4 (a guest)');
+select pg_temp.ok(pg_temp.up(4, pg_temp.i('s4'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":4,"d":10,"years":[100,999,100],"score":1199}') like '%season_rewind%', 'a finished winter can''t change');
+select pg_temp.ok(pg_temp.up(4, pg_temp.i('s4'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":4,"d":10,"years":[100,100,100],"score":300,"done":true}') is null, 'resort 4 finishes');
 select pg_temp.ok(pg_temp.up(3, pg_temp.i('p3'), null, null, false) is null, 'a private ordinary resort');
 set role anon;
 create temp table st as select * from public.season_standings('first-tracks');
 reset role;
-select pg_temp.ok((select string_agg(name || ':' || score, ',' order by rank) from st) = 'R2:900,R3:900,R4:300,R1:0', 'standings order: ' || (select string_agg(name || ':' || score, ',' order by rank) from st));
+select pg_temp.ok((select string_agg(name || ':' || score || ':' || coalesce(rank::text, '-'), ',' order by rank nulls last) from st) = 'R2:900:1,R3:900:2,R4:300:3,R1:0:-', 'standings order: ' || (select string_agg(name || ':' || score || ':' || coalesce(rank::text, '-'), ',' order by rank nulls last) from st));
+-- a tie goes to whoever got there first, not to who is ahead this winter: 3 plays on (same winters) with a big winter so far
+select pg_temp.ok(pg_temp.up(3, pg_temp.i('s3'), 'first-tracks', '{"id":"first-tracks","run":1,"rules":1,"y":3,"d":20,"years":[900],"score":900,"live":99999}') is null, 'resort 3 plays on');
+set role anon;
+select pg_temp.ok((select string_agg(name, ',' order by rank) from public.season_standings('first-tracks') where rank <= 2) = 'R2,R3', 'the tie stays with resort 2');
+reset role;
+-- odd data doesn't stop the list: a stray value bypassing the checks
+alter table public.mountains disable trigger user;
+update public.mountains set summary = jsonb_set(summary, '{cmp,live}', '"lots"') where id = pg_temp.i('s1');
+alter table public.mountains enable trigger user;
+set role anon;
+select pg_temp.ok((select count(*) from public.season_standings('first-tracks')) = 4, 'odd data still lists');
+reset role;
 select pg_temp.ok((select guest from st where name = 'R4') and not (select guest from st where name = 'R2'), 'guests are marked');
 select pg_temp.ok((select live from st where name = 'R1') = 50, 'this winter so far');
 -- People's Choice: entries while open, from your own season resort only
@@ -65,6 +82,12 @@ reset role;
 select pg_temp.ok(pg_temp.vote(2, 's1') like '%season_vote_closed%', 'no votes while the season is open');
 create temp table gl as select * from public.season_gallery_list('first-tracks');
 select pg_temp.ok((select count(*) from gl) = 3 and (select bool_and(votes is null and creator is null and place is null) from gl), 'the gallery lists entries without totals or creators');
+-- a restart takes the People's Choice photo with it
+select pg_temp.ok(pg_temp.gal(4, 's4') is null, 'resort 4 enters the gallery');
+select pg_temp.ok(pg_temp.up(4, pg_temp.i('s4'), 'first-tracks', '{"id":"first-tracks","run":2,"rules":1,"y":1,"d":9,"years":[]}') is null, 'resort 4 restarts');
+select pg_temp.ok(not exists (select 1 from public.season_gallery where mountain_id = pg_temp.i('s4')), 'a restart clears the gallery entry');
+-- referral rewards can't go into a season resort, and the reward stays unclaimed
+select pg_temp.ok(pg_temp.err(format('insert into referral_private.rewards(inviter, ordinal, invitation, mountain) values (%L, 1, null, %L)', (select id from u where n = 1), pg_temp.i('s1'))) like '%season_referral%', 'no referral reward into a season resort');
 -- the lock
 update public.seasons set locks_at = now() - interval '1 second' where id = 'first-tracks';
 select pg_temp.ok(pg_temp.up(1, pg_temp.i('s1'), 'first-tracks', '{"id":"first-tracks","run":2,"rules":1,"y":1,"d":31,"years":[]}') like '%season_locked%', 'saves after the lock are refused');

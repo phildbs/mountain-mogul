@@ -44,6 +44,11 @@ export default async function({browser,url}) {
   const pan=await g.ev(`({txt:$('sheet').textContent,me:!!$('sheet').querySelector('.cmp-stand li.me'),rank:myStand()&&myStand().score})`);
   assert(/Your score/.test(pan.txt)&&/2,300 points/.test(pan.txt),'the panel shows the score');
   assert(pan.me,'your row in the standings');eq(pan.rank,2300,'the standings add up the winters');
+  // referral rewards stay out of season resorts (everyone starts with the same money)
+  const ref=await g.ev(`(() => {const gu=CLOUD.guest,rs=refState;CLOUD.guest=false;refState={available:true,signed_in:true,claimed:0,qualified:1,friends:[{id:'11111111-1111-4111-8111-111111111111',qualified:true,claimed:false,days:7,real_days:3}]};renderReferrals();const t=$('refBody').innerHTML;CLOUD.guest=gu;refState=rs;return {claim:/data-ref="claim"/.test(t),msg:/can’t go into a season resort/.test(t)};})()`);
+  eq([ref.claim,ref.msg],[false,true],'no referral claim in a season resort');
+  // a People's Choice entry, to see the restart take it out
+  await g.ev(`(() => {const sl=activeSlot();sl.pc={sent:true,at:Date.now()};writeSlots();const d=JSON.parse(localStorage.getItem('FAKE_DB'));(d.gallery=d.gallery||[]).push({mountain_id:sl.id,season:'first-tracks',owner:CLOUD.uid,photo:'data:x',note:''});localStorage.setItem('FAKE_DB',JSON.stringify(d));})()`);
   // Restart: everything goes, Year 1 again, same weather
   await g.ev(`select(null)`);
   await g.ev(`(() => {openManage('season');})()`);await g.click('[data-action=cmpRestart]');await g.click('[data-action=cmpYes]');await g.wait(300);
@@ -52,6 +57,9 @@ export default async function({browser,url}) {
   eq(r.cash,j.cash,'the starting money again');eq(r.wx,j.wx,'and the same weather');
   await g.ev(`(async () => {CLOUD.lastUp=0;await cloudSave(true);})()`);
   eq(await g.ev(`(() => {const d=JSON.parse(localStorage.getItem('FAKE_DB'));const x=d.rows.find((x)=>x.id===slots.active);return [x.summary.cmp.run,x.summary.cmp.years.length,CLOUD.error];})()`),[2,0,''],'the restart saved online');
+  eq(await g.ev(`(() => {const d=JSON.parse(localStorage.getItem('FAKE_DB'));return [!!activeSlot().pc,(d.gallery||[]).some((x)=>x.mountain_id===slots.active)];})()`),[false,false],'the restart took the People\'s Choice photo out');
+  await g.ev(`loadStandings(true)`);
+  eq(await g.ev(`[myStand()&&myStand().rank,rankedN()]`),[null,0],'no place until a winter is finished');
   // a device without it: Continue on the card picks it up from online
   const sid=await g.ev(`slots.active`);
   await g.ev(`(() => {const sid=slots.active;useSlot(slots.list.find((s)=>!s.season).id);localStorage.removeItem(slotKey(sid));slots.list=slots.list.filter((s)=>!s.season);writeSlots();})()`);
