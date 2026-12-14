@@ -13866,7 +13866,7 @@ function trailFit(T, g, idx = 0) {
   }
   if (T.glade && r > g.ab) { const A = areaById(T.glade); if (A && A.signs) return -60; } // "Experts only" signs turn the rest away
   let v;
-  if (r > g.ab) v = -7 * (r - g.ab);
+  if (r > g.ab) v = -11 * (r - g.ab); // was −7 (4.50.0): a busy green scored below an empty blue, and beginners took the blue
   else if (r === g.pref) v = 3;
   else if (r === g.ab) v = 2.2;
   else v = 1.2 - 0.4 * (g.ab - r - 1);
@@ -15299,8 +15299,9 @@ function updateSki(g, dt) {
   const sp = SKI_SPEED[g.ab] * (0.8 + Math.min(0.3, T.gr[i0])) * (r > g.ab ? 0.55 : 1) * rough, was = g.s;
   g.s += sp * dt;
   if (g.fs && T.fx && T.fx.length) for (const f of T.fx) if (f.s1 > was && f.s1 <= g.s && ridesFeat(g, f) && featHit(g, T, f)) return;
-  // Falls are rare, likelier on terrain beyond the skier and on crowded trails.
-  const risk = 1.6e-6 * (r > g.ab ? 4 : 1) * (1 + (T.crowd || 0)) * (g.ab === 0 && !g.lessoned ? 1.4 : 1) * (g.first && g.learnLaps < 3 && !g.lessoned && !T.virtual ? 1.5 : 1)
+  // Falls are rare, likelier on terrain beyond the skier and on crowded trails. Crowding raises the risk up to 3 times,
+  // easing off as it builds (4.50.0): it had no limit, and a packed green was nearly 6 times as risky.
+  const cr = T.crowd || 0, risk = 1.6e-6 * (r > g.ab ? 4 : 1) * (1 + 2 * cr / (2 + cr)) * (g.ab === 0 && !g.lessoned ? 1.4 : 1) * (g.first && g.learnLaps < 3 && !g.lessoned && !T.virtual ? 1.5 : 1)
     * surfRisk(surf, g.ab) * (todayWx().type === 'ice' ? 1.6 : 1)
     * (T.glade ? T.gladeRisk * (surf === 'powder' ? 1.25 : 1) : 1); // trees: tighter is riskier; deep powder hides tree wells
   if (Math.random() < risk * dt) return injure(g, T);
@@ -15620,6 +15621,7 @@ function simRun(dt) {
   if (state.time >= (today.heatT || 0)) { today.heatT = Math.floor(state.time) + 1; heatSample(); }
   if (guests.some((g) => g.gone)) guests = guests.filter((g) => !g.gone);
   walkLoopEnd();
+  countCrowd();
   if (onMountain > today.peak) today.peak = onMountain;
   if (state.time >= closeTime() && !today.closed) {
     today.closed = true;
@@ -15721,7 +15723,7 @@ function openDay() {
   if (ops.night) schedule.push(...nightSchedule(Math.ceil(nightDemand(n) / AGENT)));
   if (!sm) schedule.push(...eveningSchedule(n));
   schedule.sort((a, b) => b.t - a.t);
-  guests = []; cars = []; gById.clear(); resetClasses(); buses = []; busPending = 0; nextBusAt = DAY_OPEN; nextParkAt = DAY_OPEN; offQueue = []; offCars = [];
+  guests = []; cars = []; gById.clear(); resetClasses(); buses = []; busPending = 0; nextBusAt = DAY_OPEN; nextParkAt = DAY_OPEN; offQueue = []; offCars = []; countCrowd();
   for (const L of world.lifts) initLiftSim(L);
   for (const s of stalls) s.car = null;
   refreshTimebar(true); renderSheet(); scheduleSave();
@@ -15830,7 +15832,7 @@ function endDay() {
     priceBy: today.priceBy ? JSON.parse(JSON.stringify(today.priceBy)) : null,
     diaries: today.diaries ? today.diaries.map(({ last, qAt, ...d }) => d) : null,
   };
-  guests = []; cars = []; gById.clear(); resetClasses(); schedule = []; buses = []; busPending = 0; rackMin = -1; offQueue = []; offCars = []; // everyone has gone home, off-site parkers too
+  guests = []; cars = []; gById.clear(); resetClasses(); schedule = []; buses = []; busPending = 0; rackMin = -1; offQueue = []; offCars = []; countCrowd(); // everyone has gone home, off-site parkers too
   endOps();
   for (const L of world.lifts) initLiftSim(L);
   for (const B of world.buildings) { const y = B.yday; initBldSim(B); B.yday = y; }
@@ -17034,6 +17036,15 @@ function guestPos(g) {
 }
 const walkLane = new WeakMap(); // drawn sideways step of each walker (guestPos)
 let figScale = 1, onMountain = 0;
+// Guests on the mountain and how crowded each trail is, counted every sim step (4.50.0). They were counted only while
+// drawing, so Skip, a simulated day and the tests kept the morning's empty trails all day: about a third of the injuries
+// and $100k a day better than the same day watched.
+function countCrowd() {
+  onMountain = 0;
+  for (const t of world.trails) t.count = 0;
+  for (const g of guests) { if (g.st === 'incar' || g.gone) continue; onMountain++; if (g.st === 'ski') g.T.count++; }
+  for (const t of world.trails) t.crowd = t.count * AGENT / Math.max(4, t.an.len * (t.hwAvg || trailHW(t)) * 0.06);
+}
 const FIG_LOD = 80, CHAIR_LOD = 110; // zoomed out past these, skiers and chairs aren't drawn
 // What the camera sees, for leaving out figures off the screen: zoomed in on a big resort, most of its thousands of guests
 // are out of view, and placing them all cost 8 to 13 ms a frame (Granite Ridge, Glacier Hollow, Dec 3).
@@ -17044,13 +17055,10 @@ function drawPeople() {
   const showFigs = cam.viewH <= FIG_LOD;
   if (showFigs) { camera.updateMatrixWorld(); figViewM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); figView.setFromProjectionMatrix(figViewM); }
   let n = 0, nb = 0;
-  onMountain = 0; oldLessons.clear();
-  for (const t of world.trails) t.count = 0;
+  oldLessons.clear();
   for (const g of guests) {
     if (g.st === 'incar' || g.gone) continue;
-    onMountain++;
     if (g.st === 'lesson') noteLesson(g);
-    if (g.st === 'ski') g.T.count++;
     if (!showFigs || n >= MAX_G || (g.st === 'inside' && g.deck < 0) || g.st === 'room' || g.st === 'xride' || g.st === 'xbus') { g.px = null; continue; }
     const p = guestPos(g);
     g.px = p.x; g.py = p.y; g.pz = p.z;
@@ -17074,7 +17082,6 @@ function drawPeople() {
     M.instanceMatrix.updateRange.count = n * 16; M.instanceMatrix.needsUpdate = true;
     M.instanceColor.updateRange.count = n * 3; M.instanceColor.needsUpdate = true;
   }
-  for (const t of world.trails) t.crowd = t.count * AGENT / Math.max(4, t.an.len * (t.hwAvg || trailHW(t)) * 0.06);
   let c = 0;
   for (const car of cars) {
     if (c >= MAX_CARS) break;
@@ -17143,7 +17150,7 @@ function packGuests(list) {
   });
   return { k: keys, t, r };
 }
-/* The same packing read straight from the live guests (4.49.4): exactly the text packGuests(list.map(saveGuest)) makes,
+/* The same packing read straight from the live guests (4.50.0): exactly the text packGuests(list.map(saveGuest)) makes,
    by a row maker written out for the day's fields (like GuestShape), so each field is read by its name in the code
    rather than copied twice and looked up by a name held in a variable. A 6,000-guest autosave paused the game for about
    0.2 s, half of it here: about 95 → 30 ms. A value is what saveGuest gives: the guest's own fields, the trail and lift by
@@ -17213,7 +17220,7 @@ function serializeSim() {
 }
 function restoreSim(sim) {
   rackMin = -1;
-  guests = []; cars = []; schedule = []; gById.clear(); resetClasses(); today = null; buses = []; busPending = 0; runOps = null; offQueue = []; offCars = [];
+  guests = []; cars = []; schedule = []; gById.clear(); resetClasses(); today = null; buses = []; busPending = 0; runOps = null; offQueue = []; offCars = []; countCrowd();
   for (const L of world.lifts) initLiftSim(L);
   for (const B of world.buildings) initBldSim(B);
   if (state.phase !== 'open' || !sim) { if (state.phase === 'open') state.phase = 'closed'; return; }
@@ -17261,6 +17268,7 @@ function restoreSim(sim) {
     if (s.riders && s.riders.length === L.chairCount) L.riders = s.riders;
     if (L.midUp && s.midQ) { L.midUp.queue = s.midQ.map((id) => gById.get(id)).filter(Boolean); L.midUp.incoming = s.midIn || 0; }
   }
+  countCrowd(); // the trails as busy as when it was saved
 }
 /* =====================================================================
    BUILDINGS: types and prices
@@ -33598,7 +33606,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
-  { v: '4.49.4', date: 'Dec 14, 2026', title: 'Shorter pauses when the game saves', small: true, items: [
+  { v: '4.50.0', date: 'Dec 14, 2026', title: 'Busy trails, beginners and Skip', items: [
+    'Skipping to the day report now plays the day just as watching it would. Skip didn’t notice how busy trails got, so skipped days had far fewer falls and injury claims, more money and a peak of 0 guests on the report. Days you skip will now match the days you watch.',
+    'Beginners would rather share a busy green than take a run that’s too hard. They used to leave crowded greens for blues and blacks, and fell and complained there.',
+    'A crowded trail still means more falls, but no more than three times as many. A packed beginner run used to be nearly six times as risky.',
     'At very busy resorts the game paused for a moment every time it saved. That pause is now about half as long.',
   ] },
   { v: '4.49.3', date: 'Dec 14, 2026', title: 'Leaderboard rank fits', small: true, items: [
