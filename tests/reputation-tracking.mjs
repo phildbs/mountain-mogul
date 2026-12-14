@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
 const src=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const fn=name=>{const a=src.indexOf('function '+name+'(');assert(a>=0);return src.slice(a,src.indexOf('\n}',a)+2);};
-const ctx={state:{reputation:1,repLog:null,day:10,season:2,phase:'open',history:null,lastReport:null},clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),dateLabel:d=>'Day '+d,esc:s=>String(s).replaceAll('<','&lt;').replaceAll('>','&gt;')};
+const ctx={SZN:()=>'Season',state:{reputation:1,repLog:null,day:10,season:2,phase:'open',history:null,lastReport:null},clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),dateLabel:d=>'Day '+d,esc:s=>String(s).replaceAll('<','&lt;').replaceAll('>','&gt;')};
 const constants=['repPoints','repDelta','repWordOf'].map(n=>src.match(new RegExp('const '+n+' = [^\\n]+'))[0]).join('\n');
 const api=runInNewContext(constants+'\n'+['changeReputation','reputationRows','reputationTrend','reputationPanel'].map(fn).join('\n')+'\n({changeReputation,reputationRows,reputationTrend,reputationPanel})',ctx);
 const changes=[];
