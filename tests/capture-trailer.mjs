@@ -193,8 +193,9 @@ const POI = `(() => { const real = world.trails.filter((t) => !t.virtual), P = [
 
 // Which resort each shot comes from (beyond the building shots on Pine Pines). Every shot shows a different one.
 const CAST = { ov1: 'spruce-valley', ov2: 'powder-pass', ov3: 'elk-hollow', ov4: 'echo-hollow', crowd1: 'cannon', village: 'glacier-hollow',
-  crowd2: 'storm-lake', tram: 'wolf-pines', summit: 'granite-ridge', crowd3: 'crystal-notch', summer: 'elk-basin', dusk: 'glacier-crest',
-  fireworks: 'aspen-pass', finale: 'aspen-pass' };
+  crowd2: 'whistle-hills', tram: 'wolf-pines', summit: 'granite-ridge', crowd3: 'crystal-notch', summer: 'elk-basin', dusk: 'storm-lake' };
+// The fireworks and the finale go back to Pine Pines, where the story started (and whose few lit trails read well at night:
+// a mountain lit end to end turns into one glare).
 const shotSave = (name) => (CAST[name] ? RES(CAST[name]) : SV);
 // Open a shot's resort, set the day up, play to a time and return the places to look.
 const scene = async (name, setup, at) => { const g = await open(shotSave(name)); for (const s of setup) await g.ev(s); if (at) await g.ev(runTo(at)); return { g, p: await g.ev(POI) }; };
@@ -247,9 +248,9 @@ defShot('fireworks', 5, async () => {
 
 // The whole resort lit up, pulling back as the fireworks go on, for the title.
 defShot('finale', 7, async () => {
-  const { g, p } = await scene('finale', [WINTER, TORCH_NIGHT], TORCH_FW_AT + 4), b = p.box;
+  const { g } = await scene('finale', [WINTER, TORCH_NIGHT], TORCH_FW_AT + 4);
   const s = await g.ev(`(() => { const s = fireworksSpot(); return { x: s.x, z: s.z, y: heightAt(s.x, s.z) + 20 }; })()`);
-  return { g, c: move({ ...s, viewH: 80, az: 0.4, el: 0.36 }, { x: b.x, z: b.z, y: b.y, viewH: b.size * 0.85, az: 0.3, el: 0.47 }) };
+  return { g, c: move({ ...s, viewH: 80, az: 0.4, el: 0.36 }, { x: 2, z: 0, y: s.y, viewH: 175, az: 0.3, el: 0.47 }) };
 }, play);
 
 // ---------- Stills ----------
@@ -263,7 +264,7 @@ const STILLS = {
   tram: ['wolf-pines', [WINTER], 12 * 60, (p) => ({ x: (p.big.a.x + p.big.b.x) / 2, z: (p.big.a.z + p.big.b.z) / 2, viewH: p.big.len * 0.65, az: 0.3, el: 0.5 })],
   summit: ['granite-ridge', [WINTER], 12 * 60, (p) => ({ ...p.top, viewH: 46, az: 0.2, el: 0.5 })],
   golden: ['spruce-valley', [WINTER], 16 * 60 + 6, (p) => ({ x: p.box.x, y: p.box.y, z: p.box.z, viewH: p.box.size * 0.62, az: 0.5, el: 0.5 })],
-  night: ['aspen-pass', [WINTER, TORCH_NIGHT], 1000, (p) => ({ x: p.box.x, y: p.box.y, z: p.box.z, viewH: p.box.size * 0.65, az: 0.35, el: 0.45 })],
+  night: ['pine-pines', [WINTER, TORCH_NIGHT], 1000, () => ({ x: 6, z: 20, viewH: 110, az: 0.35, el: 0.45 })],
   summer: ['elk-basin', [SUMMER_DAY, SUMMER], 13 * 60, (p) => ({ ...(p.rides || p.crowd), viewH: 60, az: 0.3, el: 0.52 })],
 };
 
