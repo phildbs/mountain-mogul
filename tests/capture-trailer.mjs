@@ -215,7 +215,7 @@ const close = (name, pick, viewH, el = 0.58, at = 11 * 60 + 30) => defShot(name,
 close('crowd1', (p) => p.crowd, 30);
 close('village', (p) => p.village, 36, 0.6);
 close('crowd2', (p) => p.crowd, 26, 0.62);
-close('summit', (p) => p.top, 46, 0.5, 12 * 60);
+close('summit', (p) => p.top, 38, 0.5, 12 * 60);
 close('crowd3', (p) => p.crowd, 30);
 // A tram crossing the mountain: the whole line in view, closing in.
 defShot('tram', 4, async () => {
