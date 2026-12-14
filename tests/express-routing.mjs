@@ -19,7 +19,7 @@ const ctx={world,state,netGen:0,hubNear:new WeakMap(),hubNearGen:-1,startHubs:ne
  todayWx:()=>({hi:35}),trailFit:t=>t.fit,lotCount:()=>1,baseCount:()=>1,baseOf:()=>0,crossCost:()=>Infinity,crossSites:()=>({base:world.lifts.filter(L=>L.fromBase).map(L=>({L,z:0}))}),cars:[],stalls:[],
  baseLoading:()=>world.lifts.filter(L=>L.fromBase&&L.open&&!L.windHold).map(L=>({L,z:0})), // the base lifts loading this step (4.45.1)
 };
-const funcs=['liftTransferMode','liftTrailMode','trailNear','dryEnd','connAt','flowSets','computeNetwork','vTrail','vRest','vEnd','vLift','vBase','vBaseNow','hubFrom','startHub','hubStations','cacheHubs','refreshHubEdges','hubFlood','hubDistance','hubChoices','vHub','midParts','exitsV','vkOf','vLiftNow','noteOf'];
+const funcs=['liftTransferMode','liftTrailMode','trailNear','dryEnd','connAt','flowSets','skiHomeSets','computeNetwork','vTrail','vRest','vEnd','vLift','vBase','vBaseNow','hubFrom','startHub','hubStations','cacheHubs','refreshHubEdges','hubFlood','hubDistance','hubChoices','vHub','midParts','exitsV','vkOf','vLiftNow','noteOf'];
 // Expressions shared with the game (the prior build has no ride-time helper).
 const transfer=src.match(/^const liftTransferCost = .*;$/m)[0];
 const ride=src.match(/^const liftRideMinutes = .*;$/m)?.[0]||'';
