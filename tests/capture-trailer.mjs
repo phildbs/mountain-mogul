@@ -228,7 +228,7 @@ defShot('tram', 4, async () => {
 const SUMMER_DAY = `(() => { if (!state.summer) enterSummer(); $('crisis').hidden = true; $('report').hidden = true; })()`;
 defShot('summer', 4, async () => {
   const { g, p } = await scene('summer', [SUMMER_DAY, SUMMER], 13 * 60), s = p.rides || p.crowd || p.box;
-  return { g, c: move({ x: s.x, z: s.z, viewH: 70, az: 0.15, el: 0.52 }, { x: s.x, z: s.z, viewH: 58, az: 0.38, el: 0.52 }, (u) => u) };
+  return { g, c: move({ x: s.x, z: s.z, viewH: 54, az: 0.15, el: 0.55 }, { x: s.x, z: s.z, viewH: 45, az: 0.38, el: 0.52 }, (u) => u) };
 }, play);
 
 // Dusk to night over a whole mountain: the trail lights come on.
