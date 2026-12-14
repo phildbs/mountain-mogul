@@ -9,7 +9,30 @@
   const mkUser = (id, anon, email) => { const d = db(); d.users[id] = { anon }; put(d); return { id, is_anonymous: anon, email: email || '', identities: anon ? [] : [{ provider: 'google', identity_data: { email } }] }; };
   const uid = () => (sess() || {}).user?.id;
   window.__fakeSwitch = (id, email) => { const s = { user: mkUser(id, false, email) }; setSess(s); listeners.forEach((f) => f('SIGNED_IN', s)); };
-  function query(table) {
+  // Seasons (supabase/seasons.sql): open, voting (locked) or over by d.seasons[id] = { opens, locks, closes } (ISO).
+  // Without it, First Tracks is open (from yesterday, for ten days). The game takes the same times (window.__seasonTimes).
+  const seasonsOf = (d) => d.seasons || { 'first-tracks': { opens: new Date(Date.now() - 864e5).toISOString(), locks: new Date(Date.now() + 864e6).toISOString(), closes: new Date(Date.now() + 1037e6).toISOString() } };
+  window.__seasonTimes = seasonsOf(db());
+function seasonAt(d, id) {
+  const S = seasonsOf(d)[id]; if (!S) return 'open';
+  const t = Date.now(); return t < Date.parse(S.opens) ? 'soon' : t < Date.parse(S.locks) ? 'open' : t < Date.parse(S.closes) ? 'voting' : 'over';
+}
+function seasonCheck(d, ex, o, me) {
+  const was = ex ? ex.season || null : null, now = 'season' in o ? o.season || null : was;
+  if (ex && was !== now) return 'season_entry';
+  if (!now) return null;
+  const at = seasonAt(d, now);
+  if (at === 'soon') return 'season_closed';
+  if (at !== 'open') return 'season_locked';
+  const nc = (o.summary && o.summary.cmp) || null;
+  if (!nc || nc.id !== now || nc.rules !== 1) return 'season_rules';
+  if (!ex) { if (d.rows.some((r) => r.owner === me && r.season === now && r.id !== o.id)) return 'season_entry'; o.season_at = new Date().toISOString(); return null; }
+  const oc = ex.summary && ex.summary.cmp, k = (c) => [c.run || 1, c.y || 1, c.d || 0];
+  if (oc) { const a = k(nc), b = k(oc); for (let i = 0; i < 3; i++) { if (a[i] > b[i]) break; if (a[i] < b[i]) return 'season_rewind'; } }
+  if (!oc || JSON.stringify(oc.years) !== JSON.stringify(nc.years) || oc.run !== nc.run) o.season_at = new Date().toISOString();
+  return null;
+}
+function query(table) {
     const q = { filters: [], ins: [], gts: [], op: 'select', cols: '*', ord: [], rng: null, lim: null };
     const run = () => {
       const d = db(), me = uid();
@@ -254,9 +277,12 @@
         if (d.referrals && Number(o.save?.clock?.referralCredit || 0) !== Number(d.referrals.balances?.[o.id] || 0)) return { data: null, error: { code: '40001', message: 'referral_save_conflict' } };
         // like the real save_size check: 2 MB in the database's own form, about 1.38 times the text at most
         if (o.save && JSON.stringify(o.save).length * 1.38 >= 2000000) return { data: null, error: { code: '23514', message: 'new row for relation "mountains" violates check constraint "save_size"' } };
-        if (ex) { if (ex.owner !== me) return { data: null, error: { code: '42501', message: 'row-level security' } }; Object.assign(ex, o); }
+        if (ex && ex.owner !== me) return { data: null, error: { code: '42501', message: 'row-level security' } };
+        // seasons, as supabase/seasons.sql checks them (d.seasons sets their times; without it a season is open)
+        const sz = seasonCheck(d, ex, o, me); if (sz) return { data: null, error: { code: 'P0001', message: sz } };
+        if (ex) Object.assign(ex, o);
         else {
-          if (d.rows.filter((r) => r.owner === me).length >= 5) return { data: null, error: { code: 'P0001', message: 'mountain_limit' } };
+          if (!o.season && d.rows.filter((r) => r.owner === me && !r.season).length >= 5) return { data: null, error: { code: 'P0001', message: 'mountain_limit' } };
           d.rows.push({ owner: me, ...o });
         }
         put(d); return { data: null, error: null };
@@ -264,6 +290,7 @@
       let rows = d.rows.filter((r) => r.public || r.owner === me);
       for (const [c, v] of q.filters) rows = rows.filter((r) => { const j = /^(\w+)->>(\w+)$/.exec(c); return (j ? (r[j[1]] || {})[j[2]] : r[c]) === v; }); // and json fields, summary->>mt
       for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c]));
+      if (q.op === 'delete' && rows.some((r) => r.owner === me && r.season && seasonAt(d, r.season) === 'voting')) return { data: null, error: { code: 'P0001', message: 'season_locked' } };
       if (q.op === 'delete') { const ids = new Set(rows.filter((r) => r.owner === me).map((r) => r.id)); d.rows = d.rows.filter((r) => !ids.has(r.id)); put(d); return { data: null, error: null }; }
       const cols = q.cols.split(',').map((c) => c.trim());
       const inSave = (c) => /^\w+:save->>\w+$/.test(c) && c.split(/:|->>/); // alias:save->>field, like the real one
@@ -341,6 +368,14 @@
       if (fn === 'social_counts') {
         return { data: d.rows.filter((r) => r.public || r.owner === me).map((r) => ({ mountain_id: r.id,
           likes: (d.likes || []).filter((l) => l.mountain_id === r.id).length, visits: (d.visits || []).filter((v) => v.mountain_id === r.id).length })), error: null };
+      }
+      if (fn === 'season_standings') { // as supabase/seasons.sql ranks them
+        const yrs = 3, num = (v) => (typeof v === 'number' ? v : null);
+        const e = d.rows.filter((r) => r.season === args.pid && r.public).map((r) => { const c = (r.summary && r.summary.cmp) || {};
+          return { id: r.id, owner: r.owner, name: r.summary.name, guest: !!r.summary.guest, score: (Array.isArray(c.years) ? c.years.slice(0, yrs) : []).reduce((a, v) => a + v, 0), live: num(c.live),
+            y: c.y, d: c.d, sum: !!c.sum, done: !!c.done, years: c.years, at: r.season_at, summary: r.summary }; });
+        e.sort((a, b) => b.score - a.score || (b.live ?? -1e15) - (a.live ?? -1e15) || String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
+        return { data: e.map((r, i) => ({ rank: i + 1, ...r })), error: null };
       }
       if (fn === 'board_peek') { // your standing on one board, as supabase/board.sql works it out
         const bo = (mt) => (String(mt || '').startsWith('c:') ? 'custom' : mt || 'juniper');

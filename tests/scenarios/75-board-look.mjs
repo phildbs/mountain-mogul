@@ -13,8 +13,8 @@ export default async function ({ browser, url }) {
     await g.click('#startBtn'); await g.wait(300); await g.ev(`showTitle()`); await g.wait(300);
     eq(await g.ev(`[!$('titleComm').hidden, !!$('titleComm').querySelector('.ccard'), !!$('titleSlots').querySelector('.ccard'), $('titleComm').parentNode.id]`), [true, true, false, 'exploreCard'], 'the leaderboards are in the Explore card');
     if (wide) {
-      const r = await g.ev(`(() => { const b = (e) => e.getBoundingClientRect(), x = b($('exploreCard')), s = b($('titleHero')); return { clear: x.left > s.right, first: document.querySelector('.tcards').firstElementChild.id }; })()`);
-      eq(r, { clear: true, first: 'exploreCard' }, `${w}x${h}: the column is clear of your mountains, the Explore card at its top`);
+      const r = await g.ev(`(() => { const b = (e) => e.getBoundingClientRect(), x = b($('exploreCard')), s = b($('titleHero')); return { clear: x.left > s.right, first: [...document.querySelector('.tcards').children].filter((e) => !e.hidden).map((e) => e.id).slice(0, 2).join() }; })()`);
+      eq(r, { clear: true, first: 'seasonCard,exploreCard' }, `${w}x${h}: the column is clear of your mountains, the season card then the Explore card at its top`);
     } else assert(await g.ev(`$('titleHero').getBoundingClientRect().bottom <= $('exploreCard').getBoundingClientRect().top + 1`), 'phone: the Explore card under your resort');
     // folded to one row at first, so the cards under it stay in view; a tap opens it, and it stays open next time
     eq(await g.ev(`[document.querySelector('#titleComm details').open, document.querySelector('#titleComm .cc-top').checkVisibility()]`), [false, false], 'the leaderboards start folded');

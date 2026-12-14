@@ -1,0 +1,66 @@
+// Seasons (beta): entering First Tracks from the title with all five slots full, the season resort saved online in its
+// own slot, Year wording, a winter's score, no loading a file over it, the season panel and standings, Restart (back
+// to Year 1 with the same weather), picking it up again from online, ordinary boards without it, and the lock.
+import {openGame,eq,assert,SETUPS} from '../harness.mjs';
+export default async function({browser,url}) {
+  const g=await openGame(browser,url);
+  await g.click('#startBtn');
+  for(let k=0;k<4;k++)await g.ev(`newMountain('juniper')`);
+  await g.ev(`(async () => {for(const s of slots.list){useSlot(s.id);saveNow();CLOUD.lastUp=0;await cloudSave(true);}})()`);
+  await g.ev(`$('mTitle').onclick()`);await g.wait(300);
+  eq(await g.ev(`usedSlots()`),5,'five ordinary mountains');
+  eq(await g.ev(`!$('seasonCard').hidden && !!$('seasonCard').querySelector('[data-slot=seasonJoin]')`),true,'the title shows First Tracks with Enter');
+  await g.click('#seasonCard [data-slot=seasonJoin]');await g.wait(400);
+  const j=await g.ev(`({cmp:state.cmp,season:activeSlot().season,started:state.started,used:usedSlots(),day:state.day,first:FIRST_DAY,cash:state.cash,start:MOUNTAIN.cash,word:SZN(),chip:$('tbSub').textContent,wx:JSON.stringify(state.wx.days)})`);
+  eq(j.cmp&&j.cmp.id,'first-tracks','the new resort is the season entry');eq(j.season,'first-tracks','in a season slot');
+  eq(j.used,5,'it doesn\'t take one of the five');eq(j.day,j.first,'it starts on the first day of Year 1');
+  assert(j.started,'playing');eq(j.word,'Year','winters are years');assert(/First Tracks · Year 1 of 3/.test(j.chip),`the top bar names the season (${j.chip})`);
+  // play a day, save online
+  await g.ev(SETUPS.juniperStarter);
+  await g.ev(`(() => {for(let k=0;k<NV*NV;k++)NS[k]=50;refreshSnowState(todayWx());openDay();state.speed=0;})()`);await g.ev(SETUPS.finishDay);await g.ev(`nextDay()`);
+  await g.ev(`(async () => {saveNow();CLOUD.lastUp=0;await cloudSave(true);})()`);
+  const row=await g.ev(`(() => {const d=JSON.parse(localStorage.getItem('FAKE_DB'));const r=d.rows.find((x)=>x.id===slots.active);return {season:r.season,cmp:r.summary.cmp,err:CLOUD.error};})()`);
+  eq(row.err,'','saved online without an error');eq(row.season,'first-tracks','online in its season');
+  eq([row.cmp.run,row.cmp.y,row.cmp.d,row.cmp.rules],[1,1,j.first+1,1],'the summary carries run, year, day and rules');
+  assert(row.cmp.live!=null,`this winter so far (${row.cmp.live})`);
+  // no loading a file over it
+  eq(await g.ev(`(() => {fileInto='x';pickResortFile(slots.active);return fileInto;})()`),'x','a file can\'t replace a season resort');
+  // a winter's score: profit in thousands × happiness (75 → ×1.15)
+  const sc=await g.ev(`(() => {const st={...newSeasonStats(),profit:2000000,satSum:7500,satN:100,visitors:5000,days:100};recordSeason(st);return {years:state.cmp.years,total:cmpTotal(),f:happyF(75),lo:happyF(30),mid:happyF(65),hi:happyF(95),loss:winterScore({profit:-250000,satSum:9000,satN:100})};})()`);
+  eq(sc.years[0].score,2300,'Year 1 scores 2,000 × 1.15');eq(sc.total,2300,'the total');
+  eq([sc.lo,sc.mid,sc.hi],[0.6,1,1.3],'happiness ×0.6 to ×1.3');eq(sc.loss,-250,'a loss counts in full');
+  // the panel and standings
+  await g.ev(`(async () => {saveNow();CLOUD.lastUp=0;await cloudSave(true);openManage('season');await loadStandings(true);})()`);
+  const pan=await g.ev(`({txt:$('sheet').textContent,me:!!$('sheet').querySelector('.cmp-stand li.me'),rank:myStand()&&myStand().score})`);
+  assert(/Your score/.test(pan.txt)&&/2,300 points/.test(pan.txt),'the panel shows the score');
+  assert(pan.me,'your row in the standings');eq(pan.rank,2300,'the standings add up the winters');
+  // Restart: everything goes, Year 1 again, same weather
+  await g.ev(`select(null)`);
+  await g.ev(`(() => {openManage('season');})()`);await g.click('[data-action=cmpRestart]');await g.click('[data-action=cmpYes]');await g.wait(300);
+  const r=await g.ev(`({cmp:state.cmp,lifts:world.lifts.length,day:state.day,cash:state.cash,wx:JSON.stringify(state.wx.days),slot:activeSlot().run,season:state.season})`);
+  eq([r.cmp.run,r.cmp.years.length,r.lifts,r.day,r.season],[2,0,0,j.first,1],'restart: run 2, no years, no lifts, Year 1 day one');
+  eq(r.cash,j.cash,'the starting money again');eq(r.wx,j.wx,'and the same weather');
+  await g.ev(`(async () => {CLOUD.lastUp=0;await cloudSave(true);})()`);
+  eq(await g.ev(`(() => {const d=JSON.parse(localStorage.getItem('FAKE_DB'));const x=d.rows.find((x)=>x.id===slots.active);return [x.summary.cmp.run,x.summary.cmp.years.length,CLOUD.error];})()`),[2,0,''],'the restart saved online');
+  // a device without it: Continue on the card picks it up from online
+  const sid=await g.ev(`slots.active`);
+  await g.ev(`(() => {const sid=slots.active;useSlot(slots.list.find((s)=>!s.season).id);localStorage.removeItem(slotKey(sid));slots.list=slots.list.filter((s)=>!s.season);writeSlots();})()`);
+  await g.page.reload();await g.reloaded();
+  eq(await g.ev(`!!$('seasonCard').querySelector('[data-slot=seasonJoin]') && /Continue/.test($('seasonCard').textContent)`),true,'the card offers Continue from online');
+  await g.click('#seasonCard [data-slot=seasonJoin]');await g.wait(1500);
+  const back=await g.ev(`({id:slots.active,season:activeSlot()&&activeSlot().season,run:state.cmp&&state.cmp.run,used:usedSlots()})`);
+  eq([back.id,back.season,back.run,back.used],[sid,'first-tracks',2,5],'picked up from online, still outside the five');
+  // ordinary boards leave season resorts out
+  await g.ev(`loadBoard(true)`);await g.wait(300);
+  eq(await g.ev(`CLOUD.mountains.filter((m)=>m.cmp).length`),0,'not on the ordinary leaderboards');
+  // an ordinary resort is just a resort
+  eq(await g.ev(`(() => {const id=slots.list.find((s)=>!s.season).id;useSlot(id);return [state.cmp,SZN()];})()`),[null,'Season'],'ordinary resorts keep seasons');
+  // the lock: saves after it are refused, in plain words
+  await g.ev(`(() => {const d=JSON.parse(localStorage.getItem('FAKE_DB'));d.seasons={'first-tracks':{opens:new Date(Date.now()-864e6).toISOString(),locks:new Date(Date.now()-1000).toISOString(),closes:new Date(Date.now()+864e5).toISOString()}};localStorage.setItem('FAKE_DB',JSON.stringify(d));})()`);
+  await g.page.reload();await g.reloaded();
+  eq(await g.ev(`/Closed/.test($('seasonCard').textContent)`),true,'the card says the season has closed');
+  await g.ev(`(async () => {useSlot('${sid}');state.cash+=1;state.day++;saveNow();CLOUD.lastUp=0;await cloudSave(true);})()`);
+  assert(/season has closed/.test(await g.ev(`CLOUD.error`)),'a save after the lock is refused');
+  eq(g.errors,[],'no errors');
+  return 'entered with five slots full, scored, restarted, resumed from online, locked';
+}

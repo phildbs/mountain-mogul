@@ -3,7 +3,7 @@
 // Ordinary resorts keep their own random weather.
 import {openGame,eq,assert,SETUPS} from '../harness.mjs';
 // Join the season at the first day of Year 1, as a new entry would (a kind first week, then real weather).
-const join=`(() => {state.cmp={id:'first-tracks',run:1};state.season=1;state.day=FIRST_DAY;state.phase='closed';state.wx=initWeather(FIRST_DAY,true);state.wx.mild=false;
+const join=`(() => {activeSlot().season='first-tracks';writeSlots();state.cmp={id:'first-tracks',run:1};state.season=1;state.day=FIRST_DAY;state.phase='closed';state.wx=initWeather(FIRST_DAY,true);state.wx.mild=false;
   for(let k=0;k<NV*NV;k++)NS[k]=50;refreshSnowState(todayWx());window.__fc={};})()`;
 // Note today's forecast by date (the six days ahead), and today's crowd swing.
 const note=`(() => {for(const w of state.wx.days)(window.__fc[w.d]=window.__fc[w.d]||[]).push(JSON.stringify(w));

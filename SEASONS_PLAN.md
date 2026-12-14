@@ -11,15 +11,15 @@ Claude, Dec 14, 2026. Builds on Phil's brief (Dec 14) and the feasibility review
   one completely (no best of several runs), from Year 1 day one, with the same weather as everyone else.
 - Play stays asynchronous. King of the Mountain stays retired.
 
-## Still to decide (Phil)
+- **A new mountain for the season, later** (Phil, Dec 14): built once the rest of Seasons is in. Juniper stands in
+  (`SEASONS[id].mt`); a custom mountain id goes there, and its scenario can set the starting money.
 
-1. **Opening date.** Recommended: Dec 17–18, keeping the Dec 30 00:00 UTC lock and Jan 1 results. Everything under
-   "Opening day" must be live before anyone starts; the rest can follow.
-2. **The mountain.** A built-in one (Juniper, Maple, Raven, Twin) or a custom mountain made for the season (the editor
-   already supports a scenario: starting cash, reputation, lift limit).
-3. **The winter score** (below), including the happiness range.
-4. **Guests.** Recommended: guests can enter (81% of resorts saved in the last 30 days are guests'; signing in later
-   keeps the same account and resort). Only signed-in players vote.
+## Still to confirm (Phil); built with these for now
+
+1. **Opening date:** Dec 17 00:00 UTC, lock Dec 30, results Jan 1 (`SEASONS` in index.html and the `seasons` row).
+2. **Happiness range:** ×0.6 at 40 or less, ×1 at 65, ×1.3 at 85 or more (a starter resort's first winter averaged 63).
+3. **Guests can enter** (81% of resorts saved in the last 30 days are guests'; signing in later keeps the same account
+   and resort). Only signed-in players will vote.
 
 ## Rules to publish on opening day
 
@@ -44,6 +44,9 @@ play past three anyway. To check before opening: the real time of one winter on 
 resort, so three winters fit comfortably in the window for a late entrant.
 
 ## Opening day (must be live before players start)
+
+Status Dec 14: items 1–6 are built on the branch (tests 306, 307, `tests/sql/seasons.sql`). `supabase/seasons.sql` is
+not on the live database yet: run it before the opening, or season resorts can't save online.
 
 1. **Same randomness by date.** Done on this branch: `SEASONS`, `seasonRoll(d, salt)`; `genDay`/`nextPattern`, the daily
    crowd swing in `demandForDay` and `summerDemand`, `summerWx` and summer booking offers draw from the season's seed,

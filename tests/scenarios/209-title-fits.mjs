@@ -41,7 +41,7 @@ export default async function ({ browser, url }) {
   const order = await g.ev(`[$('titleHero').getBoundingClientRect().bottom, $('exploreCard').getBoundingClientRect().top, $('exploreCard').hidden, $('titleComm').innerHTML.length]`);
   assert(order[0] <= order[1] + 1, `a phone: your resort first, then Explore and the leaderboards (${order})`);
   // 4.48.1: no tagline once you have a resort; the guide, What's new and feedback are footer links
-  eq(await g.ev(`[$('title').classList.contains('returning'), document.querySelector('.tagline').checkVisibility(), document.querySelectorAll('.tcards > :not([hidden])').length, ['guideCard', 'fbLink'].every((id) => $(id).closest('.tfoot')), !!$('wnCard').closest('.tcards')]`), [true, false, 5, true, true], 'a returning player: no tagline, five cards with What’s new (4.49.1), the guide and feedback in the footer');
+  eq(await g.ev(`[$('title').classList.contains('returning'), document.querySelector('.tagline').checkVisibility(), document.querySelectorAll('.tcards > :not([hidden])').length, ['guideCard', 'fbLink'].every((id) => $(id).closest('.tfoot')), !!$('wnCard').closest('.tcards')]`), [true, false, 6, true, true], 'a returning player: no tagline, six cards with the season (4.53.0) and What’s new (4.49.1), the guide and feedback in the footer');
   assert(await g.ev(`$('title').scrollHeight`) < 1100, 'a phone: the title is about one screen and a bit');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
