@@ -193,8 +193,8 @@ const POI = `(() => { const real = world.trails.filter((t) => !t.virtual), P = [
 
 // Which resort each shot comes from (beyond the building shots on Pine Pines). Every shot shows a different one.
 const CAST = { ov1: 'spruce-valley', ov2: 'powder-pass', ov3: 'elk-hollow', ov4: 'echo-hollow', crowd1: 'cannon', village: 'glacier-hollow',
-  crowd2: 'whistle-hills', tram: 'glacier-crest', summit: 'granite-ridge', crowd3: 'crystal-notch', summer: 'elk-basin', dusk: 'storm-lake' };
-// The fireworks and the finale go back to Pine Pines, where the story started (and whose few lit trails read well at night:
+  crowd2: 'whistle-hills', tram: 'glacier-crest', summit: 'granite-ridge', crowd3: 'crystal-notch', summer: 'elk-basin' };
+// Dusk, the fireworks and the finale go back to Pine Pines, where the story started (and whose few lit trails read well at night:
 // a mountain lit end to end turns into one glare).
 const shotSave = (name) => (CAST[name] ? RES(CAST[name]) : SV);
 // Open a shot's resort, set the day up, play to a time and return the places to look.
@@ -234,8 +234,8 @@ defShot('summer', 4, async () => {
 
 // Dusk to night over a whole mountain: the trail lights come on.
 defShot('dusk', 6, async () => {
-  const { g, p } = await scene('dusk', [WINTER, TORCH_NIGHT], 15 * 60 + 20), b = p.box;
-  return { g, c: move({ x: b.x, y: b.y, z: b.z, viewH: b.size * 0.78, az: 0.5 }, { x: b.x, y: b.y, z: b.z + b.size * 0.08, viewH: b.size * 0.6, az: 0.3 }, (u) => u) };
+  const { g } = await scene('dusk', [WINTER, TORCH_NIGHT], 15 * 60 + 20);
+  return { g, c: move({ x: 4, z: 0, viewH: 150, az: 0.5 }, { x: 6, z: 20, viewH: 115, az: 0.3 }, (u) => u) };
 }, async (g, u, i, st) => step(g, st.c(u), { sim: 75 * 60 / (6 * FPS) })); // 75 game minutes in 6 seconds
 
 // The torchlight parade and fireworks over the base.
