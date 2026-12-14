@@ -22,10 +22,10 @@ export default async function ({ browser, url }) {
       const B = commitBuilding(v, 'shuttle', sn.x, sn.z, sn.rot); computeNetwork();
       if (B.road !== R.id) return 'served the access road';
       const path = busPath(B), on = path.filter((q) => P.includes(q)).length;
-      return { road: B.road === R.id, on: on > 5, ends: distXZ(path.at(-1), B.stop) < 0.01, approach: nearestRoad(B.approach, B).d < 1.5 };
+      return { road: B.road === R.id, on: on > 5, ends: distXZ(path.at(-1), B.stop) < 0.01, approach: nearestRoad(B.approach, B).d < 1.5, bay: B.group.children.some((o) => o.userData.drive && o.material === BAY_MAT) };
     }
     return 'no spot'; })()`);
-  eq(st, { road: true, on: true, ends: true, approach: true }, 'built beside your road, and buses drive along it to the bay');
+  eq(st, { road: true, on: true, ends: true, approach: true, bay: true }, 'built beside your road, with a pull-out off it like the access road’s (4.49), and buses drive along it to the bay');
 
   // Buses come to it on an open day.
   const bus = await g.ev(`(() => { openDay(); let n = 0, seen = false;

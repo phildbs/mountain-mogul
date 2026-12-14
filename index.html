@@ -12197,8 +12197,9 @@ function proadPath(R) {
   if (c && c.key === key) return c.P;
   const pts = R.pts.map((p) => [...p]);
   if (!R.main && pts.length >= 2) {
-    const h = roadHit({ x: pts[0][0], z: pts[0][1] }, R.id);
-    if (h && h.d < 0.8) { // the stub off the road it joins
+    const h = roadHit({ x: pts[0][0], z: pts[0][1] }, R.id), on = contOf(R, h);
+    if (on) { const P = on.P, e = P[P.length - 1], b = P[Math.max(0, P.length - 3)], L = distXZ(e, b) || 1; pts[0] = [e.x, e.z]; straight(pts, 0, (e.x - b.x) / L, (e.z - b.z) / L, 0.5); } // carried on from a road's far end: straight on, no square stub
+    else if (h && h.d < 0.8) { // the stub off the road it joins
       const P = h.P || h.R, a = P[h.k], b = P[h.k + 1], L = Math.hypot(b.x - a.x, b.z - a.z) || 1;
       let nx = -(b.z - a.z) / L, nz = (b.x - a.x) / L;
       if ((pts[1][0] - pts[0][0]) * nx + (pts[1][1] - pts[0][1]) * nz < 0) { nx = -nx; nz = -nz; }
@@ -12215,6 +12216,32 @@ function proadPath(R) {
   const E = easePath(P, ROAD_TURN, 6, 4); // a corner tapped too sharp (just past a junction, most often) rounds off; the junction's pad and a lot's apron stay straight
   proadCache.set(R.id, { key, P: E });
   return E;
+}
+// The road R carries on from: one of yours (older) whose far end R starts at, not at a lot, so the two meet end to end
+// like one road. Players drew roads on from the end of the last one (58 of 253 roads in 47 resorts, Dec 13), and each
+// joint had a square stub and a junction pad. h: roadHit of R's first point, when the caller has it.
+function contOf(R, h) {
+  if (!R || R.main || !R.pts || R.pts.length < 2) return null;
+  const q = { x: R.pts[0][0], z: R.pts[0][1] };
+  h = h === undefined ? roadHit(q, R.id) : h;
+  if (!h || !h.road || h.d > 0.8) return null;
+  const P = proadPath(h.road), e = P[P.length - 1];
+  return distXZ(q, e) < 0.8 && !doorAt(e, 0.3) ? { Q: h.road, P } : null;
+}
+// A road a tap or drag at h (a roadHit) would carry on: one of yours whose far end is there, not at a lot, with no
+// road carrying on from it already. Drawing on from it makes it longer, rather than a new road joined at a right angle.
+function extAt(h, p) {
+  const R = h && h.road; if (!R) return null;
+  const P = proadPath(R), e = P[P.length - 1];
+  if (distXZ(h.pt, e) > Math.max(1.5, p ? tapR(p, fingerPx(), 0) : 0) || doorAt(e, 0.3) || proads().some((Q) => Q !== R && contOf(Q) && contOf(Q).Q === R)) return null;
+  return { R, e };
+}
+// A draft carrying on one of your roads, as a change to that road: its points then the new ones. Null when it can't be
+// (the road's gone, or the draft is another kind of road: then it's a new road, joined end to end).
+function extView(d) {
+  const R = d && d.ext != null && !d.R ? proads().find((Q) => Q.id === d.ext) : null;
+  if (!R || R.kind !== d.kind || d.pts.length < 2) return null;
+  return { ...d, R, ext: null, extended: true, pts: [...R.pts.map((q) => [...q]), ...d.pts.slice(1)] };
 }
 const proadLen = () => proads().reduce((a, R) => a + pathLen(proadPath(R)) * rkind(R).run / RKIND.road.run, 0); // in units of two-lane road, for plowing
 const roadRunCost = () => proads().reduce((a, R) => a + pathLen(proadPath(R)) * rkind(R).run, 0);
@@ -12267,11 +12294,31 @@ function stampPRoads() {
   }
 }
 // Where a road ending at p comes into a lot: an entrance already there, or a new one where it meets the lot's edge.
+// A road ending up to 3 off the edge counts (it was 2: 16 of 59 dead ends in players' resorts stopped within 3 of a lot).
 function gateNear(p) {
-  const dd = doorAt(p, 2.2); if (dd) return { d: dd.d, i: dd.i, g: dd.g, have: true };
-  let best = null, bd = 2;
-  parks().forEach((P, i) => { const e = rectDist(p, parkRect(P)); if (e < bd) { const g = snapGate(P, p, 2.2); if (g) { bd = e; best = { d: gateDoor(P, g), i, g, have: false }; } } });
+  const dd = doorAt(p, 3); if (dd) return { d: dd.d, i: dd.i, g: dd.g, have: true };
+  let best = null, bd = 3;
+  parks().forEach((P, i) => { const e = rectDist(p, parkRect(P)); if (e < bd) { const g = snapGate(P, p, 3); if (g) { bd = e; best = { d: gateDoor(P, g), i, g, have: false }; } } });
   return best;
+}
+// Entrances for lots no road reaches yet, where a road already runs right by an edge: on an end at any aisle, or on a
+// side at an end lane, wherever cars could turn in (a road along a lot's back looked connected, and wasn't: Aspen
+// Crest, Dec 9). Only lots with no way in; returns the names of those that now have one.
+function gatesByRoads(only) {
+  const out = [];
+  parks().forEach((P, i) => {
+    if ((only && !only.includes(P)) || parkReached(i)) return;
+    const cands = [];
+    for (const s of [0, 1]) for (let r = 0; r < P.R; r++) cands.push({ s, t: PK.bay * (r + 0.5) });
+    for (const s of [2, 3]) for (const t of [PK.lane / 2, parkW(P) - PK.lane / 2]) cands.push({ s, t });
+    let best = null, bd = Infinity;
+    for (const g of cands) { const d = gateDoor(P, g), h = roadHit(d); if (h && h.d < (h.R ? ROAD_HW + 2 : 1.2) - 0.05 && h.d < bd) { bd = h.d; best = g; } }
+    if (!best) return;
+    (P.ents || (P.ents = [])).push({ s: best.s, t: Math.round(best.t * 100) / 100 });
+    netRev++;
+    if (parkReached(i)) out.push(P.name); else P.ents.pop();
+  });
+  return out;
 }
 // End a road being drawn at a lot: on its entrance, or a new entrance where it meets the edge.
 function endAtLot(d) {
@@ -12513,8 +12560,9 @@ let proadMeshes = [];
 function buildPRoads() {
   for (const m of proadMeshes) { scene.remove(m); m.geometry.dispose(); }
   proadMeshes = [];
+  const carried = new Set(proads().map((Q) => contOf(Q)).filter(Boolean).map((c) => c.Q.id)); // roads another carries on from
   for (const R of proads()) {
-    const P0 = proadPath(R), k = rkind(R), h = roadHit(P0[0], R.id), joined = h && h.d < 0.8 && P0.length > 3;
+    const P0 = proadPath(R), k = rkind(R), h = roadHit(P0[0], R.id), joined = h && h.d < 0.8 && P0.length > 3 && !contOf(R);
     const e = P0[P0.length - 1], door = doorAt(e, 0.3), atLot = !!door, lift = R.kind === 'drive' ? 0.06 : 0.055, mat = R.kind === 'drive' ? PDRIVE_MAT : ROAD_MAT;
     let i0 = 0, i1 = P0.length - 1;
     if (joined) { // the junction: one paved pad with curb-rounded corners, from the other road's edge out to where this road begins
@@ -12529,7 +12577,31 @@ function buildPRoads() {
       if (Math.hypot(sx, sz) > 0.01) { let s = 0; const back = P0.map((q, i) => i ? (s += distXZ(q, P0[i - 1])) : 0), L = s; Pr = P0.map((q, i) => { const w = 1 - sstep(APRON_OUT, APRON_OUT + 3, L - back[i]); return { x: q.x + sx * w, z: q.z + sz * w }; }); }
     }
     proadMeshes.push(roadRibbon(Pr.slice(i0, i1 + 1), lift, mat));
+    if (!atLot && !carried.has(R.id) && P0.length > 3 && !proads().some((Q) => Q !== R && proadPath(Q).some((q) => distXZ(q, e) < rkind(Q).hw + 0.6)) && mapRoadDist(e.x, e.z) > ROAD_HW + 0.6) {
+      const m = roadEndCap(e, k.hw, lift); if (m) proadMeshes.push(m); // a dead end: a round turnaround, not a square stop
+    }
   }
+}
+// A turnaround where a road ends at nothing (59 of 253 roads in 47 resorts, Dec 13: most stop by a hotel, lodge or
+// condos): a round pad of asphalt, snowy at the rim like the road's edges, a little wider than the road and kept off
+// what's built beside it. Under the road's own ribbon, whose lines run into it.
+function roadEndCap(e, hw, lift) {
+  let rc = hw * 1.55;
+  for (const B of world.buildings) { const d = boxDist(e, boxOf(B, 0)); if (d < rc + 0.2) rc = Math.min(rc, d - 0.2); }
+  for (const r of lotRects()) { const d = rectDist(e, r); if (d < rc + 0.2) rc = Math.min(rc, d - 0.2); }
+  if (rc < hw * 1.1) return null; // no room: the road's square end it is
+  const N = 28, RINGS = 3, pos = [], uv = [], hz = [], idx = [];
+  const put = (x, z, u, v) => { let y = roadY(x, z); for (const [a, c] of [[0, 0], [0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25]]) y = Math.max(y, meshHeightAt(x + a, z + c) - 0.02); pos.push(x, y + lift - 0.004, z); uv.push(u, v); hz.push(hazeAt(x + HALF, z + HALF)); };
+  put(e.x, e.z, 0.5, 0);
+  for (let r = 1; r <= RINGS; r++) for (let i = 0; i < N; i++) { const a = i / N * Math.PI * 2, f = r / RINGS; put(e.x + Math.cos(a) * rc * f, e.z + Math.sin(a) * rc * f, 0.5 - 0.5 * f, i / N * rc * 2 * Math.PI / ROAD_TILE); }
+  for (let i = 0; i < N; i++) idx.push(0, 1 + (i + 1) % N, 1 + i);
+  for (let r = 1; r < RINGS; r++) { const a0 = 1 + (r - 1) * N, a1 = 1 + r * N; for (let i = 0; i < N; i++) { const j = (i + 1) % N; idx.push(a0 + i, a0 + j, a1 + i, a0 + j, a1 + j, a1 + i); } }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('haze', new THREE.Float32BufferAttribute(hz, 1));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  if (geo.attributes.normal.array[1] < 0) { idx.reverse(); geo.setIndex(idx); geo.computeVertexNormals(); }
+  const m = new THREE.Mesh(geo, PDRIVE_MAT); m.receiveShadow = true; m.renderOrder = 2.45; scene.add(m);
+  return m;
 }
 // Where a road (P, its centre line from the other road's middle) leaves another (Q, near its segment kq, half-width
 // phw): the pad between them, as rows from where this road begins (its own width) to just inside the other road's
@@ -12660,6 +12732,7 @@ const isFixed = (p) => !inProperty(p[0], p[1]); // the access road's points off 
 let road0 = null;
 const nearOld = (p) => (road0 || (road0 = mainPathOf(mainCtrl0()))).some((q) => Math.abs(q.x - p.x) < 2.5 && Math.abs(q.z - p.z) < 2.5 && distXZ(p, q) < 2.5);
 function roadCheck(d) {
+  const v = extView(d); if (v) return roadCheck(v); // carrying on one of your roads: checked and priced as that road, longer
   const R = d.R, k = rkind(d.main ? MAIN_ROAD : { kind: d.kind }), hw = k.hw;
   const P = d.main ? mainPathOf(d.pts) : proadPath({ id: R ? R.id : 1e9, kind: d.kind, pts: d.pts, gate: d.gate });
   const old = d.main ? roadPath() : R ? proadPath(R) : [], problems = [], add = (m) => { if (!problems.includes(m)) problems.push(m); };
@@ -12779,7 +12852,7 @@ function routeRoad(from, to, kind, gmax, end, head, turn = 1, bend = 1) {
   // leaving a road, square on (as proadPath lays the stub): either side of it
   const off = (a, b) => { const L = distXZ(a, b) || 1, nx = -(b.z - a.z) / L, nz = (b.x - a.x) / L; return [rtDir(nx, nz), rtDir(-nx, -nz)]; };
   const all = RT_DIRS.map((_, k) => k);
-  if (from) { const r = roadHit(from), on = !!(r && r.d < 0.8), P = r && (r.P || r.R); seed(from, on, on && P ? off(P[r.k], P[r.k + 1]) : head != null ? [head] : all, true); }
+  if (from) { const r = roadHit(from), on = !!(r && r.d < 0.8), P = r && (r.P || r.R); seed(from, on, head != null ? [head] : on && P ? off(P[r.k], P[r.k + 1]) : all, true); }
   else {
     const P = [...ROUTES.map((R) => R.slice(0, R === ROAD_WORLD && !newLots() ? LOT_DRIVE.k + 1 : R.length)), ...proads().map(proadPath)];
     for (const Q of P) for (let k = 0; k < Q.length - 1; k++) { const a = Q[k], b = Q[k + 1], L = distXZ(a, b); for (let t = 0; t < L; t += RT_ST) { const p = { x: a.x + (b.x - a.x) * t / L, z: a.z + (b.z - a.z) * t / L }; if (inProperty(p.x, p.z)) seed(p, true, off(a, b)); } }
@@ -12822,7 +12895,8 @@ function routeDraft(p) {
   }
   const d0 = rdraft && !rdraft.R ? rdraft : null, kind = d0 ? d0.kind : lastKind, last = d0 && d0.pts[d0.pts.length - 1];
   const g = gateNear(p), to = g ? g.d : { x: p.x, z: p.z }, end = g ? { i: g.i, d: g.d, o: { x: g.d.ox, z: g.d.oz } } : null;
-  const pv = d0 && d0.pts.length >= 2 && d0.pts[d0.pts.length - 2], head = pv ? rtDir(last[0] - pv[0], last[1] - pv[1]) : null;
+  const xR = d0 && d0.ext != null && d0.pts.length === 1 && proads().find((Q) => Q.id === d0.ext), xP = xR && proadPath(xR); // carrying a road on: leave its end the way it was going
+  const pv = d0 && d0.pts.length >= 2 ? d0.pts[d0.pts.length - 2] : xP && xP.length > 2 ? [xP[xP.length - 3].x, xP[xP.length - 3].z] : null, head = pv ? rtDir(last[0] - pv[0], last[1] - pv[1]) : null;
   if (!inProperty(to.x, to.z)) return { why: 'That’s off your land. Roads stay on your property.' };
   let best = null;
   // gentle bends first; sharper ones (on short steps) only where the land needs them, as the road's rounding cuts them more
@@ -12831,7 +12905,7 @@ function routeDraft(p) {
     const at = last ? { x: last[0], z: last[1] } : null, way = routeRoad(at, to, kind, ROAD_GRADE * gf, end, head, turn, bend) || (end && routeRoad(at, to, kind, ROAD_GRADE * gf, { ...end, o: null }, head, turn, bend));
     if (!way) continue;
     const pts = [...(d0 ? d0.pts.slice(0, -1) : []), ...simplifyPts(way, tol)].map(([x, z]) => [Math.round(x * 100) / 100, Math.round(z * 100) / 100]);
-    const d = { R: null, kind, pts, info: null, from: d0 ? d0.from : undefined };
+    const d = { R: null, kind, pts, info: null, from: d0 ? d0.from : undefined, ext: d0 ? d0.ext : undefined };
     if (!d0) { const h = roadHit({ x: pts[0][0], z: pts[0][1] }); if (h && h.road) d.from = h.road.id; }
     endAtLot(d);
     const info = roadCheck(d); d.info = info;
@@ -12950,7 +13024,7 @@ function roadsGestureStart(p) {
   if (tab === 'parking' && !ldraft && parkIndexAt(p) < 0) return { type: 'rdraw', what: 'lot', a: { x: p.x, z: p.z }, moved: 0 };
   if (tab === 'roads') {
     if (rdraft && !rdraft.R && rdraft.pts.length) { const e = rdraft.pts[rdraft.pts.length - 1]; if (Math.hypot(p.x - e[0], p.z - e[1]) < Math.max(2.5, tapR(p, fingerPx(), 0))) return { type: 'rdraw', what: 'road', raw: rdraft.raw || rdraft.pts.map(([x, z]) => ({ x, z })), moved: 0, more: true }; }
-    if (!rdraft) { const h = roadHit(p); if (h && h.d < tapR(p, fingerPx(), 1.2) + ROAD_HW) return { type: 'rdraw', what: 'road', raw: [h.pt], moved: 0, start: h.pt }; }
+    if (!rdraft) { const h = roadHit(p); if (h && h.d < tapR(p, fingerPx(), 1.2) + ROAD_HW) { const X = extAt(h, p); return { type: 'rdraw', what: 'road', raw: [X ? X.e : h.pt], moved: 0, start: h.pt, ext: X ? X.R : null }; } }
   }
   return null;
 }
@@ -12971,7 +13045,7 @@ function roadsGestureMove(g, p) {
   const last = g.raw[g.raw.length - 1];
   if (distXZ(last, p) < Math.min(1.2, tapR(p, 6, 0.4))) return;
   g.raw.push({ x: p.x, z: p.z }); g.moved += 1;
-  if (!rdraft) rdraft = { R: null, kind: lastKind, pts: [], info: null, legs: [] };
+  if (!rdraft) rdraft = { R: null, kind: g.ext ? g.ext.kind : lastKind, pts: [], info: null, legs: [], ext: g.ext ? g.ext.id : undefined, from: g.ext ? g.ext.id : undefined };
   rdraft.raw = g.raw; rdraft.pts = g.raw.map((q) => [Math.round(q.x * 100) / 100, Math.round(q.z * 100) / 100]); rdraft.info = null;
   showRGhost();
 }
@@ -13006,7 +13080,10 @@ function roadsTap(p) {
     if (!rdraft && roadsOk() && lotBuildable()) { // a tap on your own road changes it; a tap on any road starts a new one there (keep tapping to lay it out)
       const r = tapR(p, fingerPx(), 1.2), R = proadAt(p), h = roadHit(p);
       // a new road starts here, on your road too (Adum888, Nov 10); the panel offers changing that road instead
-      if (h && (R || h.d < r + ROAD_HW)) { rdraft = { R: null, kind: lastKind, pts: [[Math.round(h.pt.x * 100) / 100, Math.round(h.pt.z * 100) / 100]], info: null, from: R ? R.id : undefined, legs: [] }; showRGhost(); renderSheet(); return; }
+      if (h && (R || h.d < r + ROAD_HW)) {
+        const X = extAt(h, p), q = X ? X.e : h.pt; // at the far end of one of your roads: carry it on
+        rdraft = { R: null, kind: X ? X.R.kind : lastKind, pts: [[Math.round(q.x * 100) / 100, Math.round(q.z * 100) / 100]], info: null, from: X ? X.R.id : R ? R.id : undefined, ext: X ? X.R.id : undefined, legs: [] }; showRGhost(); renderSheet(); return;
+      }
       if (R) { startRoadEdit(R); return; }
       if (routeAuto) { const r = routeDraft(p); if (r.d) { rdraft = r.d; rdraft.legs = []; roadHandlesSig = null; showRGhost(); renderSheet(); } else toast(r.why, true); return; }
       toast(`Start on a road: ${isCoarse ? 'tap' : 'click'} the access road, or one of yours, where the new road should leave it.`);
@@ -13043,6 +13120,7 @@ function commitLot() {
   state.cash -= cost.total;
   netChanged();
   if (cost.grading || !d.P) { const r = parkRect(P); gradeAndRefresh(levelRot(r, rectHeight(P), 1.5, false)); }
+  if (gatesByRoads([P]).length) netChanged(); // beside a road already: an entrance onto it
   buildLot(); styleLot(); updateCash(true);
   const i = parks().indexOf(P);
   toast(`${d.P ? 'Changed' : 'Built'} ${P.name} · ${parkSpaces(P)} spaces${isGarage(P) ? ` on ${parkLv(P)} levels` : ''} · ${cost.total >= 0 ? '−' : '+'}${money(Math.abs(cost.total))}${parkReached(i) ? '' : '. No road reaches it yet: draw one to its edge.'}`);
@@ -13133,10 +13211,10 @@ function gradeRoadbed(P, hw, self, only) {
   return changed ? { i0, i1, j0, j1 } : null;
 }
 function commitRoad() {
-  const d = rdraft; if (!d || d.pts.length < 2 || !lotBuildable() || !roadsOk()) return;
+  const d = extView(rdraft) || rdraft; if (!d || d.pts.length < 2 || !lotBuildable() || !roadsOk()) return;
   const info = roadCheck(d);
   if (info.problems.length || info.cost > state.cash) return;
-  pushUndo(d.main ? 'rerouting the access road' : d.R ? `changing ${d.R.name}` : 'the new road');
+  pushUndo(d.main ? 'rerouting the access road' : d.extended ? `extending ${d.R.name}` : d.R ? `changing ${d.R.name}` : 'the new road');
   const was = d.main ? roadPath().slice() : d.R ? proadPath(d.R).slice() : null; // the stretches that don't move keep their ground
   // roads that start on this one keep their junction: each moves to the nearest point on the new route
   const kids = proads().filter((Q) => Q !== d.R && (d.main ? (roadHit(proadPath(Q)[0], Q.id) || {}).R : d.R && (roadHit(proadPath(Q)[0], Q.id) || {}).road === d.R));
@@ -13160,9 +13238,10 @@ function commitRoad() {
   if (bed) { applyTerrainChange(bed.i0, bed.j0, bed.i1, bed.j1); roadBridges = null; refreshOnTerrain(bed.i0, bed.j0, bed.i1, bed.j1); } // and what stands on it: trails, the ribbons, lots
   for (const Q of kids) { const h = roadHit({ x: Q.pts[0][0], z: Q.pts[0][1] }, Q.id); if (h && h.d < 8) Q.pts[0] = [Math.round(h.pt.x * 100) / 100, Math.round(h.pt.z * 100) / 100]; }
   if (kids.length) netChanged();
+  const opened = gatesByRoads(); if (opened.length) { netChanged(); buildLot(); } // lots it runs right beside get an entrance
   updateCash(true);
-  const reached = parks().filter((P, i) => parkReached(i)).length;
-  toast(`${d.main ? 'Rerouted' : d.R ? 'Changed' : 'Built'} ${name} · −${money(info.cost)}${info.door && parkReached(parks().indexOf(info.door)) ? `. Cars can reach ${info.door.name} now.` : ''}`);
+  const reached = parks().filter((P, i) => parkReached(i)).length, now = [...new Set([...(info.door && parkReached(parks().indexOf(info.door)) ? [info.door.name] : []), ...opened])];
+  toast(`${d.main ? 'Rerouted' : d.extended ? 'Extended' : d.R ? 'Changed' : 'Built'} ${name} · −${money(info.cost)}${now.length ? `. Cars can reach ${now.join(' and ')} now.` : ''}`);
   clearRDraft(); renderSheet(); scheduleSave();
   return reached;
 }
@@ -13228,8 +13307,10 @@ function compactDraftHtml() {
       ${d.P ? '<button class="link" data-action="lotFull">More: entrances, remove</button>' : ''}`;
   }
   const d = rdraft, info = d.pts.length >= 2 ? d.info || (d.info = roadCheck(d)) : null, short = info && info.cost > state.cash;
-  return `<div class="sheet-title"><h3>${d.main ? 'The access road' : d.R ? esc(d.R.name) : 'New road'}${info ? ` · ${ftOfU(info.len)}` : ''}</h3><button class="x" data-action="rCancel" aria-label="Cancel">✕</button></div>
-    ${info && info.problems.length ? `<p class="help warn">${esc(info.problems[0])}</p>` : `<p class="help">${d.R ? 'Drag its points to change it.' : `${tap} where the road goes, or drag on from its end. End it on a lot’s edge.`}</p>`}
+  const xR = d.ext != null && !d.R && proads().find((Q) => Q.id === d.ext);
+  return `<div class="sheet-title"><h3>${d.main ? 'The access road' : d.R ? esc(d.R.name) : xR && xR.kind === d.kind ? `${esc(xR.name)}, carried on` : 'New road'}${info ? ` · ${ftOfU(info.len)}` : ''}</h3><button class="x" data-action="rCancel" aria-label="Cancel">✕</button></div>
+    ${info && info.problems.length ? `<p class="help warn">${esc(info.problems[0])}</p>` : (() => { const e = d.pts[d.pts.length - 1], Q = info && !d.main && !info.door && parks().find((L) => rectDist({ x: e[0], z: e[1] }, parkRect(L)) < 6);
+      return Q ? `<p class="help warn">It stops short of ${esc(Q.name)}: end it on the lot’s edge to bring cars in.</p>` : `<p class="help">${d.R ? 'Drag its points to change it.' : `${tap} where the road goes, or drag on from its end. End it on a lot’s edge.`}</p>`; })()}
     ${!d.R && !d.main ? routeSwitch() : ''}
     <div class="row">${!d.R && d.legs && d.legs.length ? '<button class="btn secondary" data-action="rLegBack">Undo last part</button>' : !d.R && d.pts.length > 1 ? '<button class="btn secondary" data-action="roadUndoPt">Undo point</button>' : ''}
     ${info ? `<button class="btn" data-action="roadBuild" ${!info.problems.length && !short && lotBuildable() ? '' : 'disabled'}>${short ? 'Need more cash' : `${d.R ? 'Apply' : 'Build'} · ${money(info.cost)}`}</button>` : ''}</div>
@@ -13276,8 +13357,10 @@ function roadDraftHtml() {
   const d = rdraft, info = d.pts.length >= 2 ? d.info || (d.info = roadCheck(d)) : null, short = info && info.cost > state.cash, tap = isCoarse ? 'Tap' : 'Click';
   const key = info ? `${netRev}:${JSON.stringify(d.pts)}:${d.kind}` : '';
   if (info && !info.problems.length && rWarn.key !== key) rWarn = { key, v: d.R ? cutOff(() => { if (d.main) state.mainRoad = d.pts; else state.proads = proads().map((Q) => (Q === d.R ? { ...Q, pts: d.pts, kind: d.kind } : Q)); }) : [] };
-  const warns = info && !info.problems.length && rWarn.key === key ? rWarn.v : [];
-  return `<div class="field-label">${d.main ? 'The access road' : d.R ? esc(d.R.name) : 'New road'}</div>
+  const end = d.pts[d.pts.length - 1], shortOf = info && !d.main && !info.door && end && parks().find((Q) => rectDist({ x: end[0], z: end[1] }, parkRect(Q)) < 6); // ends near a lot, but not at its entrance
+  const warns = [...(info && !info.problems.length && rWarn.key === key ? rWarn.v : []), ...(shortOf ? [`It stops short of ${shortOf.name}: end it on the lot’s edge to bring cars in`] : [])];
+  const xR = d.ext != null && !d.R && proads().find((Q) => Q.id === d.ext);
+  return `<div class="field-label">${d.main ? 'The access road' : d.R ? esc(d.R.name) : xR && xR.kind === d.kind ? `${esc(xR.name)}, carried on` : 'New road'}</div>
     ${!d.main ? `<div class="seg" role="group" aria-label="Road type">${Object.entries(RKIND).map(([k, v]) => `<button data-action="roadKind" data-v="${k}" aria-pressed="${k === d.kind}">${v.label}</button>`).join('')}</div>` : ''}
     ${!d.R && !d.main ? routeSwitch() : ''}
     <p class="help">${d.main ? 'Drag its points to reroute it inside your land; drag a small dot to add a bend. Where it comes onto your land stays put.' : d.R ? 'Drag its points to change its route; drag a small dot to add a bend.' : `${d.pts.length < 2 ? `<b>${tap} where the road goes</b>${routeAuto ? ': it finds a way there' : ', point by point'}, or drag on from here.` : `${tap} to add more road${routeAuto ? ' (it finds the way)' : ''}, or drag on from its end.`} End it on a lot’s edge to bring cars there. Drag the points to adjust it.`}</p>
@@ -17470,9 +17553,9 @@ const BAY_TEX = (() => {
 })();
 function busBayGeo(b, Q) {
   const t = BTYPES[b.type], hw = t.w / 2, c0 = Q.cs[0], c1 = Q.cs[1], mid = { x: (c0.x + c1.x) / 2, z: (c0.z + c1.z) / 2 };
-  if (nearestRoad(mid, b).R) return null; // beside one of your roads: a paved apron
+  const nr = nearestRoad(mid, b), rhw = nr.hw; // beside the access road or one of yours: the same pull-out off either (85 of 196 stations were by players' roads, Dec 13, and had a plain slab)
   let P = null, k = 0, bd = Infinity;
-  for (const R of [roadPath(), branchPath()]) R.forEach((q, i) => { const d = distXZ(q, mid); if (d < bd) { bd = d; P = R; k = i; } });
+  for (const R of nr.R ? [proadPath(nr.R)] : [roadPath(), branchPath()]) R.forEach((q, i) => { const d = distXZ(q, mid); if (d < bd) { bd = d; P = R; k = i; } });
   if (!P || P.length < 3) return null;
   const L = distXZ(c0, c1) || 1, dx = (c1.x - c0.x) / L, dz = (c1.z - c0.z) / L;
   let mx = -dz, mz = dx; if ((P[k].x - mid.x) * mx + (P[k].z - mid.z) * mz < 0) { mx = -mx; mz = -mz; } // the curb line's normal, toward the road
@@ -17484,8 +17567,8 @@ function busBayGeo(b, Q) {
     const p = P[i], s0 = sAt(p); if (Math.abs(s0) > span) continue;
     const a = P[Math.max(0, i - 1)], c = P[Math.min(P.length - 1, i + 1)], l = distXZ(a, c) || 1;
     let nx = -(c.z - a.z) / l, nz = (c.x - a.x) / l; if (nx * -mx + nz * -mz < 0) { nx = -nx; nz = -nz; } // toward the station
-    const den = nx * -mx + nz * -mz, toCurb = den > 0.2 ? ((c0.x - p.x) * mx + (c0.z - p.z) * mz) / -den : ROAD_HW;
-    const f = 1 - sstep(hw - 0.2, span, Math.abs(s0)), inner = ROAD_HW - 0.3, outer = inner + (clamp(toCurb, inner, ROAD_HW + 7) - inner) * f;
+    const den = nx * -mx + nz * -mz, toCurb = den > 0.2 ? ((c0.x - p.x) * mx + (c0.z - p.z) * mz) / -den : rhw;
+    const f = 1 - sstep(hw - 0.2, span, Math.abs(s0)), inner = rhw - 0.3, outer = inner + (clamp(toCurb, inner, rhw + 7) - inner) * f;
     rows.push({ p, nx, nz, s: s0, inner, outer });
   }
   if (rows.length < 3) return null;
@@ -33470,6 +33553,14 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.49.0', date: 'Dec 14, 2026', title: 'Roads that join up', items: [
+    'Drawing on from the end of one of your roads now makes that road longer, as one smooth road, instead of a new road joined at a right angle.',
+    'Roads you already joined end to end are drawn as one smooth road, without the square stub and the wide pad where they met.',
+    'A road that ends a little short of a parking lot’s edge now still opens an entrance there. If it stops too far off, the panel says so before you build.',
+    'A lot or garage right beside one of your roads gets an entrance onto it by itself, when no road reached it yet.',
+    'A road that ends at nothing now has a rounded turnaround at its end.',
+    'Shuttle stations and transit centers beside your own roads get a proper bus pull-out, like the ones on the access road, instead of a flat slab.',
+  ] },
   { v: '4.48.1', date: 'Dec 13, 2026', title: 'A tidier title screen', small: true, items: [
     'The title screen has fewer cards: Explore resorts now holds the leaderboards too, and the forum takes ideas and bug reports.',
     'What’s new, the player’s guide and Ideas & bugs are links at the bottom of the title screen.',

@@ -576,6 +576,7 @@ One row per active branch, so nobody edits the same thing at once. Remove the ro
 
 | Branch | Who | What | Started |
 |---|---|---|---|
+| `claude/vibrant-darwin-3z2yxy` | Claude | **4.49.0 Roads that join up (Phil, Dec 13: road placement and connections to garages and stops are janky and the result doesn't look nice; look at players' resorts). Not published: preview sent.** Carry a road on from its far end (`extAt`, `extView`, draft `ext`), old end-to-end joints drawn as one (`contOf` in `proadPath`/`buildPRoads`), wider lot snap (`gateNear` 2 → 3), "stops short" warning, auto entrances (`gatesByRoads` in `commitRoad`/`commitLot`), dead-end turnarounds (`roadEndCap`), bus pull-outs by your own roads (`busBayGeo`). Scenario 299; 238 extended. | Dec 13, 2026 |
 | `claude/happy-lovelace-yc264h` | Claude | **4.48.1 A tidier title screen (Phil, Dec 13: "I love the way it looks I just think there's almost too much going on"; "build all four"). Published Dec 13 on Phil's "Publish when green" (GitHub run green on 08781bb).** Right column 8 cards → 4: the leaderboards are a folded row (`#titleComm`, `communityCard()` no longer takes `fold`) inside `#exploreCard`, which now always shows (offline too, as the leaderboard card did); What's new, Tips & tricks and Ideas & bugs cards became footer links (`#guideCard`, `#fbLink` keep their ids); coffee card is a plain slim row with the cup in yellow; slim card rows on phones too; tagline hidden once you have a mountain (`#title.returning`, set in `refreshNewBar`). Phone title height 1,566 → 992 px (returning), 1,693 → 1,173 px (first visit). Scenarios 75 and 209 updated. Watch for: fewer feedback notes now the 💡 card is a footer link (it went back on the title in 4.30.2 because players missed it). | Dec 13 |
 | `claude/practical-mccarthy-117fpm` | Claude | **4.48.0 The forum (Phil, Dec 13: "Yes, build it. I think only signed in players should be able to post"). Published Dec 13 on Phil's "Publish" (all six groups green on b5566b7).** `supabase/forum.sql` (LIVE: migration `forum`) + forum window in `index.html` (`openForum`), Forum card replaces the Dev blog card. Then the Dev blog moved in (Phil: "as if they were on the forum all along"): blog.html is a redirect; forum.sql's second version copies posts, comments and emoji (LIVE as migration `forum_blog`; the copy was re-run at publish: 8 replies and 40 emoji, nothing new since). The 22 seeded ideas are hidden on live (Phil: clear all), and Feedback can post to the forum. See the Dec 13 forum notes. | Dec 13 |
 | `claude/upbeat-hawking-9h99o8` | Claude | **4.45.2 Resort pictures on shared mountains (Phil, Dec 11: "I don't see resort pictures when browsing custom mountains"). Published Dec 11 on Phil's "Publish" (scenarios 214 and 224 passed; quick-fix tier).** `smResorts` never called `rpicWatch`, so its cards stayed blank; now it does, and `rpicOr` falls back to the shared mountain's picture (`MB_PICS`) for resorts with no photo. Scenario 214 checks both (fails without the fix). (Claude, Dec 11) | Dec 11 |
@@ -1122,6 +1123,32 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
   Skip run at the same pace, which is what a Firefox player reported.
 
 ## AI collaboration notes
+
+### 2026-12-14 · Claude · 4.49.0 Roads that join up (branch `claude/vibrant-darwin-3z2yxy`, not published)
+
+Phil's ask (Dec 13): many players find road placement and connections to garages and stops janky, and the result
+doesn't look nice; look at players' resorts. Feedback: "please fix the road making tool" (Nov 23), "connect road to
+parking lots" is one of the two most frustrating things (Dec 8), forum thread "Roads ... very finicky" (Dec 13).
+**Measured** on 47 public resorts with 2+ roads (saves in the scratchpad, never the repo; probe loads each with
+`applySave` and counts): 253 roads, 74 driveways, 205 lots (119 garages), 196 stations.
+- 58 roads (23%) start at another's far end: players carry roads on by starting a new one there. Each joint had a
+  square stub (`straight` off the joined road's normal) plus a `junctionPad`: a hook and a blunt end (Mr heck: 27).
+- 59 roads (23%, in 22 resorts) end at nothing: 16 within 3 of a lot (near misses: `gateNear` took 2), most of the
+  rest beside a hotel, lodge or condos (players use them as driveways to buildings). Drawn as a square stop.
+- 37 of 248 lot entrances have no road at them; only 3 lots unreached (players get there in the end).
+- 85 of 196 stations stand by players' roads, and `busBayGeo` returned null for those: a flat "BUS" slab.
+- Not changed, worth a look: grey grading scars round garages on slopes, and sheer banks where a roadbed's grading
+  stops at the property line (`gradeRoadbed` skips cells off the land; seen at Mr heck).
+**Done:** `extAt(h, p)` (a roadHit at one of your roads' far end, not at a lot, not already carried on) makes the
+draft `ext: R.id`; `extView(d)` turns it into a change to R with R's points then the new ones (same kind only, else a
+new road) for `roadCheck` and `commitRoad`, so only the new stretch is paid; `routeDraft` keeps `ext` and leaves
+along R's end (`head` wins over the off-road seeding in `routeRoad`). `contOf(R)` finds the older road R starts at
+the far end of: `proadPath` carries straight on from its tangent, `buildPRoads` skips the pad. `roadEndCap` draws a
+round pad (1.55 hw, kept off buildings and lots) at ends meeting nothing. `gatesByRoads(only)` adds an entrance to an
+unreached lot where a road already passes within reach of a gate spot (ends at every aisle, sides at end lanes). The
+draft panel warns "It stops short of X" when it ends within 6 of a lot with no door. Saves unchanged; old roads keep
+their graded ground (a joint's old stub cut can show as a small bump). Scenario 299; 238 checks the pull-out.
+(Claude, Dec 14)
 
 ### 2026-12-13 · Claude · 4.48.0 The forum (branch `claude/practical-mccarthy-117fpm`, published Dec 13)
 
