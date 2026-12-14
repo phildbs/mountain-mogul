@@ -35,10 +35,16 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`new Set(guests.map((x) => Object.keys(x).join(','))).size`), 1, 'summer guests keep one object shape, so days stay quick');
   const saved = await g.ev(`(() => { const n = guests.filter((x) => ['zip', 'rq'].includes(x.st)).length; applySave(JSON.parse(JSON.stringify(saveData(true)))); return [n, guests.filter((x) => ['zip', 'rq'].includes(x.st)).length, state.phase]; })()`);
   eq([saved[0] === saved[1], saved[2]], [true, 'open'], 'a mid-day save keeps riders on the zip line');
+  // zip line waits are kept apart from lift lines (4.52), so the advice blames the right line
+  const w = await g.ev(`({ zip: today.rideWaitN || 0, lift: today.waitN, boarded: Object.values(today.liftRiders).reduce((a, n) => a + n, 0) })`);
+  assert(w.zip > 0 && w.lift === w.boarded, `the day's lift wait counts lift boardings only (${JSON.stringify(w)})`);
   await g.ev(play());
   const s = await g.ev(`(() => { const r = state.lastReport; return { rides: r.rides, rev: r.rev.rides, left: guests.length, txt: $('rpBody').textContent }; })()`);
   assert(s.rides && s.rides.zip > 0 && s.left === 0, `guests zipped down (${JSON.stringify(s.rides)})`);
   eq(s.rev, s.rides.zip * 35, '$35 a ride');
+  assert(typeof s.rides.wait === 'number', `the report keeps the zip line's own average wait (${JSON.stringify(s.rides)})`);
+  const tip = await g.ev(`summerAdviceFor({ ...state.lastReport, complaints: {}, rides: { zip: 100, wait: 25 }, turnedAway: 0 })`);
+  assert(/zip ride averaged 25 minutes/.test(tip), `a long zip line gets its own advice (${tip})`);
   assert(/Zip line/.test(s.txt) && /rides down the zip line/.test(s.txt), 'the day report counts them');
   eq(await g.ev(`(() => { openManage('prices'); const t = $('sheet').textContent; return [/Zip line ride price/.test(t), /coaster/i.test(t)]; })()`), [true, false], 'its price sits with the scenic ride');
   eq(g.errors, [], 'no page errors');

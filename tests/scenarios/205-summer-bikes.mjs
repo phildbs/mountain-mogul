@@ -40,7 +40,11 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`document.querySelector('#manage [data-m=snow]').textContent`), 'Snow', 'the side menu has its Snow button in winter');
   await g.ev(toSummer);
   eq(await g.ev(`[document.querySelector('#manage [data-m=snow]').textContent, !!document.querySelector('#manage [data-m=snow] circle')]`), ['Summer', true], '…and a Summer button with a sun in summer');
-  await g.ev(`(() => { state.sum.wx = { type: 'sumsun', hi: 80, lo: 55, snow: 0, wind: 5 }; openDay(); })()`); await g.ev(play(780));
+  await g.ev(`(() => { state.sum.wx = { type: 'sumsun', hi: 80, lo: 55, snow: 0, wind: 5 }; openDay(); })()`);
+  // the day's share of riders is set at opening and saved: a reload before the first ticket used to lose the riders (4.52)
+  const share = await g.ev(`(() => { const a = today.bikeShare; bikeShare = 0; applySave(JSON.parse(JSON.stringify(saveData(true)))); return [a > 0, today.bikeShare === a]; })()`);
+  eq(share, [true, true], 'today’s share of bike riders is set at opening and survives a reload');
+  await g.ev(play(780));
   eq(await g.ev(`new Set(guests.map((x) => Object.keys(x).join(','))).size`), 1, 'summer guests keep one object shape, so days stay quick');
   const drawn = await g.ev(`(() => { cam.viewH = 40; drawPeople(); const by = (f) => guests.filter((x) => x.bike && f(x)).length;
     return { trail: by((x) => x.st === 'bike'), chair: by((x) => x.st === 'ride'), other: by((x) => !['bike', 'ride', 'incar', 'inside'].includes(x.st) && !x.gone), bikes: BIKE_FIG.count }; })()`);

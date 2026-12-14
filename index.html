@@ -13838,6 +13838,7 @@ function shorterLift(g, L, wait) {
   return best;
 }
 function hopLine(g, o) {
+  g.qPrior = (g.qPrior || 0) + Math.max(0, state.time - g.qStart); g.qHopT = state.time; // the minutes already spent in line go with them
   g.onSkis = o.mode !== 'walk'; g.qLook = state.time + 3;
   today.lineHops = (today.lineHops || 0) + AGENT;
   goQueue(g, o.M, o.mode);
@@ -14946,9 +14947,9 @@ function spawnCar(size, night, evening, evt) {
 // a missing field and is never saved). Browsers keep an object written as more than 128 fields, or given many fields
 // one by one later, as a slow lookup table: every guest was one, and guests are read millions of times a game minute.
 // Built by a constructor so each field has its own slot; a field not listed here still works, just added later.
-const GUEST_FIELDS = 'id noCross car name ab pref fs fsr pat qh stam explore sat fat leaveAt lane ph tf ta jc pc hc seen seenLift runs vert th st x z tx tz yaw then leaving onSkis T L s nb ns chair seat qStart spend fancy apres apresDone lunchAt arrT ate skipped bl blRate warmed needsRental wantsLesson lessoned bus bid svc resume deck sight paid pass qv qT qSince qLook until balkUntil waitOver leftEarly restT mealAt snackAt snacked shopped shopAt mealRecorded noLearnSaid rrComplained hungry hungerAt homeAt hungerIssue foodLine foodPrice foodReason pricedOut priceRetry avoidB avoidUntil hurtAt rescuer rescueLogged severe glade refunded sawView watched mealSet rounds local night apresGuest stayedNight stn lx lz xAt xEnd xLid xNext xUntil xZone xFinal hotel owner homeTries nap napped px py pz gone rack snowSkis hubLoop told viewL evt evSeat evB evDone noLift heard triedZ hops rqB rs bike bikeLaps bikeRuns bikeHard bkB bkPick bs priv tourN loBook shopper wantsGear wantsTune family owl first learnLaps cls clv mud xTries ws'.split(' ');
+const GUEST_FIELDS = 'id noCross car name ab pref fs fsr pat qh stam explore sat fat leaveAt lane ph tf ta jc pc hc seen seenLift runs vert th st x z tx tz yaw then leaving onSkis T L s nb ns chair seat qStart qPrior qHopT spend fancy apres apresDone lunchAt arrT ate skipped bl blRate warmed needsRental wantsLesson lessoned bus bid svc resume deck sight paid pass qv qT qSince qLook until balkUntil waitOver leftEarly restT mealAt snackAt snacked shopped shopAt mealRecorded noLearnSaid rrComplained hungry hungerAt homeAt hungerIssue foodLine foodPrice foodReason pricedOut priceRetry avoidB avoidUntil hurtAt rescuer rescueLogged severe glade refunded sawView watched mealSet rounds local night apresGuest stayedNight stn lx lz xAt xEnd xLid xNext xUntil xZone xFinal hotel owner homeTries nap napped px py pz gone rack snowSkis hubLoop told viewL evt evSeat evB evDone noLift heard triedZ hops rqB rs bike bikeLaps bikeRuns bikeHard bkB bkPick bs priv tourN loBook shopper wantsGear wantsTune family owl first learnLaps cls clv mud xTries ws'.split(' ');
 // Fields every new guest sets to a number start as 0, so each keeps its number in place rather than a new one per change.
-const GUEST_NUMS = new Set('id ab pref fsr pat qh stam explore sat fat leaveAt lane ph tf ta runs vert x z tx tz yaw s nb ns chair seat qStart spend lunchAt arrT bl blRate deck'.split(' '));
+const GUEST_NUMS = new Set('id ab pref fsr pat qh stam explore sat fat leaveAt lane ph tf ta runs vert x z tx tz yaw s nb ns chair seat qStart qPrior spend lunchAt arrT bl blRate deck'.split(' '));
 const GuestShape = new Function(GUEST_FIELDS.map((k) => `this.${k} = ${GUEST_NUMS.has(k) ? 0 : 'undefined'};`).join('\n'));
 function makeGuest(car, x, z) {
   const ab = car.ab != null && !car.members.length ? car.ab : drawAbility(); // the carload's lead skier chose the lot
@@ -15151,13 +15152,9 @@ function midStop(L, i, staff) {
   U.qVersion++;
   for (let n = 0; n < seats && U.queue.length; n++) {
     if (used.has(n)) continue;
-    const g = U.queue.shift(), wait = state.time - g.qStart;
-    today.waitSum += wait; today.waitN++;
-    today.liftWait[L.id] = (today.liftWait[L.id] || 0) + wait;
-    today.liftRiders[L.id] = (today.liftRiders[L.id] || 0) + 1;
+    const g = U.queue.shift();
+    boardLine(g, L, U);
     today.midOn = today.midOn || {}; today.midOn[L.id] = (today.midOn[L.id] || 0) + 1;
-    if (wait > g.pat) { g.sat -= (wait - g.pat) * 1.1; today.complaints.wait++; g.waitOver = (g.waitOver || 0) + wait - g.pat; thought(g, `Waited ${Math.round(wait)} minutes for ${U.name}.`); }
-    g.sat = clamp(g.sat, 0, 100);
     g.st = 'ride'; g.L = L; g.chair = i; g.seat = n; g.seenLift[L.id] = true;
     L.riders[i].push(g.id);
   }
@@ -15176,6 +15173,22 @@ function loadBottom(L, i, staff = patrolCrew()) {
   L.riders[i] = [];
   boardBottom(L, i, staff);
 }
+// A guest boards: the lift's own figures count the wait in its line; the guest's mood, the complaint and the day's
+// average wait count the whole wait, lines they gave up on included (before 4.52 a switch started the clock again).
+function boardLine(g, L, U = L) {
+  const wait = state.time - g.qStart, all = wait + (g.qPrior || 0);
+  g.qPrior = 0;
+  today.waitSum += all; today.waitN++;
+  today.liftWait[L.id] = (today.liftWait[L.id] || 0) + wait;
+  today.liftRiders[L.id] = (today.liftRiders[L.id] || 0) + 1;
+  if (state.time >= closeTime()) { const n = today.liftNight || (today.liftNight = {}); n[L.id] = (n[L.id] || 0) + 1; } // night rides: kept out of the day's use
+  if (all > g.pat) {
+    g.sat -= (all - g.pat) * 1.1; today.complaints.wait++;
+    g.waitOver = (g.waitOver || 0) + all - g.pat;
+    thought(g, all > wait + 0.5 ? `Waited ${Math.round(all)} minutes to get on ${U.name}, counting the line I gave up on.` : `Waited ${Math.round(wait)} minutes for ${U.name}.`);
+  }
+  g.sat = clamp(g.sat, 0, 100);
+}
 // The line at the bottom boards the free seats: a chair passing by, or a tram cabin waiting at the station.
 function boardBottom(L, i, staff) {
   if (!canLoad(L)) return;
@@ -15191,16 +15204,7 @@ function boardBottom(L, i, staff) {
   const n0 = n;
   while (L.queue.length && n < seats) {
     const g = L.queue.shift();
-    const wait = state.time - g.qStart;
-    today.waitSum += wait; today.waitN++;
-    today.liftWait[L.id] = (today.liftWait[L.id] || 0) + wait;
-    today.liftRiders[L.id] = (today.liftRiders[L.id] || 0) + 1;
-    if (wait > g.pat) {
-      g.sat -= (wait - g.pat) * 1.1; today.complaints.wait++;
-      g.waitOver = (g.waitOver || 0) + wait - g.pat;
-      thought(g, `Waited ${Math.round(wait)} minutes for ${L.name}.`);
-    }
-    g.sat = clamp(g.sat, 0, 100);
+    boardLine(g, L, L);
     g.st = 'ride'; g.L = L; g.chair = i; g.seat = n; g.seenLift[L.id] = true;
     L.riders[i].push(g.id);
     n++;
@@ -15240,6 +15244,7 @@ function arrive(g) {
     if (!canLoad(L)) return L.fromBase ? baseDecision(g) : hikeOut(g);
     if (lessonsOnly(L)) return L.fromBase ? baseDecision(g) : hikeOut(g); // kept for ski school classes since they set off
     g.onSkis = !summerNow();
+    if (!(state.time - (g.qHopT ?? -1e9) < 15)) g.qPrior = 0; // only a line they just switched from carries over
     L.queue.push(g); g.st = 'queue'; g.L = L; g.qStart = state.time;
   } else if (t.k === 'ski') {
     const T = trailById(t.tid);
@@ -15551,7 +15556,7 @@ function planCosts(P, guestCount = 0) {
     const m = liftModeIn(P, L);
     if (m === 'off' || (!L.open && !L.planOff)) continue;
     staff += STAFF_PER_LIFT;
-    lifts += LIFT_OP_HOUR[L.type] * hours * (m === 'slow' ? SLOW.cost : 1);
+    lifts += LIFT_OP_HOUR[L.type] * hours * (L.midUp ? 1 + MID_OP : 1) * (m === 'slow' ? SLOW.cost : 1); // a mid-station draws more, as billed in stepLift
   }
   for (const B of world.buildings) {
     const m = bldModeIn(P, B);
@@ -15690,6 +15695,8 @@ function openDay() {
   draft.dirty = !!draft.kind;
   if (state.speed === 0) state.speed = 1;
   today = newToday();
+  if (sm) today.bikeShare = bikeShare; // set at opening and saved with the day: a reload before the first ticket used to lose the riders
+  stnTurn = 0; for (const L of world.lifts) L.midFree = undefined; // each day starts these afresh, so a reloaded day plays as one left running
   today.expected = n;
   today.ops = ops; today.liftCost = {};
   if (short) today.closeAt = SHORT_CLOSE;
@@ -15821,7 +15828,7 @@ function endDay() {
   state.dayUse = { day: today.day, runs: { ...today.trailRuns }, night: { ...today.night.runs }, heat: today.heat || {} };
   const trailsDay = trailsDayReport();
   state.lastReport = {
-    rides: today.zipRides ? { zip: today.zipRides } : null, bikes: bikeReport(),
+    rides: today.zipRides ? { zip: today.zipRides, wait: today.rideWaitN ? Math.round(today.rideWaitSum / today.rideWaitN * 10) / 10 : 0 } : null, bikes: bikeReport(),
     event: evToday ? evToday.type : null, evGrade, sev: today.sevOut && today.sevOut.length ? today.sevOut : null,
     liftRides: Object.fromEntries(world.lifts.map((L) => [L.id, today.liftRiders[L.id] || 0])), // favourites, for which lot guests choose
     lotCars: today.lotCars || null,
@@ -17261,7 +17268,8 @@ function unpackToday(t) {
 function serializeSim() {
   if (state.phase !== 'open') return null;
   return {
-    today: packToday(today), schedule, nextGid, nextCid, buses, busPending, nextBusAt, nextParkAt, offCars,
+    today: packToday(today), schedule, nextGid, nextCid, buses, busPending, nextBusAt, nextParkAt, offCars, stnTurn,
+    midFree: Object.fromEntries(world.lifts.filter((L) => L.midFree != null).map((L) => [L.id, Math.round(L.midFree * 1000) / 1000])), // the seats a mid-station line can expect
     buildingToday: world.buildings.map((B) => ({ id: B.id, today: { ...B.today, services: { ...B.today.services } } })),
     offQueue: offQueue.map((q) => ({ car: q.car.id, since: q.since })),
     guests: [], gp: packLive(guests), classes: classes.length ? classes.map(({ _leg, ...c }) => c) : undefined, // guests: [] so an older page loading this save just has no guests
@@ -17282,7 +17290,9 @@ function restoreSim(sim) {
   resumeOps(today.ops); nextGid = sim.nextGid || 1; nextCid = sim.nextCid || 1;
   buses = (sim.buses || []).filter((b) => b.kind !== 'park' || !b.load || Array.isArray(b.load)); busPending = sim.busPending || 0; nextBusAt = sim.nextBusAt || 0;
   for (const b of buses) { if (!b.kind) b.kind = 'town'; if (b.stn == null) b.stn = (world.buildings.find(isStation) || {}).id; }
-  nextParkAt = sim.nextParkAt || 0; offCars = sim.offCars || [];
+  nextParkAt = sim.nextParkAt || 0; offCars = sim.offCars || []; stnTurn = sim.stnTurn || 0;
+  for (const L of world.lifts) L.midFree = (sim.midFree || {})[L.id] ?? undefined;
+  if (state.summer && today.bikeShare == null) { const bp = bikePull(); today.bikeShare = bp / (1 + bp); } // a day saved before 4.52 and before its first ticket
   offQueue = (sim.offQueue || []).map((q) => ({ car: offCars.find((c) => c.id === q.car), since: q.since })).filter((q) => q.car);
   for (const b of buses) if (b.kind === 'park' && b.load) b.load = b.load.map((q) => ({ car: offCars.find((c) => c.id === (q.car.id ?? q.car)), since: q.since })).filter((q) => q.car);
   for (const B of world.buildings) initBldSim(B);
@@ -27508,7 +27518,7 @@ function rideStep(B) {
   const price = svcPrice(B.type);
   state.cash += price * AGENT; today.rev.rides = (today.rev.rides || 0) + price * AGENT; B.today.revenue += price * AGENT; B.today.visits += AGENT;
   today.zipRides = (today.zipRides || 0) + AGENT;
-  today.waitSum += state.time - g.qT; today.waitN++;
+  today.rideWaitSum = (today.rideWaitSum || 0) + state.time - g.qT; today.rideWaitN = (today.rideWaitN || 0) + 1; // apart from lift lines, so advice names the right line (before 4.52 they were mixed)
   g.st = 'zip'; g.rs = 0;
   B.rNext = state.time + RIDE[B.type].gap;
 }
@@ -28293,6 +28303,7 @@ function summerAdviceFor(r) {
   const tips = [
     [(r.turnedAway || 0) * 40, r.turnedAway ? `${r.turnedAway} summer guests were turned away at a full parking lot. Open more parking in the Summer plan, or add some.` : ''],
     [(c.wait || 0) * 10, c.wait ? `${c.wait} guests waited too long for the ride up. Run another lift from the base in the Summer plan.` : ''],
+    [r.rides && r.rides.wait > 15 ? r.rides.wait * 40 : 0, `The line for the zip ride averaged ${Math.round((r.rides || {}).wait || 0)} minutes. A second zip ride would share the riders, or a higher price would shorten the line.`],
     [(c.food || 0) * 16, c.food ? `${c.food} guests went hungry. Open a lodge or café in the Summer plan, or check food prices and lines.` : ''],
     [(b.hard || 0) * 55, b.hard ? `${b.hard} riders found your bike trails too hard. A gentle green trail, winding across the slope, suits them.` : ''],
     [(b.rough || 0) * 25, b.rough ? `${b.rough} riders found a bike trail rough. Keep its trail crew on, or build another trail to spread the riders out.` : ''],
@@ -29343,8 +29354,9 @@ function apresOpsHtml(P) {
 function nightOpsHtml(P) {
   const lit = realTrails().filter((t) => t.lit);
   if (!lit.length) return `<div class="field-label">Night skiing</div><p class="help">Light a trail (in its panel, overnight) to run night skiing.</p>`;
-  const hrs = P.night ? (P.night - DAY_CLOSE) / 60 : 0;
-  const lights = Math.round(lit.reduce((a, t) => a + t.len, 0) * LIGHT_HOUR_UNIT * MOUNTAIN.costs);
+  const hrs = P.night ? (P.night - (P.hours === 'short' ? SHORT_CLOSE : DAY_CLOSE)) / 60 : 0; // from the plan's own closing, as billed
+  const extra = world.buildings.reduce((n, B) => n + (B.type === 'tlight' ? 1 : B.type === 'flood' ? FLOOD_POWER : 0), 0) * LIGHT_GAP; // trail lights and floodlights, as in nightCost
+  const lights = Math.round((lit.filter((t) => t.open).reduce((a, t) => a + t.len, 0) + extra) * LIGHT_HOUR_UNIT * MOUNTAIN.costs);
   const r = planNight((L) => liftModeIn(P, L)), lifts = world.lifts.filter((L) => r.lifts.has(L)).length, gap = nightGap(P), n = r.trails.size; // only what night skiers can get to and home from
   return `<div class="field-label">Night skiing</div>${opsSeg('opsNight', 0, String(P.night || 0), NIGHT_HOURS.map(([k]) => [String(k), nightLabel(k)]), 'Night skiing')}
     <p class="help">${!n ? `None of your lit trails can be skied after dark yet, so there’s no night skiing. ${gap}</p>` : `${n < lit.length ? `${n} of ${lit.length} lit trails` : `${n} lit trail${n === 1 ? '' : 's'}`} on ${lifts} lift${lifts === 1 ? '' : 's'}. ${gap ? gap + ' ' : ''}${P.night ? `About ${money(Math.round((lights + (NIGHT_BASE_HR + NIGHT_LIFT_HR * lifts) * MOUNTAIN.costs) * hrs))} for lights and night crew, plus lift power.` : 'A night crowd of locals buys night tickets; some day guests stay on.'}</p>`}`;
@@ -29479,9 +29491,9 @@ function opsReport(ops, claims, repHit) {
   return {
     kind: ops.kind, dayKind: ops.dayKind, hours: ops.hours, staff: ops.staff, patrolCount: patrolOverride(ops),
     lifts: world.lifts.map((L) => {
-      const rides = (today.liftRiders[L.id] || 0) * AGENT;
+      const rides = (today.liftRiders[L.id] || 0) * AGENT, dayRides = rides - ((today.liftNight || {})[L.id] || 0) * AGENT; // night rides don't fill daytime capacity
       return { id: L.id, name: L.name, mode: ops.lifts[L.id] || 'full', stopped: !L.open && !L.planOff, rides, cost: Math.round((today.liftCost || {})[L.id] || 0),
-        use: rides / Math.max(1, L.stats.cap * (ops.lifts[L.id] === 'slow' ? SLOW.speed : 1) * hours) };
+        use: dayRides / Math.max(1, L.stats.cap * (ops.lifts[L.id] === 'slow' ? SLOW.speed : 1) * hours) };
     }),
     blds: packBlds(world.buildings.filter((B) => !(ops.kind === 'summer' ? SUMMER_SHUT : WINTER_SHUT).includes(B.type)).map((B) => ({ id: B.id, name: B.name, type: B.type, mode: ops.bld[B.id] || 'open', visits: B.yday ? B.yday.visits : 0, profit: B.yday ? B.yday.profit : 0, full: bspec(B).upkeep }))),
     lots: newLots() ? { open: parks().filter((L, i) => lotOpenNow(i)).length, total: parks().length, spaces: openSpaces(opsState().plans[ops.kind] || {}), mine: true, peak: today.lotPeak || 0, away: today.lotAway || 0 } : { open: ops.lots, total: state.lotSections, peak: today.lotPeak || 0, away: today.lotAway || 0 },
@@ -33669,6 +33681,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.52.0', date: 'Dec 14, 2026', title: 'Fairer lift lines and truer estimates', items: [
+    'A guest who gives up on a slow lift line and switches to the one beside it now remembers how long they already waited. Their mood, complaints and the day’s average wait count the whole wait. Each lift’s own wait still counts only its own line.',
+    'Zip line waits are now kept apart from lift lines. The day’s average lift wait no longer includes them, and a long zip line gets advice of its own.',
+    'A plan’s lift power estimate now includes the extra a mid-station draws, so it matches the bill. The night skiing estimate counts from the plan’s own closing time and includes trail lights and floodlights.',
+    'Night rides no longer count toward how busy a lift was during the day on the day report.',
+    'A summer day reloaded before its first guest keeps its bike riders. Mid-station lines and the parking shuttle stops also carry on as they were after a reload.',
+  ] },
   { v: '4.51.0', date: 'Dec 14, 2026', title: 'Night skiing you can reach, and summer buildings in winter', items: [
     'Night skiing now runs only when night skiers can ride up to a lit trail and ski it home. A lit trail on an upper lift with no lit way up used to bring a night crowd to a mountain with no night lift running, and every one of them got a refund.',
     'Under Evenings, the night skiing note counts only the lit trails night skiers can use, and says what’s missing: a lift the plan turns off, a closed trail, or no lit way up from the base.',
