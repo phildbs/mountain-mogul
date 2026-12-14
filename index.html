@@ -17143,6 +17143,37 @@ function packGuests(list) {
   });
   return { k: keys, t, r };
 }
+/* The same packing read straight from the live guests (4.49.4): exactly the text packGuests(list.map(saveGuest)) makes,
+   by a row maker written out for the day's fields (like GuestShape), so each field is read by its name in the code
+   rather than copied twice and looked up by a name held in a variable. A 6,000-guest autosave paused the game for about
+   0.2 s, half of it here: about 95 → 30 ms. A value is what saveGuest gives: the guest's own fields, the trail and lift by
+   id, decimals to thousandths, no ws. The row maker is kept while the fields stay the same (they do, save after save). */
+const packRows = new Map(), G_OWN = Object.prototype.hasOwnProperty;
+function packRow(keys) {
+  const sig = keys.join(' ');
+  let f = packRows.get(sig);
+  if (f) return f;
+  const field = new Set(GUEST_FIELDS), code = [`const row = [''], b = new Array(${Math.ceil(keys.length / 4)}).fill(0); let v;`];
+  keys.forEach((k, i) => {
+    const q = JSON.stringify(k), read = k === 'T' || k === 'L' ? `v = g[${q}] ? g[${q}].id : null;` : field.has(k) ? `v = g[${q}];` : `v = own.call(g, ${q}) ? g[${q}] : undefined;`;
+    code.push(`${read} if (v !== undefined) { if (typeof v === 'number' && !Number.isInteger(v)) v = Math.round(v * 1000) / 1000; b[${i >> 2}] |= ${1 << (i & 3)}; row.push(${k === 'th' ? 'Array.isArray(v) ? v.map(word) : v' : 'v'}); }`);
+  });
+  code.push(`let m = ''; for (const x of b) m += x.toString(16); row[0] = m.replace(/0+$/, ''); return row;`);
+  f = new Function('g', 'word', 'own', code.join('\n'));
+  packRows.set(sig, f);
+  return f;
+}
+function packLive(list) {
+  const keys = [], at = new Set(), t = [], ti = new Map();
+  for (const g of list) {
+    for (const k of Object.keys(g)) if (!at.has(k) && k !== 'ws' && (k === 'T' || k === 'L' || g[k] !== undefined)) { at.add(k); keys.push(k); }
+    for (const k of ['T', 'L']) if (!at.has(k) && !G_OWN.call(g, k)) { at.add(k); keys.push(k); } // saveGuest adds them after the guest's own fields
+  }
+  const rank = new Map(keys.map((k, i) => { const f = GUEST_FIELDS.indexOf(k); return [k, f < 0 ? GUEST_FIELDS.length + i : f]; }));
+  keys.sort((a, b) => rank.get(a) - rank.get(b));
+  const row = packRow(keys), word = (x) => { let i = ti.get(x); if (i == null) { i = t.length; t.push(x); ti.set(x, i); } return i; };
+  return { k: keys, t, r: list.map((g) => row(g, word, G_OWN)) };
+}
 function unpackGuests(p) {
   return p.r.map(([mask, ...vals]) => {
     const o = {}; let j = 0;
@@ -17174,7 +17205,7 @@ function serializeSim() {
     today: packToday(today), schedule, nextGid, nextCid, buses, busPending, nextBusAt, nextParkAt, offCars,
     buildingToday: world.buildings.map((B) => ({ id: B.id, today: { ...B.today, services: { ...B.today.services } } })),
     offQueue: offQueue.map((q) => ({ car: q.car.id, since: q.since })),
-    guests: [], gp: packGuests(guests.map(saveGuest)), classes: classes.length ? classes.map(({ _leg, ...c }) => c) : undefined, // guests: [] so an older page loading this save just has no guests
+    guests: [], gp: packLive(guests), classes: classes.length ? classes.map(({ _leg, ...c }) => c) : undefined, // guests: [] so an older page loading this save just has no guests
     // A parked car finds its road again when it leaves (carLeave), so only moving cars keep a path.
     cars: cars.map((c) => { const { path, ...rest } = c; return c.st === 'parked' ? rest : { ...rest, path }; }),
     lifts: world.lifts.map((L) => ({ id: L.id, phase: L.phase, queue: L.queue.map((g) => g.id), topQ: L.topQ.length ? L.topQ.map((g) => g.id) : undefined, incoming: L.incoming, riders: L.riders, dwell: L.dwell || undefined, midQ: L.midUp ? L.midUp.queue.map((g) => g.id) : undefined, midIn: L.midUp ? L.midUp.incoming : undefined })),
@@ -33567,6 +33598,9 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.49.4', date: 'Dec 14, 2026', title: 'Shorter pauses when the game saves', small: true, items: [
+    'At very busy resorts the game paused for a moment every time it saved. That pause is now about half as long.',
+  ] },
   { v: '4.49.3', date: 'Dec 14, 2026', title: 'Leaderboard rank fits', small: true, items: [
     'On the title screen, a long rank like 160 no longer runs into your resort’s name in the leaderboards.',
   ] },
