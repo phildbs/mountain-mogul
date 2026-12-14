@@ -38,7 +38,11 @@ export default async function({browser,url}) {
   // a winter's score: profit in thousands × happiness (75 → ×1.15)
   const sc=await g.ev(`(() => {const st={...newSeasonStats(),profit:2000000,satSum:7500,satN:100,visitors:5000,days:100};recordSeason(st);return {years:state.cmp.years,total:cmpTotal(),f:happyF(75),lo:happyF(30),mid:happyF(65),hi:happyF(95),loss:winterScore({profit:-250000,satSum:9000,satN:100})};})()`);
   eq(sc.years[0].score,2300,'Year 1 scores 2,000 × 1.15');eq(sc.total,2300,'the total');
-  eq([sc.lo,sc.mid,sc.hi],[0.6,1,1.3],'happiness ×0.6 to ×1.3');eq(sc.loss,-250,'a loss counts in full');
+  eq([sc.lo,sc.mid,sc.hi],[0.6,1,1.3],'happiness ×0.6 to ×1.3');
+  // busy days count more: 1,000 guests at 90 and 10 at 40 average 89.5 per guest (×1.3), not 65 a day (×1)
+  const w=await g.ev(`(() => {const st={...newSeasonStats(),profit:1000000,satSum:130,satN:2,gSat:90*1000+40*10,gN:1010,gD:2};const old={profit:1000000,satSum:130,satN:2};return {w:winterScore(st),old:winterScore(old),live:[state.seasonStats.gD,state.seasonStats.satN,state.seasonStats.gN>0]};})()`);
+  eq([w.w,w.old],[1300,1000],'happiness is weighted by guests; a winter without the count falls back on days');
+  eq(w.live,[w.live[1],w.live[1],true],'a played day counts its guests');eq(sc.loss,-250,'a loss counts in full');
   // the panel and standings
   await g.ev(`(async () => {saveNow();CLOUD.lastUp=0;await cloudSave(true);openManage('season');await loadStandings(true);})()`);
   const pan=await g.ev(`({txt:$('sheet').textContent,me:!!$('sheet').querySelector('.cmp-stand li.me'),rank:myStand()&&myStand().score})`);
