@@ -1,0 +1,84 @@
+# Seasons: beta plan (First Tracks)
+
+Claude, Dec 14, 2026. Builds on Phil's brief (Dec 14) and the feasibility review that followed it. Branch
+`claude/focused-volta-o5qhl5`.
+
+## Decided
+
+- **Three in-game years.** An entry's score is its Year 1, 2 and 3 winters, all played on identical weather. After
+  Year 3 the score is locked; the owner can keep building (for People's Choice) but nothing more counts.
+- **Restart loses everything.** An entrant can start over at any time before the cutoff. The new run replaces the old
+  one completely (no best of several runs), from Year 1 day one, with the same weather as everyone else.
+- Play stays asynchronous. King of the Mountain stays retired.
+
+## Still to decide (Phil)
+
+1. **Opening date.** Recommended: Dec 17–18, keeping the Dec 30 00:00 UTC lock and Jan 1 results. Everything under
+   "Opening day" must be live before anyone starts; the rest can follow.
+2. **The mountain.** A built-in one (Juniper, Maple, Raven, Twin) or a custom mountain made for the season (the editor
+   already supports a scenario: starting cash, reputation, lift limit).
+3. **The winter score** (below), including the happiness range.
+4. **Guests.** Recommended: guests can enter (81% of resorts saved in the last 30 days are guests'; signing in later
+   keeps the same account and resort). Only signed-in players vote.
+
+## Rules to publish on opening day
+
+- One entry per account, in its own season slot (does not use one of the five).
+- Everyone starts with the same mountain, money, reputation and rules, and gets the same weather, the same daily
+  crowd swing and the same summer weather and booking offers on the same year and date. How many guests actually
+  come still depends on prices, open terrain, reputation and everything you build.
+- **Winter score** = that winter's profit × happiness factor. The factor rises to ×1.3 when guests are very happy and
+  falls to ×0.6 when they're unhappy (exact satisfaction points to set). A loss counts in full, never multiplied.
+- **Season score** = Year 1 + Year 2 + Year 3 winter scores. Standings show the score so far with progress
+  ("Year 2 · Jan 14").
+- Ties: whoever reached the score first (server time of the save).
+- Only progress saved online before the cutoff counts. The season card shows the last online save.
+- To place: a public resort with at least one finished winter. Others are listed as "Took part". No photo: still
+  placed, just not in the People's Choice gallery.
+- Bankrupt: the score so far stands, or restart (above).
+
+Why three fixed years instead of a rolling average: a rolling average compares different weather years (one player's
+Years 3–5 against another's 28–30), rewards stopping after a lucky winter and rewards running the clock. Live numbers
+(resorts saved in the last 30 days): median player in season 1, 90th percentile season 2, 99th season 5, so few will
+play past three anyway. To check before opening: the real time of one winter on Skip + Auto on a starter and a big
+resort, so three winters fit comfortably in the window for a late entrant.
+
+## Opening day (must be live before players start)
+
+1. **Same randomness by date.** Done on this branch: `SEASONS`, `seasonRoll(d, salt)`; `genDay`/`nextPattern`, the daily
+   crowd swing in `demandForDay` and `summerDemand`, `summerWx` and summer booking offers draw from the season's seed,
+   the year and the date. Ordinary resorts keep `Math.random`. Saved as `state.cmp` (`{ id, run }`). Test:
+   `306-season-weather`.
+2. **The season slot.** A slot with `season: <id>` beside the five, in local and cloud saves. Join creates it; another
+   device resumes it. Save to a file / Load a file here / copy are off for it. In-game "Season N" reads "Year N".
+3. **Restart.** Wipes the slot to a fresh Year 1 and bumps `run`.
+4. **Server (additive SQL, `supabase/seasons.sql`).**
+   - `seasons` table: id, name, seed, rules version, years, opens_at, locks_at, closes_at.
+   - `mountains.season` column (null for ordinary resorts). `mountains_limit` counts only rows without one, plus one
+     entry per account per season.
+   - A trigger on season rows refuses: writes after `locks_at` (server clock); a save whose clock (run, year, day) goes
+     backwards unless `run` went up (blocks rewinding through files or an old device); a wrong seed or rules version.
+     No scheduled job needed (the database has no pg_cron), the trigger checks the time itself.
+   - `season_standings(id)`: ranks from the summaries.
+5. **Entry card on the title.** Featured mountain, countdown, Enter Season / Continue, rank.
+6. **Season panel in the game.** The rules above, what counts so far, last online save, the cutoff.
+
+## Before the lock (Dec 30)
+
+- Standings with nearby rivals and Visit from the row.
+- Photo framing for the gallery (day, dusk or night) and a short description.
+- People's Choice: `season_votes` (season, voter, entry), three each, different resorts, no self-votes, signed-in
+  only, open only between lock and close; random gallery order, no totals or names while voting.
+
+## After the close (Jan 1)
+
+- Results and Hall of Fame. Season rows stay as the frozen versions (the lock trigger keeps them read-only).
+- Transfer to My Mountains copies the frozen save into a new ordinary resort (needs a free slot of the five).
+- Before announcing: open the top ten and check them by hand. The game runs in the browser, so the server can check
+  time, progress that only moves forward, one entry each and rough limits, not the simulation itself.
+
+## Tests to add
+
+- Restart, join on a second device, file load refused on the season slot, five slots full and still able to enter.
+- Lock: an upload after `locks_at` refused, an offline player's last save before it kept, a late vote refused, an
+  ordinary save after transfer leaving the Hall of Fame copy unchanged.

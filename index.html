@@ -4603,7 +4603,7 @@ function saveData(withSim) {
   return {
       v: SAVE_V, gv: VERSION, mt: MOUNTAIN.id, map: MOUNTAIN.hand ? MOUNTAIN.doc : undefined, photo: !practice && !visiting && validResortPhoto(activeSlot()?.photo) ? activeSlot().photo : undefined, savedAt: Date.now(), n: trees.n, cash: state.cash, cleared: state.cleared, trees: encodeCleared(), world: serializeWorld(),
       clock: { day: state.day, phase: state.phase, time: state.time, speed: state.speed, ticket: state.ticket, lotSections: state.lotSections, lotLayout: state.lotLayout, parks: state.parks, proads: state.proads, mainRoad: state.mainRoad, reputation: state.reputation, repLog: state.repLog, lastReport: state.lastReport, dayUse: state.dayUse, prices: state.prices,
-        season: state.season, referralPromptSeason: state.referralPromptSeason, referralCredit: state.referralCredit, wx: state.wx, treeSnow: state.treeSnow, seasonStats: state.seasonStats, nightCost: state.nightCost, summer: state.summer, sum: state.sum, sumLen: state.sumLen, baseSm: state.baseSm,
+        season: state.season, referralPromptSeason: state.referralPromptSeason, referralCredit: state.referralCredit, wx: state.wx, treeSnow: state.treeSnow, seasonStats: state.seasonStats, nightCost: state.nightCost, summer: state.summer, sum: state.sum, sumLen: state.sumLen, baseSm: state.baseSm, cmp: state.cmp || undefined,
         records: state.records, resortName: state.resortName, creator: state.creator, isPublic: state.isPublic, look: state.look !== 'day' ? state.look : undefined, tut: state.tut, debt: state.debt, intAcc: state.intAcc, ohAcc: state.ohAcc, leaseAcc: state.leaseAcc, grads: state.grads || undefined, schoolLook: state.schoolLook || undefined, smAcc: state.smAcc, smNights: state.smNights, rebated: state.rebated, nightRebated: state.nightRebated,
         groomOrder: state.groomOrder !== 'easy' ? state.groomOrder : undefined, groomAfter: state.groomAfter || undefined,
         hired: GROOM_ON ? state.hired : undefined, fleetGift: GROOM_ON ? state.fleetGift : undefined, // written only once the fleet is on, so older saves still get their gift
@@ -14846,7 +14846,7 @@ function demandForDay() {
   if (ev) dayPull *= evF;
   if (runOps && runOps.hours === 'short') amen *= 0.9; // a shorter day tempts fewer people to make the drive
   if (runOps && runOps.apres === 'on') amen *= has('bar') ? 1.05 : 1.02; // a lively base after skiing draws a crowd
-  dayWant = Math.round(base * f * season * priceF * amen * parkF * state.reputation * evF * (0.9 + Math.random() * 0.2));
+  dayWant = Math.round(base * f * season * priceF * amen * parkF * state.reputation * evF * (0.9 + seasonRoll(state.day, SALT.demand)() * 0.2));
   return Math.min(MAX_G * AGENT, dayWant);
 }
 function gaussian() { return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()); }
@@ -24265,7 +24265,7 @@ const SURFACE = {
   powder: 'Powder', packed: 'Packed powder', groomed: 'Groomed', moguls: 'Moguls', icy: 'Icy', firm: 'Firm',
   spring: 'Spring snow', variable: 'Variable', thin: 'Thin cover', closed: 'Not enough snow',
 };
-Object.assign(SIM_DEFAULTS, { day: PRESEASON_DAY, season: 1, referralPromptSeason: null, referralCredit: 0, wx: null, treeSnow: 0.4, seasonStats: null, nightCost: null, summer: false, sum: null, sumLen: 'full', baseSm: null });
+Object.assign(SIM_DEFAULTS, { day: PRESEASON_DAY, season: 1, referralPromptSeason: null, referralCredit: 0, wx: null, treeSnow: 0.4, seasonStats: null, nightCost: null, summer: false, sum: null, sumLen: 'full', baseSm: null, cmp: null });
 
 const midH = () => (MOUNTAIN.baseH + MOUNTAIN.summitH) / 2;
 const elevFrac = (h) => clamp((h - MOUNTAIN.baseH) / (MOUNTAIN.summitH - MOUNTAIN.baseH), 0, 1);
@@ -24289,17 +24289,29 @@ function climate(d) {
   return { hi: 58, lo: 35 };
 }
 const rnd = (a, b) => a + Math.random() * (b - a);
-function nextPattern(d, prev, mild) {
+/* Seasons (beta, Dec 2026): every entry in a season gets the same weather, crowd swings and summer offers on the same
+   year and date, however fast it plays, whatever it builds and wherever it reloads. Each draw starts from the season's
+   seed, the year, the date and what it is for (salt), never from Math.random, which guests and building also use.
+   Other resorts keep Math.random. */
+const SEASONS = { 'first-tracks': { name: 'First Tracks', seed: 20261215, years: 3, rules: 1 } };
+const cmpDef = () => (state.cmp && SEASONS[state.cmp.id]) || null;
+const SALT = { wx: 1, demand: 2, summer: 3, sumDemand: 4, offer: 5 };
+function seasonRoll(d, salt) {
+  const S = cmpDef(); if (!S) return Math.random;
+  return mulberry32(Math.imul(S.seed ^ 0x2545F491, 2654435761) ^ Math.imul(state.season | 0, 40503) ^ Math.imul((d + 1000) | 0, 69069) ^ Math.imul(salt, 2246822519));
+}
+function nextPattern(d, prev, mild, R = Math.random) {
   const spring = sstep(90, 130, d), early = d < 0 ? 1 : 0;
   const mw = MOUNTAIN.weather;
   const w = { storm: (0.27 - early * 0.08) * mw.storm, clear: 0.33, cold: 0.12 - spring * 0.08, warm: (0.07 + spring * 0.18 + early * 0.05) * mw.warm, wind: 0.07 * mw.wind, cloudy: 0.11 };
   if (prev === 'wind' || mild) w.wind = 0; // windy spells never run back to back
-  let r = Math.random() * Object.values(w).reduce((a, b) => a + b, 0);
-  for (const [k, v] of Object.entries(w)) { r -= v; if (r <= 0) return { pat: k, left: k === 'wind' ? (Math.random() < 0.6 ? 1 : 2) : 1 + Math.floor(Math.random() * 3), n: 0 }; }
+  let r = R() * Object.values(w).reduce((a, b) => a + b, 0);
+  for (const [k, v] of Object.entries(w)) { r -= v; if (r <= 0) return { pat: k, left: k === 'wind' ? (R() < 0.6 ? 1 : 2) : 1 + Math.floor(R() * 3), n: 0 }; }
   return { pat: 'clear', left: 2, n: 0 };
 }
 function genDay(d, wx) {
-  if (wx.left <= 0) Object.assign(wx, nextPattern(d, wx.pat, wx.mild));
+  const R = seasonRoll(d, SALT.wx), rnd = (a, b) => a + R() * (b - a); // Math.random outside a season, as before
+  if (wx.left <= 0) Object.assign(wx, nextPattern(d, wx.pat, wx.mild, R));
   const c0 = climate(d), shift = MOUNTAIN.weather.temp || 0, c = { hi: c0.hi + shift, lo: c0.lo + shift }, p = wx.pat, n = wx.n;
   wx.left--; wx.n++;
   let day;
@@ -24307,12 +24319,12 @@ function genDay(d, wx) {
     const peak = n === 1 || wx.left === 0 && n === 0;
     const hi = c.hi + rnd(-4, 1), lo = c.lo + rnd(-2, 3);
     const snow = peak ? rnd(6, 16) : rnd(1, 5);
-    if (hi > 39 && !wx.mild) day = { type: Math.random() < 0.15 * (MOUNTAIN.weather.ice || 1) && hi < 42 + shift ? 'ice' : 'rain', hi, lo, snow: snow * 0.25, wind: rnd(10, 25) };
+    if (hi > 39 && !wx.mild) day = { type: R() < 0.15 * (MOUNTAIN.weather.ice || 1) && hi < 42 + shift ? 'ice' : 'rain', hi, lo, snow: snow * 0.25, wind: rnd(10, 25) };
     else day = { type: snow >= 7 ? 'heavy' : 'showers', hi, lo, snow, wind: rnd(12, 32) };
-  } else if (p === 'cold') day = { type: Math.random() < 0.6 ? 'sunny' : 'cloudy', hi: c.hi - rnd(8, 15), lo: c.lo - rnd(9, 16), snow: 0, wind: rnd(5, 18) };
+  } else if (p === 'cold') day = { type: R() < 0.6 ? 'sunny' : 'cloudy', hi: c.hi - rnd(8, 15), lo: c.lo - rnd(9, 16), snow: 0, wind: rnd(5, 18) };
   else if (p === 'warm') day = { type: 'warm', hi: c.hi + rnd(7, 15), lo: c.lo + rnd(5, 11), snow: 0, wind: rnd(3, 12) };
-  else if (p === 'wind') day = { type: 'wind', hi: c.hi + rnd(-3, 4), lo: c.lo + rnd(-2, 4), snow: Math.random() < 0.4 ? rnd(0.5, 2.5) : 0, wind: n === 0 ? rnd(44, 68) : rnd(32, 54) };
-  else if (p === 'cloudy') day = { type: 'cloudy', hi: c.hi + rnd(-3, 3), lo: c.lo + rnd(-1, 4), snow: Math.random() < 0.3 ? rnd(0.5, 2) : 0, wind: rnd(8, 22) };
+  else if (p === 'wind') day = { type: 'wind', hi: c.hi + rnd(-3, 4), lo: c.lo + rnd(-2, 4), snow: R() < 0.4 ? rnd(0.5, 2.5) : 0, wind: n === 0 ? rnd(44, 68) : rnd(32, 54) };
+  else if (p === 'cloudy') day = { type: 'cloudy', hi: c.hi + rnd(-3, 3), lo: c.lo + rnd(-1, 4), snow: R() < 0.3 ? rnd(0.5, 2) : 0, wind: rnd(8, 22) };
   else day = { type: 'sunny', hi: c.hi + rnd(-2, 5), lo: c.lo + rnd(-3, 2), snow: 0, wind: rnd(4, 14) };
   day.hi = Math.round(day.hi); day.lo = Math.round(Math.min(day.lo, day.hi - 4));
   if (wx.mild) day.wind = Math.min(day.wind, 24);
@@ -26964,9 +26976,9 @@ function summerStop(day = state.day) {
 const fallAmount = () => (SUMMER_ON && state.summer && state.sum ? sstep(290, 304, state.day) : 0);
 const fallColours = () => fallAmount() >= 1;
 function summerWx(day) {
-  const fall = summerStop(day).fall, r = Math.random(), type = r < 0.62 ? 'sumsun' : r < 0.85 ? 'sumcloud' : 'sumrain';
-  const hi = Math.round((fall ? 56 : 75) + (type === 'sumsun' ? 4 : type === 'sumcloud' ? -2 : -8) + Math.random() * 8 - 4);
-  return { type, hi, lo: hi - 22, snow: 0, wind: 4 + Math.round(Math.random() * 6) };
+  const R = seasonRoll(day, SALT.summer), fall = summerStop(day).fall, r = R(), type = r < 0.62 ? 'sumsun' : r < 0.85 ? 'sumcloud' : 'sumrain';
+  const hi = Math.round((fall ? 56 : 75) + (type === 'sumsun' ? 4 : type === 'sumcloud' ? -2 : -8) + R() * 8 - 4);
+  return { type, hi, lo: hi - 22, snow: 0, wind: 4 + Math.round(R() * 6) };
 }
 function startSummer() {
   state.sum = null;
@@ -27030,7 +27042,7 @@ function summerDemand() {
   const parkF = clamp(1.03 - state.prices.parking / 120, 0.7, 1.03);
   dayPull = day;
   const bp = bikePull(); bikeShare = bp / (1 + bp); // riders come on top of the sightseers
-  dayWant = Math.round((1 + bp) * SUMMER_GUESTS * MOUNTAIN.draw * view * amen * day * S.pull * WX[w.type].demand * priceF * parkF * state.reputation * sevBoost() * (0.9 + Math.random() * 0.2));
+  dayWant = Math.round((1 + bp) * SUMMER_GUESTS * MOUNTAIN.draw * view * amen * day * S.pull * WX[w.type].demand * priceF * parkF * state.reputation * sevBoost() * (0.9 + seasonRoll(state.day, SALT.sumDemand)() * 0.2));
   return Math.min(MAX_G * AGENT, dayWant);
 }
 // A summer guest at the base: up the mountain first, then a bite or the shop, then home.
@@ -27218,16 +27230,16 @@ function summerOffers() {
     if (!kind) continue;
     for (const B of P) if (!busy(B, d)) slots.push({ d, B, kind, w: dow === 6 ? 1 : kind === 'retreat' ? 0.5 : 0.35 });
   }
-  const chance = clamp(0.15 * P.length * state.reputation * (state.sumLen === 'short' ? 2.2 : 1), 0, 0.8);
-  if (!slots.length || Math.random() > chance) return;
-  let r = Math.random() * slots.reduce((a, x) => a + x.w, 0), s = slots[0];
+  const chance = clamp(0.15 * P.length * state.reputation * (state.sumLen === 'short' ? 2.2 : 1), 0, 0.8), R = seasonRoll(state.day, SALT.offer);
+  if (!slots.length || R() > chance) return;
+  let r = R() * slots.reduce((a, x) => a + x.w, 0), s = slots[0];
   for (const x of slots) if ((r -= x.w) <= 0) { s = x; break; }
   sevOffer(s.B, s.d, s.kind);
 }
 function sevOffer(B, day, kind) {
-  const sum = state.sum, E = SEV[kind], cap = bspec(B).guests, top = !!(pavReach(B) || {}).lift;
-  const guests = Math.max(20, Math.min(cap, Math.round(cap * (kind === 'retreat' ? 0.25 + Math.random() * 0.3 : 0.5 + Math.random() * 0.5) * clamp(state.reputation, 0.7, 1.2))));
-  const pay = Math.round(guests * E.fee * (top ? SEV_TOP : 1) * (0.9 + Math.random() * 0.2) / 500) * 500;
+  const sum = state.sum, E = SEV[kind], cap = bspec(B).guests, top = !!(pavReach(B) || {}).lift, R = seasonRoll(day, SALT.offer + 10);
+  const guests = Math.max(20, Math.min(cap, Math.round(cap * (kind === 'retreat' ? 0.25 + R() * 0.3 : 0.5 + R() * 0.5) * clamp(state.reputation, 0.7, 1.2))));
+  const pay = Math.round(guests * E.fee * (top ? SEV_TOP : 1) * (0.9 + R() * 0.2) / 500) * 500;
   const o = { id: (sum.nid = (sum.nid || 0) + 1), kind, day, guests, pay, bid: B.id, k: sum.k + 2 };
   sum.offers.push(o);
   return o;
