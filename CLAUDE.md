@@ -17,9 +17,9 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   `https://raw.githack.com/phildbs/mountain-mogul/<full-commit-sha>/index.html`.
   Say to play as a guest and not sign in: previews keep separate saves, but feedback and votes go to the live database.
   A link is preferred over lots of screenshots.
-  For summer changes (hidden until 4.0), add `?summerDemo=1`: it opens a starter resort already in summer, with buttons to
-  jump to any part of the summer, change the weather and play a day, and never saves. `?summer=1` turns summer on in a
-  normal game.
+  For summer changes (live for everyone since 4.0, Nov 10, 2026), add `?summerDemo=1`: it opens a starter resort already
+  in summer, with buttons to jump to any part of the summer, change the weather and play a day, and never saves.
+  `?summer=0` turns summer off in a normal game.
   For ski school changes, `?schoolDemo=1` opens a starter resort at 9:05 with a learning area, carpet, school and blue run,
   classes and private lessons already out, decor on the learning area, buttons to follow one and to switch lesson lanes
   and Lessons only; it never saves.
