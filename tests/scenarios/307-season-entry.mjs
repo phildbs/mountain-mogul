@@ -64,6 +64,11 @@ export default async function({browser,url}) {
   eq(await g.ev(`(() => {const d=JSON.parse(localStorage.getItem('FAKE_DB'));return [!!activeSlot().pc,(d.gallery||[]).some((x)=>x.mountain_id===slots.active)];})()`),[false,false],'the restart took the People\'s Choice photo out');
   await g.ev(`loadStandings(true)`);
   eq(await g.ev(`[myStand()&&myStand().rank,rankedN()]`),[null,0],'no place until a winter is finished');
+  // a tab left open on a version before 4.54.0 (happiness per day) can't save into the season
+  const oldv=await g.ev(`(async () => {const sv={...saveData(false),gv:'4.53.1'};const {error}=await CLOUD.sb.from('mountains').upsert({id:slots.active,public:true,summary:summaryDoc(),save:sv,season:'first-tracks'});return error&&error.message;})()`);
+  eq(oldv,'season_rules','a save from before 4.54.0 is refused');
+  // the winter report shows the happiness the score uses (per guest)
+  eq(await g.ev(`(() => {const k=state.seasonStats;state.seasonStats={...newSeasonStats(),satSum:130,satN:2,gSat:90*1000+40*10,gN:1010,gD:2,days:2};showSeasonReport();const t=$('rpBody').textContent;$('report').hidden=true;state.seasonStats=k;return /Satisfaction\s*90%/.test(t);})()`),true,'the winter report shows 90%, not 65%');
   // a device without it: Continue on the card picks it up from online
   const sid=await g.ev(`slots.active`);
   await g.ev(`(() => {const sid=slots.active;useSlot(slots.list.find((s)=>!s.season).id);localStorage.removeItem(slotKey(sid));slots.list=slots.list.filter((s)=>!s.season);writeSlots();})()`);

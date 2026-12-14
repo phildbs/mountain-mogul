@@ -66,6 +66,12 @@ begin
   if nc is null or nc ->> 'id' is distinct from s.id or coalesce((nc ->> 'rules')::int, 0) <> s.rules then
     raise exception 'season_rules' using hint = 'Made with different rules.';
   end if;
+  -- A game older than 4.54.0 scores happiness per day, not per guest (Phil, Dec 14): its saves are refused, and the game
+  -- says to reload. (A change that leaves the save alone keeps the copy already checked.)
+  if new.save is not null and (coalesce(new.save ->> 'gv', '') !~ '^[0-9]+(\.[0-9]+)*$'
+      or string_to_array(new.save ->> 'gv', '.')::int[] < '{4,54,0}'::int[]) then
+    raise exception 'season_rules' using hint = 'Reload the page to update the game.';
+  end if;
   -- Finished winters: a list of whole numbers, no more than the season counts (review, Dec 14).
   if jsonb_typeof(nc -> 'years') is distinct from 'array' or jsonb_array_length(nc -> 'years') > s.years
      or exists (select 1 from jsonb_array_elements(nc -> 'years') t(v) where jsonb_typeof(t.v) <> 'number' or (t.v #>> '{}')::numeric <> round((t.v #>> '{}')::numeric)) then

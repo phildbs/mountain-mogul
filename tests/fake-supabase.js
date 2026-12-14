@@ -26,6 +26,7 @@ function seasonCheck(d, ex, o, me) {
   if (at !== 'open') return 'season_locked';
   const nc = (o.summary && o.summary.cmp) || null;
   if (!nc || nc.id !== now || nc.rules !== 1) return 'season_rules';
+  if (o.save && !(typeof o.save.gv === 'string' && /^\d+(\.\d+)*$/.test(o.save.gv) && o.save.gv.split('.').map(Number).reduce((a, v, i) => a || (v !== [4, 54, 0][i] ? (v > ([4, 54, 0][i] || 0) ? 1 : -1) : 0), 0) >= 0)) return 'season_rules'; // older than 4.54.0
   if (!Array.isArray(nc.years) || nc.years.length > 3 || nc.years.some((v) => !Number.isInteger(v))) return 'season_rules';
   if (!ex) { if (d.rows.some((r) => r.owner === me && r.season === now && r.id !== o.id)) return 'season_entry'; o.season_at = new Date().toISOString(); return null; }
   const oc = ex.summary && ex.summary.cmp, k = (c) => [c.run || 1, c.y || 1, c.d || 0];
