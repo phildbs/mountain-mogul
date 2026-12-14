@@ -32252,14 +32252,21 @@ function openForum(o = {}) {
   forumMine();
   if (o.thread) forumOpen(o.thread); else forumLoad();
 }
-function closeForum() { $('forum').hidden = true; FORUM = null; }
+function closeForum() { $('forum').hidden = true; FORUM = null; forumSeenNow(); }
 // Opening the forum counts as seeing what's new: the title card's badge goes.
 function forumSeen() {
   try {
-    if (FPEEK.max) localStorage.setItem('mm.forumSeen', String(FPEEK.max));
+    if (FPEEK.at) localStorage.setItem('mm.forumSeenAt', FPEEK.at);
     if (FPEEK.blog) localStorage.setItem('mm.blogSeen', FPEEK.blog);
   } catch (e) { /* storage blocked */ }
   $('blogNew').hidden = true; $('mBlog').classList.remove('isnew');
+}
+// And so does closing it: what was posted while it was open (your own replies too) isn't counted as new later.
+async function forumSeenNow() {
+  if (!CLOUD.ready) return;
+  const r = await CLOUD.sb.from('forum_threads').select('last_at').order('last_at', { ascending: false }).limit(1).then((x) => x, () => ({}));
+  const at = r.data && r.data[0] && r.data[0].last_at;
+  if (at) { FPEEK.at = at; try { localStorage.setItem('mm.forumSeenAt', at); } catch (e) { /* storage blocked */ } }
 }
 // What you've reported already (so it says Reported).
 async function forumMine() {
@@ -33559,6 +33566,9 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.49.2', date: 'Dec 14, 2026', title: 'See what’s new in the forum', small: true, items: [
+    'The Forum card on the title screen now counts the threads and replies posted since you last looked, like “3 new”. Your own replies aren’t counted.',
+  ] },
   { v: '4.49.1', date: 'Dec 14, 2026', title: 'What’s new is back on the title screen', small: true, items: [
     'The What’s new card is back on the title screen, under the Forum, showing the latest update.',
   ] },
@@ -35201,24 +35211,35 @@ const ownedAcres = () => (OWNSQ ? Math.round(OWNSQ.reduce((a, o) => a + o, 0) * 
 function syncBadgeSub() { BADGE_SUB = `${state.sandbox ? 'Sandbox' : MOUNTAIN.level} · ${fmtAcres(ownedAcres())}`; $('resortSub').textContent = BADGE_SUB; }
 function refreshTitle() { renderSlots(); checkBlog(); }
 // The forum's title card says "New post" while there's a Dev blog post you haven't seen (mm.blogSeen keeps the newest:
-// its old blog.html name, such as happy-december, or its thread id), and "New" while there's a newer thread (mm.forumSeen).
+// its old blog.html name, such as happy-december, or its thread id), and "3 new" for the threads and replies posted since
+// you last had the forum open (mm.forumSeenAt: the newest activity then). Before 4.49.2 only the newest thread id was kept
+// (mm.forumSeen): that thread's time stands in once. Someone who has never opened the forum sees plain "New".
 let blogAt = 0;
-const FPEEK = { max: 0, blog: '' };
+const FPEEK = { blog: '', at: '' };
 async function checkBlog() {
   if (!CLOUD.ready || Date.now() - blogAt < 60000) return; // once a minute is plenty
   blogAt = Date.now();
-  const th = CLOUD.sb.from('forum_threads');
-  const [a, b] = await Promise.all([th.select('id').order('id', { ascending: false }).limit(1).then((x) => x, () => ({})),
-    CLOUD.sb.from('forum_threads').select('id, post').eq('cat', 'blog').order('created_at', { ascending: false }).limit(1).then((x) => x, () => ({}))]);
-  let seenT = 0, seenB = null;
-  try { seenT = +localStorage.getItem('mm.forumSeen') || 0; seenB = localStorage.getItem('mm.blogSeen'); } catch (e) { /* storage blocked */ }
+  const th = () => CLOUD.sb.from('forum_threads'), ok = (x) => x, no = () => ({});
+  let seenT = 0, seenB = null, at = '';
+  try { seenT = +localStorage.getItem('mm.forumSeen') || 0; seenB = localStorage.getItem('mm.blogSeen'); at = localStorage.getItem('mm.forumSeenAt') || ''; } catch (e) { /* storage blocked */ }
+  const [a, b, c] = await Promise.all([th().select('id, last_at').order('last_at', { ascending: false }).limit(1).then(ok, no),
+    th().select('id, post').eq('cat', 'blog').order('created_at', { ascending: false }).limit(1).then(ok, no),
+    !at && seenT ? th().select('created_at').eq('id', seenT).maybeSingle().then(ok, no) : {}]);
+  if (!at && c.data) at = c.data.created_at;
   const t = a.data && a.data[0], p = b.data && b.data[0];
-  if (t) FPEEK.max = t.id;
+  if (t) FPEEK.at = t.last_at;
   if (p) FPEEK.blog = p.post || String(p.id);
-  const post = !!p && seenB !== FPEEK.blog, thread = !!t && t.id > seenT;
-  $('blogNew').hidden = !post && !thread;
-  if (post || thread) $('blogNew').textContent = post ? 'New post' : 'New';
-  $('mBlog').classList.toggle('isnew', post || thread);
+  const post = !!p && seenB !== FPEEK.blog, fresh = !!t && (!at || t.last_at > at);
+  let n = 0, lost = false; // threads and replies since you last looked; hidden ones, and those in hidden threads, aren't counted
+  if (fresh && at) {
+    const [x, y] = await Promise.all(['forum_threads', 'forum_replies'].map((k) => CLOUD.sb.from(k).select('id', { count: 'exact', head: true }).gt('created_at', at).then(ok, no)));
+    n = (x.count || 0) + (y.count || 0); lost = x.count == null || y.count == null; // couldn't count: plain New
+  }
+  if (FORUM) return; // opened while this was on its way: it's all seen
+  const on = post || (fresh && (!at || n > 0 || lost));
+  $('blogNew').hidden = !on;
+  if (on) $('blogNew').textContent = post ? 'New post' : n ? `${n > 99 ? '99+' : n} new` : 'New';
+  $('mBlog').classList.toggle('isnew', on);
 }
 $('blogCard').addEventListener('click', (e) => { e.preventDefault(); openForum(); }); // the forum, with the blog in it (a plain link to the blog if the game's script stops)
 /* ---------- Your mountains: a shelf of cards, one per save ---------- */

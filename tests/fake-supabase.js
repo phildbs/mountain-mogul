@@ -10,7 +10,7 @@
   const uid = () => (sess() || {}).user?.id;
   window.__fakeSwitch = (id, email) => { const s = { user: mkUser(id, false, email) }; setSess(s); listeners.forEach((f) => f('SIGNED_IN', s)); };
   function query(table) {
-    const q = { filters: [], ins: [], op: 'select', cols: '*', ord: [], rng: null, lim: null };
+    const q = { filters: [], ins: [], gts: [], op: 'select', cols: '*', ord: [], rng: null, lim: null };
     const run = () => {
       const d = db(), me = uid();
       // FAKE_OFFLINE: the connection is down, so every call fails as a real one would
@@ -116,7 +116,7 @@
       if (table.startsWith('forum_')) {
         if (d.noForum) return { data: null, error: { code: '42P01', message: 'relation "public.' + table + '" does not exist' } };
         const F = d.forum || (d.forum = { threads: [], replies: [], votes: [], reports: [] });
-        const pick = (rows) => { for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c])); return rows; };
+        const pick = (rows) => { for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c])); for (const [c, v] of q.gts) rows = rows.filter((r) => r[c] > v); return rows; };
         const shape = (rows) => {
           rows = rows.slice().sort((a, b) => { for (const [c, up] of q.ord) { const x = a[c], y = b[c]; if (x !== y) return (x < y ? -1 : 1) * (up ? 1 : -1); } return 0; });
           if (q.rng) rows = rows.slice(q.rng[0], q.rng[1] + 1); else if (q.lim) rows = rows.slice(0, q.lim);
@@ -126,7 +126,9 @@
         if (table === 'forum_threads' || table === 'forum_replies') {
           if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table ' + table } };
           const up = new Set(F.threads.filter((t) => !t.hidden).map((t) => t.id));
-          const rows = shape(pick(table === 'forum_threads' ? F.threads.filter((t) => !t.hidden) : F.replies.filter((r) => !r.hidden && up.has(r.thread_id))));
+          const all = pick(table === 'forum_threads' ? F.threads.filter((t) => !t.hidden) : F.replies.filter((r) => !r.hidden && up.has(r.thread_id)));
+          if (q.head) return { data: null, count: all.length, error: null }; // select('id', { count: 'exact', head: true })
+          const rows = shape(all);
           return { data: q.single ? rows[0] || null : rows, error: null };
         }
         if (!me) return { data: null, error: { code: '42501', message: 'permission denied for table ' + table } };
@@ -270,7 +272,7 @@
       return { data: q.single ? data[0] || null : data, error: null };
     };
     const b = {
-      select(c) { q.cols = c; return b; }, eq(c, v) { q.filters.push([c, v]); return b; }, in(c, v) { q.ins.push([c, v]); return b; }, is(c, v) { q.filters.push([c, v]); return b; },
+      select(c, o) { q.cols = c; q.head = !!(o && o.head); return b; }, gt(c, v) { q.gts.push([c, v]); return b; }, eq(c, v) { q.filters.push([c, v]); return b; }, in(c, v) { q.ins.push([c, v]); return b; }, is(c, v) { q.filters.push([c, v]); return b; },
       order(c, o) { q.ord.push([c, !(o && o.ascending === false)]); return b; }, limit(n) { q.lim = n; return b; }, range(a, z) { q.rng = [a, z]; return b; },
       maybeSingle() { q.single = true; return b; }, upsert(o) { q.op = 'upsert'; q.obj = o; return b; }, update(o) { q.op = 'update'; q.obj = o; return b; }, delete() { q.op = 'delete'; return b; },
       insert(o) { q.op = 'insert'; q.obj = o; return b; },
