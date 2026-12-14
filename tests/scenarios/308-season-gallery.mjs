@@ -14,6 +14,7 @@ export default async function({browser,url}) {
   const away=await g.ev(`MOUNTAIN.id!=='birch'`);
   await g.click('#seasonCard [data-slot=seasonJoin]');if(away)await g.reloaded();await g.wait(400);
   eq(await g.ev(`[MOUNTAIN.id,!!state.cmp,state.started]`),['birch',true,true],'in the season');
+  await g.page.waitForFunction(() => !document.getElementById('cmpHi').hidden, null, { timeout: 5000 });await g.ev(`cmpBye()`);
   await g.ev(`buildStarter(true)`);
   await g.ev(`(() => {for(let k=0;k<NV*NV;k++)NS[k]=50;refreshSnowState(todayWx());openDay();state.speed=0;})()`);await g.ev(SETUPS.finishDay);await g.ev(`nextDay()`);
   const sid=await g.ev(`slots.active`);

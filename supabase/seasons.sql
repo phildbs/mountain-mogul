@@ -23,8 +23,10 @@ grant select on public.seasons to anon, authenticated;
 
 -- First Tracks. The game has the same numbers in SEASONS (index.html); change both together, before it opens.
 insert into public.seasons (id, name, seed, rules, years, opens_at, locks_at, closes_at)
-values ('first-tracks', 'First Tracks', 20261215, 1, 3, '2026-12-17 00:00+00', '2026-12-30 00:00+00', '2027-01-01 00:00+00')
+values ('first-tracks', 'First Tracks', 20261215, 1, 3, '2026-12-14 23:00+00', '2026-12-30 00:00+00', '2027-01-01 00:00+00')
 on conflict (id) do nothing;
+-- Opens at 6 PM Eastern on Dec 14 (Phil, Dec 14), not Dec 17.
+update public.seasons set opens_at = '2026-12-14 23:00+00' where id = 'first-tracks' and opens_at = '2026-12-17 00:00+00';
 
 alter table public.mountains add column if not exists season text references public.seasons (id);
 alter table public.mountains add column if not exists season_at timestamptz; -- when its score last changed (ties)

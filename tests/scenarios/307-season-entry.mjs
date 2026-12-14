@@ -9,7 +9,13 @@ export default async function({browser,url}) {
   await g.ev(`(async () => {for(const s of slots.list){useSlot(s.id);saveNow();CLOUD.lastUp=0;await cloudSave(true);}})()`);
   await g.ev(`$('mTitle').onclick()`);await g.wait(300);
   eq(await g.ev(`usedSlots()`),5,'five ordinary mountains');
-  eq(await g.ev(`!$('seasonCard').hidden && !!$('seasonCard').querySelector('[data-slot=seasonJoin]')`),true,'the title shows First Tracks with Enter');
+  // before it opens: the button is there, greyed out
+  await g.ev(`(() => {const d=JSON.parse(localStorage.getItem('FAKE_DB'));d.seasons={'first-tracks':{opens:new Date(Date.now()+3600e3).toISOString(),locks:new Date(Date.now()+864e6).toISOString(),closes:new Date(Date.now()+1037e6).toISOString()}};localStorage.setItem('FAKE_DB',JSON.stringify(d));})()`);
+  await g.page.reload();await g.reloaded();
+  eq(await g.ev(`(() => {const b=$('seasonCard').querySelector('[data-slot=seasonJoin]');return [!!b&&b.disabled,/Opens/.test($('seasonCard').textContent),/birch\.jpg/.test($('seasonCard').querySelector('.cmp-pic').src)];})()`),[true,true,true],'before it opens: Enter greyed out, the opening time, the mountain\'s photo');
+  await g.ev(`(() => {const d=JSON.parse(localStorage.getItem('FAKE_DB'));delete d.seasons;localStorage.setItem('FAKE_DB',JSON.stringify(d));})()`);
+  await g.page.reload();await g.reloaded();
+  eq(await g.ev(`!$('seasonCard').hidden && !!$('seasonCard').querySelector('[data-slot=seasonJoin]:not([disabled])')`),true,'the title shows First Tracks with Enter');
   await g.click('#seasonCard [data-slot=seasonJoin]');await g.reloaded(); // onto Birch Hollow, the season's mountain
   const j=await g.ev(`({cmp:state.cmp,season:activeSlot().season,started:state.started,used:usedSlots(),day:state.day,first:FIRST_DAY,cash:state.cash,start:MOUNTAIN.cash,word:SZN(),chip:$('tbSub').textContent,wx:JSON.stringify(state.wx.days)})`);
   eq(j.cmp&&j.cmp.id,'first-tracks','the new resort is the season entry');eq(j.season,'first-tracks','in a season slot');
@@ -17,6 +23,9 @@ export default async function({browser,url}) {
   assert(j.started,'playing');eq(j.word,'Year','winters are years');assert(/First Tracks · Year 1 of 3/.test(j.chip),`the top bar names the season (${j.chip})`);
   // play a day, save online
   eq(await g.ev(`MOUNTAIN.id`),'birch','on the season\'s mountain');
+  await g.page.waitForFunction(() => !document.getElementById('cmpHi').hidden, null, { timeout: 5000 });
+  assert(/Welcome to First Tracks/.test(await g.ev(`$('cmpHi').textContent`)),'a welcome card the first time');
+  await g.click('#cmpHiGo');eq(await g.ev(`[$('cmpHi').hidden,state.cmp.hi]`),[true,1],'seen once');
   await g.ev(`buildStarter(true)`);
   await g.ev(`(() => {for(let k=0;k<NV*NV;k++)NS[k]=50;refreshSnowState(todayWx());openDay();state.speed=0;})()`);await g.ev(SETUPS.finishDay);await g.ev(`nextDay()`);
   await g.ev(`(async () => {saveNow();CLOUD.lastUp=0;await cloudSave(true);})()`);
@@ -51,6 +60,7 @@ export default async function({browser,url}) {
   await g.click('#seasonCard [data-slot=seasonJoin]');await g.reloaded();await g.page.waitForFunction(() => window.__dbg('!!state.cmp'), null, { timeout: 10000 });
   const back=await g.ev(`({id:slots.active,season:activeSlot()&&activeSlot().season,run:state.cmp&&state.cmp.run,used:usedSlots()})`);
   eq([back.id,back.season,back.run,back.used],[sid,'first-tracks',2,5],'picked up from online, still outside the five');
+  await g.wait(1200);eq(await g.ev(`$('cmpHi').hidden`),true,'no welcome again on another device');
   // ordinary boards leave season resorts out
   await g.ev(`loadBoard(true)`);await g.wait(300);
   eq(await g.ev(`CLOUD.mountains.filter((m)=>m.cmp).length`),0,'not on the ordinary leaderboards');
