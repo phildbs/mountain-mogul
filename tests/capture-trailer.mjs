@@ -193,7 +193,7 @@ const POI = `(() => { const real = world.trails.filter((t) => !t.virtual), P = [
 
 // Which resort each shot comes from (beyond the building shots on Pine Pines). Every shot shows a different one.
 const CAST = { ov1: 'spruce-valley', ov2: 'powder-pass', ov3: 'elk-hollow', ov4: 'echo-hollow', crowd1: 'cannon', village: 'glacier-hollow',
-  crowd2: 'whistle-hills', tram: 'wolf-pines', summit: 'granite-ridge', crowd3: 'crystal-notch', summer: 'elk-basin', dusk: 'storm-lake' };
+  crowd2: 'whistle-hills', tram: 'glacier-crest', summit: 'granite-ridge', crowd3: 'crystal-notch', summer: 'elk-basin', dusk: 'storm-lake' };
 // The fireworks and the finale go back to Pine Pines, where the story started (and whose few lit trails read well at night:
 // a mountain lit end to end turns into one glare).
 const shotSave = (name) => (CAST[name] ? RES(CAST[name]) : SV);
@@ -222,7 +222,7 @@ close('crowd3', (p) => p.crowd, 30);
 defShot('tram', 4, async () => {
   const { g, p } = await scene('tram', [WINTER], 11 * 60 + 30), t = p.big, m = { x: (t.a.x + t.b.x) / 2, z: (t.a.z + t.b.z) / 2 };
   m.y = await g.ev(`(heightAt(${t.a.x}, ${t.a.z}) + heightAt(${t.b.x}, ${t.b.z})) / 2`);
-  return { g, c: move({ ...m, viewH: t.len * 0.55, az: 0.25, el: 0.5, tallK: 1.3 }, { ...m, viewH: t.len * 0.46, az: 0.4, el: 0.5, tallK: 1.3 }, (u) => u) };
+  return { g, c: move({ ...m, viewH: t.len * 0.55, az: 0.25, el: 0.42, tallK: 1.3 }, { ...m, viewH: t.len * 0.46, az: 0.4, el: 0.42, tallK: 1.3 }, (u) => u) };
 }, play);
 
 // A little summer: a resort with bike trails and zip lines, guests out on them.
