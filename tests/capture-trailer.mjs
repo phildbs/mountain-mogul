@@ -220,7 +220,8 @@ close('crowd3', (p) => p.crowd, 30);
 // A tram crossing the mountain: the whole line in view, closing in.
 defShot('tram', 4, async () => {
   const { g, p } = await scene('tram', [WINTER], 11 * 60 + 30), t = p.big, m = { x: (t.a.x + t.b.x) / 2, z: (t.a.z + t.b.z) / 2 };
-  return { g, c: move({ ...m, viewH: t.len * 0.72, az: 0.25, el: 0.5, tallK: 1.3 }, { ...m, viewH: t.len * 0.62, az: 0.4, el: 0.5, tallK: 1.3 }, (u) => u) };
+  m.y = await g.ev(`(heightAt(${t.a.x}, ${t.a.z}) + heightAt(${t.b.x}, ${t.b.z})) / 2`);
+  return { g, c: move({ ...m, viewH: t.len * 0.55, az: 0.25, el: 0.5, tallK: 1.3 }, { ...m, viewH: t.len * 0.46, az: 0.4, el: 0.5, tallK: 1.3 }, (u) => u) };
 }, play);
 
 // A little summer: a resort with bike trails and zip lines, guests out on them.
