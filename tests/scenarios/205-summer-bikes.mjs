@@ -50,7 +50,13 @@ export default async function ({ browser, url }) {
   const pack = await g.ev(`(() => { const raw = guests.map(saveGuest), p = packGuests(raw), back = unpackGuests(JSON.parse(JSON.stringify(p))), plain = JSON.stringify(raw).length, packed = JSON.stringify(p).length;
     const same = raw.every((o, i) => JSON.stringify(o) === JSON.stringify(back[i])); return { same, ratio: packed / plain }; })()`);
   assert(pack.same && pack.ratio < 0.6, `mid-day guests pack and unpack exactly, at under 60% of the size (${JSON.stringify(pack)})`);
+  const rev0 = await g.ev(`state.sum.stats.revenue`);
   await g.ev(play());
+  // bike tickets count in profit and the summer's totals, as on the report (before 4.50.1 they were only on the report)
+  const tot = await g.ev(`(() => { const r = state.lastReport, sum = Object.entries(r.rev).reduce((a, [k, v]) => a + (k === 'refunds' ? -v : v || 0), 0), ex = Object.values(r.exp).reduce((a, v) => a + (v || 0), 0);
+    return { bikes: r.rev.bikes, season: state.sum.stats.revenue - ${rev0}, sum, profit: r.profit, fromParts: Math.round(sum - ex) }; })()`);
+  assert(tot.bikes > 0 && Math.abs(tot.season - tot.sum) < 1, `the summer's revenue grew by the day's takings, bikes included (${JSON.stringify(tot)})`);
+  assert(Math.abs(tot.profit - tot.fromParts) <= 1, `the day's profit is its takings less its costs (${JSON.stringify(tot)})`);
   const s = await g.ev(`(() => { const r = state.lastReport, B = world.buildings.find(isBike); return { bikes: r.bikes, rev: r.rev.bikes, left: guests.length, txt: $('rpBody').textContent, wear: B.wear }; })()`);
   assert(s.bikes && s.bikes.runs > s.bikes.riders && s.left === 0, `riders lapped the trail (${JSON.stringify(s.bikes)})`);
   eq(s.rev, s.bikes.riders * 55, '$55 a bike park ticket');

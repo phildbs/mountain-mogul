@@ -44,7 +44,19 @@ export default async function ({ browser, url }) {
 
   // the wedding day: guests arrive, sit on the chairs, and stay for the afternoon
   eq(await g.ev(toDay(sat)), sat, 'on to the Saturday');
-  await g.ev(`(() => { openDay(); let n = 0; while (state.phase === 'open' && state.time < 860 && n++ < 80000) simStep(1.5); })()`);
+  // a shuttle station, so a car the main lot can't take parks off-site
+  eq(await g.ev(`(() => { state.offsite = 1;
+    for (const p of ROAD_WORLD) for (const off of [-3, 3]) { const sn = snapToRoad('shuttle', { x: p.x, z: p.z + off }), v = evalBuilding('shuttle', sn.x, sn.z, sn.rot, false);
+      if (!v.problems.length && isBase({ x: sn.x, z: sn.z })) { commitBuilding(v, 'shuttle', sn.x, sn.z, sn.rot); computeNetwork(); return true; } } return false; })()`), true, 'a shuttle station by the road');
+  await g.ev(`openDay()`);
+  // two wedding guests park off-site and ride the shuttle up: still wedding guests, no tickets (before 4.50.1 they lost the invitation and paid as sightseers)
+  const off = await g.ev(`(() => { const id = state.sum.booked[0].id, rec = today.sev.find((x) => x.id === id), came = rec.came, sold = today.rev.tickets + (today.rev.bikes || 0), n = guests.length;
+    if (!offsiteRunning() || !parkOffsite(2, false, false, id)) return 'no off-site parking';
+    const sv = JSON.parse(JSON.stringify(saveData(true))); applySave(sv); // and a load while they wait for the bus
+    parkUnload({ load: offQueue.splice(0) }, stations()[0]); const fresh = guests.slice(n);
+    return { evt: fresh.filter((x) => x.evt === id).length, paid: fresh.reduce((a, x) => a + x.paid, 0), came: today.sev.find((x) => x.id === id).came - came, sold: today.rev.tickets + (today.rev.bikes || 0) - sold }; })()`);
+  eq(off, { evt: 2, paid: 0, came: 2 * (await g.ev('AGENT')), sold: 0 }, 'wedding guests off the parking shuttle keep their invitation');
+  await g.ev(`(() => { let n = 0; while (state.phase === 'open' && state.time < 860 && n++ < 80000) simStep(1.5); })()`);
   const mid = await g.ev(`(() => { const ev = guests.filter((x) => x.evt); return { n: ev.length, at: ev.filter((x) => x.st === 'evt').length, seated: ev.filter((x) => x.st === 'evt' && x.evSeat >= 0).length, hotel: ev.filter((x) => x.hotel).length, paid: ev.reduce((a, x) => a + x.paid, 0) }; })()`);
   assert(mid.n >= 100 && mid.at >= 90 && mid.seated === 40 && mid.hotel > 0 && mid.paid === 0, `wedding guests are at the pavilion, 40 on chairs, some from the hotel, no tickets (${JSON.stringify(mid)})`);
   // a save in the middle keeps them in their chairs

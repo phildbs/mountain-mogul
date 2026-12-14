@@ -4727,7 +4727,7 @@ function applySave(sv) {
   $('report').hidden = true;
   tbCache = '';
   refreshSnowState(todayWx());
-  for (const L of world.lifts) L.windHold = false;
+  restoreWindHolds();
   styleSnowVisuals();
   if (!state.resortName) state.resortName = 'Juniper Ridge';
   updateCash(false);
@@ -14575,6 +14575,7 @@ function refundGuest(g, why) {
   g.refunded = true;
   const amt = (g.paid ?? state.ticket) * AGENT;
   state.cash -= amt; today.refunds = (today.refunds || 0) + amt; today.refunded = (today.refunded || 0) + AGENT;
+  if (g.night && !g.stayedNight) today.nightRefunds = (today.nightRefunds || 0) + amt; // a night ticket: the night page takes it off too
   g.sat = clamp(g.sat - 18, 0, 100);
   thought(g, why || 'No lifts running for me today. At least I got a refund.');
   updateCash(false);
@@ -14922,7 +14923,7 @@ function spawnCar(size, night, evening, evt) {
     for (const lot of order) { free.length = 0; for (let i = 0; i < mainOpen && free.length < AGENT; i++) if (!stalls[i].car && (stalls[i].lot || 0) === lot && stallOk(i)) free.push(i); if (free.length >= AGENT) break; }
   } else for (let i = 0; i < mainOpen && free.length < AGENT; i++) if (!stalls[i].car && stallOk(i)) free.push(i);
   if (free.length < AGENT) {
-    if (parkOffsite(size, night, evening)) return;
+    if (parkOffsite(size, night, evening, evt)) return;
     if (!offsiteSpec() && !visiting && !practice && !(state.nudges && state.nudges.lot)) {
       state.nudges = { ...state.nudges, lot: true };
       toast(stalls.length ? 'Your parking is full and guests are being turned away. Off-site parking with a shuttle takes the overflow.' : 'You have no parking, so guests who drive are turned away. Build a lot (Roads › Parking), or off-site parking with a shuttle.', false, { label: 'Parking', fn: () => openManage('parking') });
@@ -15781,7 +15782,7 @@ function endDay() {
     const k = today.standIn || 1; // a condensed summer day counts its money 2.5 times here too, so the buildings add up to the report (Zac)
     B.yday = { visits: B.type === 'patrol' ? B.today.calls : B.today.visits, services: { ...B.today.services }, revenue: Math.round(B.today.revenue * k), profit: Math.round((B.today.revenue - cost) * k), rooms: B.today.rooms };
   }
-  const r0 = today.rev, rev = r0.tickets + r0.food + r0.dining + r0.rentals + (r0.retail || 0) + r0.lessons + r0.parking + (r0.passes || 0) + (r0.apres || 0) + (r0.night || 0) + (r0.lodging || 0) + (r0.condo || 0) + (r0.events || 0) + (r0.rides || 0) + (r0.restrooms || 0) - (today.refunds || 0);
+  const rev = dayRevenue(today.rev, today.refunds); // bike tickets too: they were paid but left out of profit before 4.50.1
   today.exp.investor = state.investor ? Math.max(0, Math.round(rev * state.investor.share)) : 0;
   state.cash -= today.exp.investor;
   const exp = today.exp.lifts + today.exp.grooming + today.exp.staff + today.exp.upkeep + today.exp.cogs + today.exp.parking + today.exp.shuttles + today.exp.claims + (today.exp.snowmaking || 0) + (today.exp.interest || 0) + (today.exp.overhead || 0) + (today.exp.lease || 0) + today.exp.investor + (today.exp.apres || 0) + (today.exp.night || 0);
@@ -15803,7 +15804,7 @@ function endDay() {
     const n = today.liftRiders[L.id] || 0, w = n ? (today.liftWait[L.id] || 0) / n : 0;
     if (n >= 10 && (!jam || w > jam.wait)) jam = { name: L.name, wait: w, slow: liftMode(L) === 'slow', type: L.type };
   }
-  const spendHour = (r0.food + r0.dining + (r0.retail || 0)) / Math.max(1, today.guests * 6);
+  const r0 = today.rev, spendHour = (r0.food + r0.dining + (r0.retail || 0)) / Math.max(1, today.guests * 6);
   const lostSpend = Math.round(today.leftHours * spendHour / 10) * 10;
   const evToday = eventToday();
   const evGrade = evToday && EVENTS[evToday.type] ? eventDayEnd(evToday, today.satN ? sat : 70, repDay.changes) : null;
@@ -15831,7 +15832,8 @@ function endDay() {
     rev: { ...today.rev, refunds: today.refunds }, refunded: today.refunded, groom: today.groom || undefined, bumpy: today.bumpy || undefined, dayGroom: today.dayGroom && today.dayGroom.cost ? { n: today.dayGroom.n, names: (today.dayGroom.names || []).slice(0, 5), cost: today.dayGroom.cost } : undefined, pmHolds: today.pmHolds, exp: { lifts: Math.round(today.exp.lifts), grooming: today.exp.grooming, park: today.exp.park || 0, staff: today.exp.staff, upkeep: today.exp.upkeep, parking: today.exp.parking, shuttles: today.exp.shuttles || 0, claims: today.exp.claims, cogs: today.exp.cogs, snowmaking: today.exp.snowmaking || 0, interest: today.exp.interest || 0, overhead: today.exp.overhead || 0, lease: today.exp.lease || 0, investor: today.exp.investor, apres: today.exp.apres || 0, night: today.exp.night || 0 },
     payroll: { other: costs.other, patrol: costs.patrol },
     ops: opsReport(ops, claims, repHit), baseBare: !!today.baseBare, baseDepth: today.baseDepth, hubMud: today.hubMud ? Object.entries(today.hubMud).map(([id, n]) => { const A = areaById(+id); return [A ? A.name : 'A guest area', n, A ? A.id : 0]; }) : undefined,
-    wx: today.wx, holds: today.holds, trailsOpen: realTrails().filter((t) => t.open && t.snowOk !== false).length, // the day's trails, not just the lit ones still open at night (Adum888) trailsTotal: realTrails().length, base: avgBase(),
+    wx: today.wx, holds: today.holds, trailsOpen: realTrails().filter((t) => t.open && t.snowOk !== false).length, // the day's trails, not just the lit ones still open at night (Adum888)
+    trailsTotal: realTrails().length, base: avgBase(),
     leftLines: today.leftLines, noWayDown: today.noWayDown || null, lostSpend, jam, firsts: today.firsts, learners: today.learners, sightseers: today.sightseers, injuries: today.injuries, rescueClaims, rescueRep, glades: Object.entries(today.glades || {}).map(([id, st]) => ({ name: (areaById(+id) || {}).name || 'a glade', ...st })), helped: today.helped, patched: today.patched, campers: today.campers, unhelped: today.unhelped, resp: today.helped ? today.respSum / today.helped : 0,
     hotel: today.roomsAll ? { rooms: today.rooms, all: today.roomsAll, guests: today.hotelGuests || 0, naps: today.naps || 0 } : null,
     condo: ownerMood || today.condoEmpty || today.condoSold ? { sold: today.condoSold || 0, sales: today.condoSales || 0, owners: today.ownerGuests || 0, renters: today.renters || 0, rented: today.condoRented || 0, empty: today.condoEmpty || 0, dues: today.condoDues || 0, skiHome: today.skiHome || 0, mood: ownerMood } : null,
@@ -16573,8 +16575,9 @@ function nightReport() {
   const n = today.night, c = today.nightCost || { lights: 0, staff: 0 }, lifts = Math.round(n.lifts);
   let busiest = null;
   for (const t of realTrails()) if (t.lit && n.runs[t.id] && (!busiest || n.runs[t.id] > busiest.n)) busiest = { name: t.name, n: n.runs[t.id] * AGENT };
-  return { guests: n.guests, stayed: n.stayed, rev: Math.round(today.rev.night || 0), lights: c.lights, staff: c.staff, lifts,
-    profit: Math.round((today.rev.night || 0) - c.lights - c.staff - lifts), until: nightEnd(), lit: realTrails().filter((t) => t.lit).length, busiest,
+  const refunds = Math.round(today.nightRefunds || 0);
+  return { guests: n.guests, stayed: n.stayed, rev: Math.round(today.rev.night || 0), refunds, lights: c.lights, staff: c.staff, lifts,
+    profit: Math.round((today.rev.night || 0) - refunds - c.lights - c.staff - lifts), until: nightEnd(), lit: realTrails().filter((t) => t.lit).length, busiest,
     trails: realTrails().length, cold: todayWx().lo < 5 };
 }
 
@@ -22585,11 +22588,11 @@ function busBoard(st) {
   }
 }
 // A car the main lot couldn't take: it parks off-site and its guests wait there for a shuttle.
-function parkOffsite(size, night, evening) {
+function parkOffsite(size, night, evening, evt) {
   const spec = offsiteSpec();
   if (!offsiteRunning() || today.offUsed + 1 > spec.spaces) return false;
-  // Night skiers and après locals keep who they are on the shuttle, as they would parking on-site.
-  const car = { id: nextCid++, offsite: true, size, members: [], back: 0, night: !!night, evening: !!evening };
+  // Night skiers, après locals and wedding or retreat guests keep who they are on the shuttle, as they would parking on-site.
+  const car = { id: nextCid++, offsite: true, size, members: [], back: 0, night: !!night, evening: !!evening, evt: evt || null };
   offCars.push(car); offQueue.push({ car, since: state.time });
   today.offUsed++; today.offCars++; today.offPeak = Math.max(today.offPeak, today.offUsed);
   if (state.prices.parking) { state.cash += state.prices.parking * AGENT; today.rev.parking += state.prices.parking * AGENT; }
@@ -22605,7 +22608,8 @@ function parkUnload(b, st) {
       addGuest(g); car.members.push(g.id);
       today.parkRiders += AGENT; today.parkWait += wait * AGENT; today.parkWaitN += AGENT;
       if (car.evening) { if (!anotherRound(g, true)) goCar(g); continue; } // here for the bar, not the lifts: no ticket
-      payTicket(g); today.guests += AGENT;
+      if (car.evt) eventGuest(g, car.evt); else payTicket(g); // event guests are invited: no ticket
+      today.guests += AGENT;
       if (wait > SHUTTLE_PATIENCE) { g.sat -= Math.min(15, (wait - SHUTTLE_PATIENCE) * 0.5); today.complaints.shuttle = (today.complaints.shuttle || 0) + 1; thought(g, `Waited ${Math.round(wait)} minutes for the parking shuttle.`); }
       else thought(g, 'Parked off-site and rode the shuttle up. Easy.');
       if (!baseSkiable()) { g.needsRental = false; g.wantsLesson = false; }
@@ -24915,6 +24919,13 @@ function setWindHolds(wind) {
   baseLoadTick = -1; okEpoch++; // the lifts loading this step change with the wind
   for (const L of world.lifts) L.windHold = windHoldAt(L, wind);
 }
+// After a load: today's holds from the saved weather, the afternoon's wind once noon has passed (no toasts, no noon rerun).
+// Before 4.50.1 a load cleared them, so a wind-held chair could run until the next check.
+function restoreWindHolds() {
+  if (state.summer) { for (const L of world.lifts) L.windHold = false; return; } // summer breezes never stop a lift
+  const w = todayWx();
+  setWindHolds(today && today.pmDone ? w.windPm ?? w.wind : w.wind);
+}
 function middayWind() {
   const w = todayWx();
   const pm = w.windPm ?? w.wind;
@@ -25362,6 +25373,8 @@ function seasonEndBlock() {
 function newSeasonStats() { return { visitors: 0, revenue: 0, expenses: 0, profit: 0, snowfall: 0, days: 0, bonus: 0, satSum: 0, satN: 0, best: null, worst: null, interest: 0, ob: 1 }; }
 // A day's profit without season pass sales: those come in on opening day but pay for the whole season, so they
 // made every opening day the season's best day (Adum888). The day report still shows them.
+// A day's takings of every kind less refunds: closing, the report, season totals and the developer run all use this.
+function dayRevenue(rv, refunds = rv.refunds) { let s = 0; for (const k in rv) if (k !== 'refunds') s += rv[k] || 0; return s - (refunds || 0); }
 const dayOwnProfit = (r) => r.profit - ((r.rev && r.rev.passes) || 0);
 // This season's open days with their own profit, pass sales taken out of the day they came in.
 function seasonOwnDays() {
@@ -26100,7 +26113,7 @@ async function devSimulate({ days = 7, seasons = 0, keep = false, onProgress } =
         while (state.phase === 'open') simStep(1.5);
         const r = state.lastReport;
         log.push({ day: r.day, season: state.season, guests: r.guests, turnedAway: r.turnedAway || 0, profit: r.profit, sat: r.sat,
-          trails: r.trailsOpen, base: Math.round(r.base), bare: !!r.baseBare, wx: r.wx.type, rev: Object.values(r.rev).reduce((a, b) => a + b, 0) - 2 * (r.rev.refunds || 0) });
+          trails: r.trailsOpen, base: r.base == null ? null : Math.round(r.base), bare: !!r.baseBare, wx: r.wx.type, rev: dayRevenue(r.rev) });
         nextDay();
       } else waitDay();
       calendar++;
@@ -28358,7 +28371,7 @@ function showReport(r = state.lastReport, past = false) {
   rpPast = past; rpShown = r;
   const ex = { upkeep: 0, parking: 0, shuttles: 0, claims: 0, cogs: 0, snowmaking: 0, interest: 0, overhead: 0, lease: 0, investor: 0, apres: 0, night: 0, ...r.exp }, rv = { food: 0, dining: 0, rentals: 0, retail: 0, lessons: 0, parking: 0, passes: 0, refunds: 0, apres: 0, night: 0, lodging: 0, condo: 0, ...r.rev };
   const exp = ex.lifts + ex.grooming + ex.staff + ex.upkeep + ex.parking + ex.shuttles + ex.claims + ex.cogs + ex.snowmaking + ex.interest + ex.overhead + ex.lease + ex.investor + ex.apres + ex.night;
-  const revTotal = rv.tickets + rv.food + rv.dining + rv.rentals + rv.retail + rv.lessons + rv.parking + rv.passes + rv.apres + rv.night + rv.lodging + rv.condo + (rv.events || 0) + (rv.rides || 0) + (rv.bikes || 0) + (rv.restrooms || 0) - rv.refunds;
+  const revTotal = dayRevenue(rv);
   const line = (label, v) => (v ? `<span>${label}</span><span>${money(v)}</span>` : '');
   const tip = past ? '' : r.summer ? summerAdviceFor(r) : adviceFor(r), NOTES_SHOWN = 5;
   // Notes are ranked so problems and money matters come first; routine ones fold away under More.
@@ -28382,7 +28395,7 @@ function showReport(r = state.lastReport, past = false) {
   if (r.passGuests) note(1, `${r.passGuests} guests skied on season passes.`);
   if (r.standIn) note(3, `Condensed summer: today’s takings and running costs count ${r.standIn} times, standing in for the summer days you don’t play. The summer upkeep doesn’t: the whole summer’s bill is split evenly over the days you play, so each condensed day carries a bigger share of it than a day in a full summer.`);
   if (r.wx && r.summer) note(2, `${WX[r.wx.type].label}, high of ${tempF(r.wx.hi)}.`);
-  else if (r.wx) note(2, `${WX[r.wx.type].label}, high of ${tempF(r.wx.hi)}${r.wx.snow >= 1 && r.wx.type !== 'rain' ? ` after ${inch(r.wx.snow)} of new snow` : ''}. ${r.trailsOpen} of ${r.trailsTotal} trails had enough snow; average base ${inch(r.base)}.`);
+  else if (r.wx) note(2, `${WX[r.wx.type].label}, high of ${tempF(r.wx.hi)}${r.wx.snow >= 1 && r.wx.type !== 'rain' ? ` after ${inch(r.wx.snow)} of new snow` : ''}.${r.trailsTotal != null ? ` ${r.trailsOpen} of ${r.trailsTotal} trails were open; average base ${inch(r.base)}.` : ''}`);
   if (r.holds && r.holds.length) {
     const still = r.pmHolds || r.holds;
     const eased = r.holds.filter((n) => !still.includes(n));
@@ -28637,7 +28650,7 @@ function nightPageHtml(r) {
     </dl>
     <div class="rp-lines">
       <span class="h">Revenue</span>
-      ${line(`Night tickets · ${n.guests} guests`, n.rev)}
+      ${line(`Night tickets · ${n.guests} guests`, n.rev)}${n.refunds ? `<span>Ticket refunds</span><span class="neg">−${money(n.refunds)}</span>` : ''}
       <span class="h">Expenses</span>
       ${line(`Lights on ${n.lit} trail${n.lit === 1 ? '' : 's'}`, n.lights)}${line('Night crew', n.staff)}${line(`Lift power after ${hourLabel(960)}`, n.lifts)}
       <span class="tot">Night profit</span><span class="tot ${n.profit >= 0 ? '' : 'neg'}">${signedMoney(n.profit)}</span>
@@ -29203,7 +29216,7 @@ function chartHover(e, leave) {
 function moneyPanel() {
   if (visiting) return visitResortSheet().replace(/^[\s\S]*?<\/div>/, '');
   const r = state.lastReport, st = state.seasonStats;
-  const rv = r ? Object.values(r.rev).reduce((a, b) => a + (b || 0), 0) - 2 * (r.rev.refunds || 0) : 0;
+  const rv = r ? dayRevenue(r.rev) : 0;
   const hist = (state.history || []).slice().reverse();
   const live = state.phase === 'open' && today;
   const liveRev = live ? Object.values(today.rev).reduce((a, b) => a + b, 0) - (today.refunds || 0) : 0;
@@ -33618,6 +33631,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.50.1', date: 'Dec 14, 2026', title: 'Fixes for profit, night skiing and wind', small: true, items: [
+    'Bike park tickets now count in the day’s profit and the summer’s totals. The money always reached your cash, but profit left it out, so bike days looked worse than they were. If you have an investor, their share now includes bike tickets too.',
+    'The night skiing page now takes off refunds to night skiers who never got on a lift, so a night that lost money no longer looks like it made some.',
+    'Wedding and retreat guests who park off-site and take the shuttle now go to the event as guests. They used to lose their invitation, buy a ticket and miss it.',
+    'Loading a save on a windy day keeps lifts on wind hold. A load used to restart them until the next wind check.',
+    'The day report’s weather note shows how many trails were open and the average base again, instead of “undefined” and “NaN”.',
+  ] },
   { v: '4.50.0', date: 'Dec 14, 2026', title: 'Busy trails, beginners and Skip', items: [
     'Skipping to the day report now plays the day just as watching it would. Skip didn’t notice how busy trails got, so skipped days had far fewer falls and injury claims, more money and a peak of 0 guests on the report. Days you skip will now match the days you watch.',
     'Beginners would rather share a busy green than take a run that’s too hard. They used to leave crowded greens for blues and blacks, and fell and complained there.',
