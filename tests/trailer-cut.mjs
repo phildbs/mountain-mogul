@@ -17,7 +17,7 @@ const TRAILER = [
   { shot: 'draw', text: 'Draw your trails', fade: 0.25, notag: true },
   { shot: 'lift', text: 'Raise the lifts', fade: 0.25, notag: true },
   { shot: 'grow', text: 'Build your dream resort', fade: 0.6 },
-  { shot: 'ov1', text: 'Every resort here was built by a player', fade: 0.3, to: 2.4 },
+  { shot: 'ov1', text: 'Resorts built by real players', fade: 0.3, to: 2.6 },
   { shot: 'ov2', fade: 0.3, to: 2.4 },
   { shot: 'ov3', fade: 0.3, to: 2.4 },
   { shot: 'ov4', fade: 0.5, to: 2.4 },
