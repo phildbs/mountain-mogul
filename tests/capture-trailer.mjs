@@ -1,17 +1,21 @@
-// Trailer, reel and marketing stills from a real resort, frame by frame (opt-in, never part of the test run).
-//   node tests/capture-trailer.mjs <resort save .json> <out dir> wide|tall|stills [preview] [shot names…]
-// wide = 1920×1080 trailer shots, tall = 1080×1920 reel shots, stills = 4K and 9:16 pictures. preview renders three
-// frames a shot at half size, for checking framing. Each shot's frames go to <out>/<format>/<shot>/00000.jpg…;
-// tools/trailer.sh joins them into videos.
+// Trailer, reel and marketing stills from real player resorts, frame by frame (opt-in, never part of the test run).
+//   node tests/capture-trailer.mjs <folder of resort saves> <out dir> wide|tall|stills [preview] [shot names…]
+// The folder holds public resorts' saves as <name>.json (pine-pines.json for the building shots, the others as CAST
+// below names them). wide = 1920×1080 trailer shots, tall = 1080×1920 reel shots, stills = 4K pictures. preview snaps
+// four frames a shot, for checking framing. Each shot's frames go to <out>/<format>/<shot>/00000.jpg… with a meta.json
+// naming its resort; trailer-cut.mjs joins them into videos.
 // The game's own frame loop is stopped and stepped once per video frame (1/30 s), so the video is smooth however slowly
-// this machine draws. The building shots rebuild the resort in stages from the save: lifts, trails and buildings in the
-// order they were built, each tree cleared only once the trail, lift or building that cleared it is there.
-import { readFileSync, mkdirSync } from 'node:fs';
-import { startServer, launch, openGame } from './harness.mjs';
+// this machine draws. The building shots rebuild a resort in stages from its save: lifts, trails and buildings in the
+// order they were built, each tree cleared only once the trail, lift or building that cleared it is there. The other
+// shots find their own framing in each resort: its busiest spot, its tram, its highest lift, its village, its rides.
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { startServer, launch } from './harness.mjs';
 
-const [savePath, OUT, FORMAT = 'wide', ...rest] = process.argv.slice(2);
+const [DIR, OUT, FORMAT = 'wide', ...rest] = process.argv.slice(2);
 const PREVIEW = rest.includes('preview'), ONLY = rest.filter((a) => a !== 'preview');
-const SV = JSON.parse(readFileSync(savePath, 'utf8'));
+const saves = {}, RES = (name) => (saves[name] ??= JSON.parse(readFileSync(`${DIR}/${name}.json`, 'utf8')));
+const nameOf = (sv) => (sv.clock && sv.clock.resortName) || '';
+const SV = RES('pine-pines');
 const FPS = 30, TALL = FORMAT === 'tall';
 const SIZE = { wide: [1920, 1080], tall: [1080, 1920], stills: [1920, 1080] }[FORMAT];
 
@@ -64,28 +68,22 @@ async function buildInto(g, base, kind, item, evalCode, tool) {
 
 // ---------- Page helpers ----------
 const server = await startServer(), browser = await launch();
+// Any resort, custom mountains included (their map goes in storage before the game starts). Stills get twice the pixels.
 async function open(sv, { ui = false } = {}) {
-  const [w, h] = SIZE; // previews too: the menus only look right at full size
-  const g = await openGame(browser, server.url, { mountain: sv.mt, render: true, width: w, height: h });
-  if (FORMAT === 'stills' && !PREVIEW) { await g.page.close(); return openStill(sv, { ui }); }
-  return ready(g, sv, ui);
-}
-async function openStill(sv, { ui }) { // stills: same view, twice the pixels
-  const page = await browser.newPage({ viewport: { width: SIZE[0], height: SIZE[1] }, deviceScaleFactor: 2 });
-  await page.goto(server.url + 'blank');
-  await page.evaluate((mt) => { localStorage.clear(); sessionStorage.setItem('skiTycoon.juniperRidge.v1.boot', JSON.stringify({ mt })); }, sv.mt);
-  await page.goto(server.url + '?render');
-  await page.waitForFunction(() => window.__dbg && !document.getElementById('loading'), null, { timeout: 120000 });
-  await page.waitForTimeout(1500);
+  const page = await browser.newPage({ viewport: { width: SIZE[0], height: SIZE[1] }, deviceScaleFactor: FORMAT === 'stills' && !PREVIEW ? 2 : 1 });
+  page.setDefaultNavigationTimeout(120000);
+  await page.route('https://accounts.google.com/**', (r) => r.abort());
   const g = { page, errors: [], ev: (c) => page.evaluate((x) => window.__dbg(x), c), click: (s) => page.evaluate((x) => document.querySelector(x).click(), s), wait: (ms) => page.waitForTimeout(ms) };
   page.on('pageerror', (e) => g.errors.push(e.message));
-  return ready(g, sv, ui);
-}
-async function ready(g, sv, ui) {
+  await page.goto(server.url + 'blank');
+  await page.evaluate(({ mt, map }) => { localStorage.clear(); sessionStorage.clear(); sessionStorage.setItem('skiTycoon.juniperRidge.v1.boot', JSON.stringify({ mt })); if (map) localStorage.setItem('mm.map.' + mt.slice(3), JSON.stringify(map)); }, { mt: sv.mt, map: sv.map || null });
+  await page.goto(server.url + '?render');
+  await page.waitForFunction(() => window.__dbg && !document.getElementById('loading'), null, { timeout: 120000 });
+  await page.waitForTimeout(1000);
   await g.click('#startBtn'); await g.wait(300);
   await load(g, sv);
   // Only the 3D view, or the game as players see it with pop-ups and messages out of the way.
-  await g.page.addStyleTag({ content: ui ? '#crisis,#report,#toasts,.toast,#updateBar,#hint,#labels{display:none!important}'
+  await page.addStyleTag({ content: ui ? '#crisis,#report,#toasts,.toast,#updateBar,#hint,#labels{display:none!important}'
     : 'body *{visibility:hidden!important} #app,#view{visibility:visible!important} #toasts,.toast{display:none!important}' });
   await g.ev(`(() => { window.requestAnimationFrame = () => 0; follow = null; glide = null; camTween = null; window.__T = lastT; })()`);
   await g.wait(150);
@@ -176,58 +174,96 @@ defShot('grow', 8, async () => {
   return step(g, st.c(u), { sim: 0 });
 });
 
-// Busy midday close-ups.
-const midday = (c0, c1, at = 11 * 60 + 30) => async () => {
-  const g = await open(SV); await g.ev(WINTER); await g.ev(runTo(at));
-  return { g, c: move(c0, c1, (u) => u) };
-};
-const play = async (g, u, i, st) => step(g, st.c(u));
-defShot('gondolas', 3.5, midday({ x: 6, z: 34, viewH: 30, az: 0.2, el: 0.55 }, { x: 10, z: 30, viewH: 24, az: 0.32, el: 0.55 }), play);
-defShot('village', 3.5, midday({ x: 30, z: 50, viewH: 34, az: 0.55, el: 0.6 }, { x: 24, z: 48, viewH: 30, az: 0.45, el: 0.6 }), play);
-defShot('skiers', 3.5, midday({ x: 24, z: -14, viewH: 22, az: 0.3, el: 0.62, tallK: 1.4 }, { x: 18, z: -2, viewH: 22, az: 0.3, el: 0.62, tallK: 1.4 }), play);
-defShot('summit', 3.5, midday({ x: 2, z: -58, viewH: 48, az: 0.1, el: 0.5 }, { x: 4, z: -58, viewH: 44, az: 0.3, el: 0.5 }), play);
-defShot('express', 3.5, midday({ x: 52, z: 22, viewH: 32, az: 0.6, el: 0.55 }, { x: 58, z: 4, viewH: 32, az: 0.6, el: 0.55 }), play);
-defShot('westside', 3.5, midday({ x: -58, z: 56, viewH: 52, az: 0.25, el: 0.55 }, { x: -50, z: 58, viewH: 46, az: 0.4, el: 0.55 }), play);
+// Where to look in a resort: the middle and size of all it has built, the busiest spot, its densest village, its summer
+// rides, its tram (or longest gondola) and the top of its highest lift.
+const POI = `(() => { const real = world.trails.filter((t) => !t.virtual), P = [];
+  for (const t of real) for (const s of t.samples) P.push(s); for (const l of world.lifts) P.push(l.a, l.b); for (const B of world.buildings) P.push(B);
+  const xs = P.map((p) => p.x), zs = P.map((p) => p.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+  const hot = (list, cell) => { const m = new Map(); let best = null; for (const p of list) { const k = Math.floor(p.x / cell) + ',' + Math.floor(p.z / cell), n = (m.get(k) || 0) + 1; m.set(k, n); if (!best || n > best.n) best = { n, k }; }
+    if (!best) return null; const [i, j] = best.k.split(',').map(Number), inC = list.filter((p) => Math.floor(p.x / cell) === i && Math.floor(p.z / cell) === j);
+    return { x: inC.reduce((s, p) => s + p.x, 0) / inC.length, z: inC.reduce((s, p) => s + p.z, 0) / inC.length, n: best.n }; };
+  const gp = guests.filter((G) => Number.isFinite(G.x));
+  const len = (l) => Math.hypot(l.b.x - l.a.x, l.b.z - l.a.z);
+  const big = world.lifts.filter((l) => l.type === 'tram').sort((a, b) => len(b) - len(a))[0] || world.lifts.filter((l) => l.type === 'gondola').sort((a, b) => len(b) - len(a))[0];
+  const top = world.lifts.slice().sort((a, b) => heightAt(b.b.x, b.b.z) - heightAt(a.b.x, a.b.z))[0];
+  const homes = world.buildings.filter((B) => ['condo', 'hotel', 'lodge', 'restaurant', 'cafe', 'bar', 'fine', 'store', 'gift', 'rental', 'school'].includes(B.type));
+  const rides = world.buildings.filter((B) => ['zip', 'bike'].includes(B.type));
+  return { box: { x: (x0 + x1) / 2, z: (z0 + z1) / 2, size: Math.max(x1 - x0, z1 - z0) }, crowd: hot(gp, 14), village: hot(homes, 30), rides: hot(rides, 30),
+    big: big && { a: big.a, b: big.b, len: len(big) }, top: top && { x: top.b.x, z: top.b.z } }; })()`;
 
-// A little summer: the save is from June. Wide enough that the green mountain and the village carry it (Pine Pines has
-// no summer rides, so few guests).
-defShot('summer', 4, async () => {
-  const g = await open(SV); await g.ev(SUMMER); await g.ev(runTo(13 * 60));
-  return { g, c: move({ x: 10, z: 24, viewH: 105, az: 0.1, el: 0.52 }, { x: 8, z: 18, viewH: 92, az: 0.38, el: 0.52 }, (u) => u) };
+// Which resort each shot comes from (beyond the building shots on Pine Pines). Every shot shows a different one.
+const CAST = { ov1: 'spruce-valley', ov2: 'powder-pass', ov3: 'elk-hollow', ov4: 'echo-hollow', crowd1: 'cannon', village: 'glacier-hollow',
+  crowd2: 'storm-lake', tram: 'wolf-pines', summit: 'granite-ridge', crowd3: 'crystal-notch', summer: 'elk-basin', dusk: 'glacier-crest',
+  fireworks: 'aspen-pass', finale: 'aspen-pass' };
+const shotSave = (name) => (CAST[name] ? RES(CAST[name]) : SV);
+// Open a shot's resort, set the day up, play to a time and return the places to look.
+const scene = async (name, setup, at) => { const g = await open(shotSave(name)); for (const s of setup) await g.ev(s); if (at) await g.ev(runTo(at)); return { g, p: await g.ev(POI) }; };
+const play = async (g, u, i, st) => step(g, st.c(u));
+
+// The montage: four player resorts, each whole, turning slowly.
+for (const k of ['ov1', 'ov2', 'ov3', 'ov4']) defShot(k, 2.6, async () => {
+  const { g, p } = await scene(k, [WINTER], 11 * 60);
+  const b = p.box, v = b.size * 0.82;
+  return { g, c: move({ x: b.x, z: b.z, viewH: v * 1.04, az: 0.2 }, { x: b.x, z: b.z, viewH: v, az: 0.42 }, (u) => u) };
 }, play);
 
-// Dusk to night over the mountain: the trail lights come on.
+// Busy midday close-ups, drifting across the spot.
+const close = (name, pick, viewH, el = 0.58, at = 11 * 60 + 30) => defShot(name, 3.5, async () => {
+  const { g, p } = await scene(name, [WINTER], at), s = pick(p) || p.crowd || p.box;
+  return { g, c: move({ x: s.x - 3, z: s.z + 2, viewH: viewH * 1.08, az: 0.22, el }, { x: s.x + 3, z: s.z - 2, viewH, az: 0.38, el }, (u) => u) };
+}, play);
+close('crowd1', (p) => p.crowd, 30);
+close('village', (p) => p.village, 36, 0.6);
+close('crowd2', (p) => p.crowd, 26, 0.62);
+close('summit', (p) => p.top, 46, 0.5, 12 * 60);
+close('crowd3', (p) => p.crowd, 30);
+// A tram crossing the mountain: the whole line in view, closing in.
+defShot('tram', 4, async () => {
+  const { g, p } = await scene('tram', [WINTER], 11 * 60 + 30), t = p.big, m = { x: (t.a.x + t.b.x) / 2, z: (t.a.z + t.b.z) / 2 };
+  return { g, c: move({ ...m, viewH: t.len * 0.72, az: 0.25, el: 0.5, tallK: 1.3 }, { ...m, viewH: t.len * 0.62, az: 0.4, el: 0.5, tallK: 1.3 }, (u) => u) };
+}, play);
+
+// A little summer: a resort with bike trails and zip lines, guests out on them.
+const SUMMER_DAY = `(() => { if (!state.summer) enterSummer(); $('crisis').hidden = true; $('report').hidden = true; })()`;
+defShot('summer', 4, async () => {
+  const { g, p } = await scene('summer', [SUMMER_DAY, SUMMER], 13 * 60), s = p.rides || p.crowd || p.box;
+  return { g, c: move({ x: s.x, z: s.z, viewH: 70, az: 0.15, el: 0.52 }, { x: s.x, z: s.z, viewH: 58, az: 0.38, el: 0.52 }, (u) => u) };
+}, play);
+
+// Dusk to night over a whole mountain: the trail lights come on.
 defShot('dusk', 6, async () => {
-  const g = await open(SV); await g.ev(WINTER); await g.ev(TORCH_NIGHT); await g.ev(runTo(15 * 60 + 20));
-  return { g, c: move({ x: 4, z: 0, viewH: 150, az: 0.5 }, { x: 6, z: 20, viewH: 115, az: 0.3 }, (u) => u) };
+  const { g, p } = await scene('dusk', [WINTER, TORCH_NIGHT], 15 * 60 + 20), b = p.box;
+  return { g, c: move({ x: b.x, z: b.z, viewH: b.size * 0.78, az: 0.5 }, { x: b.x, z: b.z + b.size * 0.08, viewH: b.size * 0.6, az: 0.3 }, (u) => u) };
 }, async (g, u, i, st) => step(g, st.c(u), { sim: 75 * 60 / (6 * FPS) })); // 75 game minutes in 6 seconds
 
 // The torchlight parade and fireworks over the base.
+const TORCH_FW_AT = 999;
 defShot('fireworks', 5, async () => {
-  const g = await open(SV); await g.ev(WINTER); await g.ev(TORCH_NIGHT); await g.ev(runTo(TORCH_FW_AT));
+  const { g } = await scene('fireworks', [WINTER, TORCH_NIGHT], TORCH_FW_AT);
   const s = await g.ev(`(() => { const s = fireworksSpot(); return { x: s.x, z: s.z, y: heightAt(s.x, s.z) + 26 }; })()`); // aim into the sky where they burst
   return { g, c: move({ ...s, viewH: 62, az: 0.25, el: 0.36, tallK: 1.3 }, { ...s, viewH: 56, az: 0.4, el: 0.34, tallK: 1.3 }, (u) => u) };
 }, play);
-const TORCH_FW_AT = 999;
 
 // The whole resort lit up, pulling back as the fireworks go on, for the title.
 defShot('finale', 7, async () => {
-  const g = await open(SV); await g.ev(WINTER); await g.ev(TORCH_NIGHT); await g.ev(runTo(TORCH_FW_AT + 4));
+  const { g, p } = await scene('finale', [WINTER, TORCH_NIGHT], TORCH_FW_AT + 4), b = p.box;
   const s = await g.ev(`(() => { const s = fireworksSpot(); return { x: s.x, z: s.z, y: heightAt(s.x, s.z) + 20 }; })()`);
-  return { g, c: move({ ...s, viewH: 80, az: 0.4, el: 0.36 }, { x: 2, z: 0, y: s.y, viewH: 175, az: 0.3, el: 0.47 }) };
+  return { g, c: move({ ...s, viewH: 80, az: 0.4, el: 0.36 }, { x: b.x, z: b.z, y: s.y, viewH: b.size * 0.85, az: 0.3, el: 0.47 }) };
 }, play);
 
 // ---------- Stills ----------
-// name: [setup snippets, camera]. One picture each.
+// name: [resort, setup snippets, time, camera from the resort's places]. One picture each, no text.
 const STILLS = {
-  overview: [[WINTER, runTo(11 * 60)], { x: 2, z: 0, viewH: 160, az: 0.35, el: 0.5 }],
-  base: [[WINTER, runTo(11 * 60 + 30)], { x: 10, z: 34, viewH: 40, az: 0.3, el: 0.55 }],
-  gondolas: [[WINTER, runTo(11 * 60 + 30)], { x: 8, z: 32, viewH: 22, az: 0.25, el: 0.58 }],
-  village: [[WINTER, runTo(12 * 60)], { x: 28, z: 48, viewH: 32, az: 0.5, el: 0.6 }],
-  summit: [[WINTER, runTo(12 * 60)], { x: 2, z: -58, viewH: 46, az: 0.2, el: 0.5 }],
-  golden: [[WINTER, runTo(16 * 60 + 6)], { x: 4, z: 8, viewH: 120, az: 0.5, el: 0.5 }],
-  night: [[WINTER, TORCH_NIGHT, runTo(1000)], { x: 6, z: 20, viewH: 110, az: 0.35, el: 0.45 }],
-  summer: [[SUMMER, runTo(13 * 60)], { x: 8, z: 16, viewH: 100, az: 0.3, el: 0.52 }],
+  overview: ['glacier-crest', [WINTER], 11 * 60, (p) => ({ x: p.box.x, z: p.box.z, viewH: p.box.size * 0.78, az: 0.35, el: 0.5 })],
+  custom: ['powder-pass', [WINTER], 11 * 60, (p) => ({ x: p.box.x, z: p.box.z, viewH: p.box.size * 0.78, az: 0.3, el: 0.5 })],
+  base: ['cannon', [WINTER], 11 * 60 + 30, (p) => ({ ...p.crowd, viewH: 40, az: 0.3, el: 0.55 })],
+  crowd: ['storm-lake', [WINTER], 11 * 60 + 30, (p) => ({ ...p.crowd, viewH: 24, az: 0.25, el: 0.6 })],
+  village: ['glacier-hollow', [WINTER], 12 * 60, (p) => ({ ...p.village, viewH: 34, az: 0.5, el: 0.6 })],
+  tram: ['wolf-pines', [WINTER], 12 * 60, (p) => ({ x: (p.big.a.x + p.big.b.x) / 2, z: (p.big.a.z + p.big.b.z) / 2, viewH: p.big.len * 0.65, az: 0.3, el: 0.5 })],
+  summit: ['granite-ridge', [WINTER], 12 * 60, (p) => ({ ...p.top, viewH: 46, az: 0.2, el: 0.5 })],
+  golden: ['spruce-valley', [WINTER], 16 * 60 + 6, (p) => ({ x: p.box.x, z: p.box.z, viewH: p.box.size * 0.62, az: 0.5, el: 0.5 })],
+  night: ['aspen-pass', [WINTER, TORCH_NIGHT], 1000, (p) => ({ x: p.box.x, z: p.box.z, viewH: p.box.size * 0.65, az: 0.35, el: 0.45 })],
+  summer: ['elk-basin', [SUMMER_DAY, SUMMER], 13 * 60, (p) => ({ ...(p.rides || p.crowd), viewH: 60, az: 0.3, el: 0.52 })],
 };
 
 // ---------- Run ----------
@@ -236,14 +272,16 @@ for (const name of names) {
   const t0 = Date.now();
   shotDir = `${OUT}/${PREVIEW ? 'preview-' : ''}${FORMAT}/${name}`; shotN = 0; mkdirSync(shotDir, { recursive: true });
   if (FORMAT === 'stills') {
-    const [setup, c] = STILLS[name];
-    const g = await open(SV);
+    const [res, setup, at, pick] = STILLS[name], g = await open(RES(res));
     for (const s of setup) await g.ev(s);
+    await g.ev(runTo(at)); const c = pick(await g.ev(POI));
+    writeFileSync(`${shotDir}/meta.json`, JSON.stringify({ resort: nameOf(RES(res)) }));
     for (let i = 0; i < 4; i++) await step(g, cam(c), { sim: i < 3 ? 2 : 0 }); // let lifts and guests move a little
     await snap(g); if (g.errors.length) console.log('  errors', g.errors);
     await g.page.close();
   } else {
     const S = SH[name], n = Math.round(S.dur * FPS), st = await S.setup();
+    writeFileSync(`${shotDir}/meta.json`, JSON.stringify({ resort: nameOf(shotSave(name)) }));
     const g = st.g, which = PREVIEW ? [0, Math.floor(n / 2), Math.floor(n * 0.8), n - 1] : null;
     for (let i = 0; i < n; i++) {
       await S.frame(g, i / (n - 1), i, st);
