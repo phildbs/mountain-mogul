@@ -15504,7 +15504,7 @@ function resolvePlan(kind, dk) {
 }
 function startOps(day) {
   const ops = resolvePlan(planFor(day), state.summer && SUMMER_ON ? 'summer' : dayKind(day));
-  if (evTypeToday('glow') && realTrails().some((t) => t.lit)) ops.night = Math.max(ops.night || 0, 1200); // the glow ski runs until 8
+  if (evTypeToday('glow') && planNight((L) => ops.lifts[L.id]).trails.size) ops.night = Math.max(ops.night || 0, 1200); // the glow ski runs until 8
   for (const L of world.lifts) if (ops.lifts[L.id] === 'off' && L.open) { L.open = false; L.planOff = true; ops.off.push(L.id); } // village gondolas too: one set Off kept running all summer (Adum888)
   runOps = ops;
   styleLot();
@@ -15527,7 +15527,9 @@ function cutbackScore(ops) {
   let s = 0;
   const lifts = world.lifts.filter((L) => L.open || L.planOff);
   if (lifts.length) s += lifts.reduce((a, L) => a + ({ off: L.fromBase ? 1.4 : 1, slow: 0.35 }[ops.lifts[L.id]] || 0), 0) / lifts.length;
-  const food = world.buildings.filter(lunchOnlyOk), other = world.buildings.filter((B) => !lunchOnlyOk(B));
+  // Only what the plan could close today: a summer pavilion shut for the winter, decor or a garage is no cutback (before 4.51 a pavilion cost about 4 points)
+  const shut = ops.kind === 'summer' ? SUMMER_SHUT : WINTER_SHUT, cuttable = world.buildings.filter((B) => !isDecor(B) && B.type !== 'garage' && !shut.includes(B.type));
+  const food = cuttable.filter(lunchOnlyOk), other = cuttable.filter((B) => !lunchOnlyOk(B));
   if (food.length) s += food.reduce((a, B) => a + ({ closed: 1, lunch: 0.4 }[ops.bld[B.id]] || 0), 0) / food.length * 0.8;
   if (other.length) s += other.filter((B) => ops.bld[B.id] === 'closed').length / other.length * 0.5;
   if (ops.hours === 'short') s += 0.4;
@@ -16490,25 +16492,60 @@ let nightSetKey = '', nightSet = new Set(), nightVenues = new Set(), nightTick =
 // Mountain venues night skiers ski past: a lodge, restaurant, bar or fine dining beside a lit trail they can ski tonight.
 const NIGHT_APRES = ['lodge', 'restaurant', 'bar', 'fine'];
 function liftLit(L) { nightNet(); return nightSet.has(L); }
+// Night skiing's lifts, trails and venues, given which lifts run (`runs`, a lift or mid-station part): a lit trail from
+// a lift night skiers can ride up to from the base, and back. Today's (nightNet) and a plan's (planNight) use this.
+function nightRoutes(runs) {
+  let on = new Set([...world.lifts, ...midParts()].filter((M) => runs(M) && M.departing.some(litTrail)));
+  for (let n = 0; n < 10; n++) { // dropping a lift can strand another, so again until nothing changes
+    const { liftR, ret } = flowSets(litTrail, (M) => on.has(M));
+    const next = new Set([...on].filter((M) => liftR.has(M) && M.departing.some((t) => litTrail(t) && ret.has(t))));
+    if (next.size === on.size) break;
+    on = next;
+  }
+  const { trailR, ret } = flowSets(litTrail, (M) => on.has(M)), trails = new Set(), venues = new Set();
+  for (const t of trailR) if (ret.has(t) && litTrail(t) && !t.virtual) trails.add(t);
+  for (const t of trailR) if (ret.has(t)) for (const s of t.stops || []) if (!s.B.isBase && NIGHT_APRES.includes(s.B.type)) venues.add(s.B);
+  return { lifts: on, trails, venues };
+}
+function nightHash() {
+  let h = 0; for (const t of world.trails) h = (h * 31 + (t.lit ? 1 : 0) + (t.open ? 2 : 0) + (t.snowOk !== false ? 4 : 0) + t.id * 8) | 0; // lights switched mid-minute count at once
+  for (const L of world.lifts) h = (h * 31 + (L.open ? 1 : 0) + (L.planOff ? 2 : 0) + L.id * 4) | 0; // a lift switched off strands what's above it
+  return `${state.day}:${netGen}:${world.lifts.length}:${h}`;
+}
+let nightTrailSet = new Set();
 function nightNet() {
   if (xStep && nightTick === simTick) return;
   nightTick = xStep ? simTick : -1;
-  let h = 0; for (const t of world.trails) h = (h * 31 + (t.lit ? 1 : 0) + (t.open ? 2 : 0) + (t.snowOk !== false ? 4 : 0) + t.id * 8) | 0; // lights switched mid-minute count at once
-  const key = `${state.day}:${netGen}:${world.lifts.length}:${h}`;
+  const key = nightHash();
   if (key !== nightSetKey) {
     nightSetKey = key;
-    let on = new Set([...world.lifts, ...midParts()].filter((M) => M.departing.some(litTrail)));
-    for (let n = 0; n < 10; n++) { // dropping a lift can strand another, so again until nothing changes
-      const { liftR, ret } = flowSets(litTrail, (M) => on.has(M));
-      const next = new Set([...on].filter((M) => liftR.has(M) && M.departing.some((t) => litTrail(t) && ret.has(t))));
-      if (next.size === on.size) break;
-      on = next;
-    }
-    nightSet = on;
-    const { trailR, ret } = flowSets(litTrail, (M) => on.has(M));
-    nightVenues = new Set();
-    for (const t of trailR) if (ret.has(t)) for (const s of t.stops || []) if (!s.B.isBase && NIGHT_APRES.includes(s.B.type)) nightVenues.add(s.B);
+    const r = nightRoutes((M) => M.open); // today's: a lift off in today's plan or stopped doesn't run
+    nightSet = r.lifts; nightVenues = r.venues; nightTrailSet = r.trails;
   }
+}
+// The lit trails night skiers can reach and ski home on today.
+function nightTrails() { nightNet(); return nightTrailSet; }
+// A plan's night skiing: the lifts it runs (built, not stopped, not Off in the plan). Kept until a light, lift or plan changes.
+const planNights = new Map(); // a few plans are asked about in turn (weekday, weekend, quiet)
+function planNight(mode) {
+  const runs = (M) => { const L = M.parent || M; return (L.open || L.planOff) && mode(L) !== 'off'; };
+  const key = nightHash() + ':' + world.lifts.map((L) => (runs(L) ? 1 : 0)).join('');
+  let r = planNights.get(key);
+  if (!r) { if (planNights.size > 8) planNights.clear(); planNights.set(key, (r = nightRoutes(runs))); }
+  return r;
+}
+// Why a plan's lit trails can't be skied at night, in a sentence, or '' when they all can.
+function nightGap(P) {
+  const lit = realTrails().filter((t) => t.lit), r = planNight((L) => liftModeIn(P, L)), out = lit.filter((t) => !r.trails.has(t));
+  if (!out.length) return '';
+  const from = (t) => (t.from && t.from.kind === 'lift' ? t.from.obj.parent || t.from.obj : null), names = (a) => andList(a.map((t) => esc(partName(t))));
+  const off = out.filter((t) => from(t) && liftModeIn(P, from(t)) === 'off'), closed = out.filter((t) => !off.includes(t) && !litTrail(t));
+  const lost = out.filter((t) => !off.includes(t) && !closed.includes(t));
+  const s = [];
+  if (off.length) s.push(`${names(off)} ${off.length === 1 ? 'is' : 'are'} on ${andList([...new Set(off.map((t) => esc(from(t).name)))])}, which this plan turns off.`);
+  if (closed.length) s.push(`${names(closed)} ${closed.length === 1 ? 'is' : 'are'} closed or short of snow.`);
+  if (lost.length) s.push(`Night skiers can’t reach ${names(lost)} and get back to the base: light the trails that lead up to ${lost.length === 1 ? 'it' : 'them'} from a base lift, or one that ends at the base.`);
+  return s.join(' ');
 }
 // Up the mountain beside a lit trail (RowdyBreaker, Nov 8): open for night skiers' après while night skiing runs.
 // `night` is the plan's night skiing; today's when left out.
@@ -16517,7 +16554,7 @@ const sessionEnd = (g) => (g.night && nightEnd() ? nightEnd() : closeTime());
 // The night crowd: a share of a day's demand, more on weeknights (after work), fewer when it's bitter
 // cold, and more the more lit terrain there is to ski.
 function nightDemand(dayN) {
-  const lit = realTrails().filter((t) => t.lit && runnable(t) && t.reachable && t.returns);
+  const lit = [...nightTrails()].filter(runnable); // lit trails night skiers can get to and home from
   if (!lit.length) return 0;
   const dow = dateOf(state.day).getUTCDay(), f = dow === 0 ? 0.5 : dow === 6 ? 0.9 : dow === 5 ? 1.1 : 1;
   const priceF = clamp(Math.exp(-(svcPrice('night') - 35) / 35 * 1.6), 0.15, 1.6);
@@ -16539,7 +16576,7 @@ function nightSchedule(n) {
 function nightSnack(g) { g.snackAt = Math.random() < 0.45 ? closeTime() + 30 + Math.random() * Math.max(30, nightEnd() - closeTime() - 75) : Infinity; }
 // Day guests with energy left may stay on under the lights.
 function maybeStayNight(g) {
-  if (!nightEnd() || g.night || g.leaving || g.sight || g.ab === 0 || g.fat > g.stam * 0.9 || g.sat < 45) return false;
+  if (!nightEnd() || g.night || g.leaving || g.sight || g.ab === 0 || g.fat > g.stam * 0.9 || g.sat < 45 || !nightTrails().size) return false;
   if (Math.random() > 0.15 + (g.ab >= 2 ? 0.08 : 0) + (g.sat - 45) / 300) return false;
   g.fat = Math.min(g.fat, g.stam * 0.6); // a second wind
   recordMealOutcome(g);
@@ -21282,7 +21319,8 @@ const apresSvc = (B) => (B.type === 'restaurant' || B.type === 'fine' || B.type 
 const truckApres = (B) => { const o = truckMenu(B).offers; return o.includes('warm') ? 'warm' : o.includes('snack') ? 'snack' : o[0]; };
 const apresOn = () => !!runOps && runOps.apres === 'on';
 const nightEnd = () => (runOps && runOps.night) || 0;
-function nightOk(P) { return P.night && realTrails().some((t) => t.lit) ? P.night : 0; }
+// Night skiing runs only if night skiers can ride up to a lit trail and ski it home (before 4.51 any lit trail would do, even one they couldn't reach).
+function nightOk(P) { return P.night && planNight((L) => liftModeIn(P, L)).trails.size ? P.night : 0; }
 // The latest the day can run: an hour and a quarter after the lifts close, or later for après and night skiing.
 function dayHardEnd() {
   let e = closeTime() + DAY_HARD_END - DAY_CLOSE;
@@ -29263,7 +29301,7 @@ function bldsSum(P) {
 function eveningsStatus() {
   if (state.summer && summerLeft()) return 'Back next winter';
   const P = opsState().plans[planFor(state.phase === 'open' ? state.day + 1 : state.day)];
-  return [P.apres === 'on' ? 'Après on' : 'Après off', P.night ? `night skiing ${nightLabel(P.night).toLowerCase()}` : realTrails().some((t) => t.lit) ? 'no night skiing' : ''].filter(Boolean).join(' · ');
+  return [P.apres === 'on' ? 'Après on' : 'Après off', nightOk(P) ? `night skiing ${nightLabel(P.night).toLowerCase()}` : realTrails().some((t) => t.lit) ? 'no night skiing' : ''].filter(Boolean).join(' · ');
 }
 function eveningsPanel() {
   if (state.summer && summerLeft()) return '<p class="help">Summer days end when the lifts close. Après-ski and night skiing are back next winter, when you can set them up here again.</p>';
@@ -29307,9 +29345,9 @@ function nightOpsHtml(P) {
   if (!lit.length) return `<div class="field-label">Night skiing</div><p class="help">Light a trail (in its panel, overnight) to run night skiing.</p>`;
   const hrs = P.night ? (P.night - DAY_CLOSE) / 60 : 0;
   const lights = Math.round(lit.reduce((a, t) => a + t.len, 0) * LIGHT_HOUR_UNIT * MOUNTAIN.costs);
-  const lifts = world.lifts.filter((L) => L.departing && L.departing.some((t) => t.lit)).length;
+  const r = planNight((L) => liftModeIn(P, L)), lifts = world.lifts.filter((L) => r.lifts.has(L)).length, gap = nightGap(P), n = r.trails.size; // only what night skiers can get to and home from
   return `<div class="field-label">Night skiing</div>${opsSeg('opsNight', 0, String(P.night || 0), NIGHT_HOURS.map(([k]) => [String(k), nightLabel(k)]), 'Night skiing')}
-    <p class="help">${lit.length} lit trail${lit.length === 1 ? '' : 's'} on ${lifts} lift${lifts === 1 ? '' : 's'}. ${P.night ? `About ${money(Math.round((lights + (NIGHT_BASE_HR + NIGHT_LIFT_HR * lifts) * MOUNTAIN.costs) * hrs))} for lights and night crew, plus lift power.` : 'A night crowd of locals buys night tickets; some day guests stay on.'}</p>`;
+    <p class="help">${!n ? `None of your lit trails can be skied after dark yet, so there’s no night skiing. ${gap}</p>` : `${n < lit.length ? `${n} of ${lit.length} lit trails` : `${n} lit trail${n === 1 ? '' : 's'}`} on ${lifts} lift${lifts === 1 ? '' : 's'}. ${gap ? gap + ' ' : ''}${P.night ? `About ${money(Math.round((lights + (NIGHT_BASE_HR + NIGHT_LIFT_HR * lifts) * MOUNTAIN.costs) * hrs))} for lights and night crew, plus lift power.` : 'A night crowd of locals buys night tickets; some day guests stay on.'}</p>`}`;
 }
 // One line on a lift or building panel: how each plan runs it, with a link to change them.
 function assetPlans(kind, obj) {
@@ -33631,6 +33669,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.51.0', date: 'Dec 14, 2026', title: 'Night skiing you can reach, and summer buildings in winter', items: [
+    'Night skiing now runs only when night skiers can ride up to a lit trail and ski it home. A lit trail on an upper lift with no lit way up used to bring a night crowd to a mountain with no night lift running, and every one of them got a refund.',
+    'Under Evenings, the night skiing note counts only the lit trails night skiers can use, and says what’s missing: a lift the plan turns off, a closed trail, or no lit way up from the base.',
+    'Day guests only stay on for night skiing when there’s a lit trail they can get to.',
+    'A summer building packed away for the winter, like an event pavilion, no longer counts as a cutback. It used to lower guests’ winter satisfaction by about 4 points. Decorations and parking garages don’t count either. Closing a shop or a lodge in a plan still does.',
+  ] },
   { v: '4.50.1', date: 'Dec 14, 2026', title: 'Fixes for profit, night skiing and wind', small: true, items: [
     'Bike park tickets now count in the day’s profit and the summer’s totals. The money always reached your cash, but profit left it out, so bike days looked worse than they were. If you have an investor, their share now includes bike tickets too.',
     'The night skiing page now takes off refunds to night skiers who never got on a lift, so a night that lost money no longer looks like it made some.',
