@@ -8241,6 +8241,7 @@ function computeNetwork() {
   for (const A of world.areas.filter(isHub)) { A.reachable = hubR.has(A); A.returns = hubRet.has(A); }
   for (const t of world.trails) { t.reachable = trailR.has(t); t.drains = drains.has(t); t.returns = ret.has(t); }
   for (const L of [...world.lifts, ...midParts()]) { L.reachable = liftR.has(L); L.returns = liftRet.has(L); }
+  skiHomeSets();
   condoHomes();
   rebuildPads();
   const sidx = surfaceIndex();
@@ -14200,6 +14201,7 @@ function hubDecision(g, A, skipVisit = false) {
   if (!g.leaving && seekMeal(g, { k: 'hub', A, p: { x: g.x, z: g.z } }, resume)) return;
   // Heading home, a trail that only leads back into this same junction gets nobody closer to the car. If a guest
   // still keeps landing back here (a longer loop), they give up and walk down rather than circle all night.
+  if (g.leaving && !A.skiHome) { const D = A.tops.find(downLift); if (D) return goDown(g, D, A); }
   if (g.leaving) {
     const L = g.hubLoop && g.hubLoop.aid === A.id ? g.hubLoop : (g.hubLoop = { aid: A.id, n: 0 });
     if (++L.n > 3) { const w = today.noWayDown || (today.noWayDown = {}); w[A.name] = (w[A.name] || 0) + AGENT; return hikeOut(g, `No open trail down from ${A.name}, so I hiked out.`); }
@@ -14715,7 +14717,46 @@ function loopArrive(b) {
     g.st = 'xbus'; b.riders.push(g.id); seats--;
   }
 }
+/* ---------- Riding a gondola down (James Rothman, Dec 14: "when there is no ski out to the base, let the gondola
+   download people back to the base") ----------
+   `returns` counts the top of any lift from the base as a way back, but nobody rode down: guests heading home looped
+   on the upper lifts until closing, then hiked out (−12 each). skiHome is the stricter test: a way to the base on skis
+   (riding other lifts up is fine, riding down isn't). Where it fails, guests ride a gondola or tram from the base down
+   from its top, queueing there as summer sightseers do (L.topQ, boardTop), and get off at the base (loadBottom, g.dl). */
+function skiHomeSets() {
+  const lifts = [...world.lifts, ...midParts()], hubs = world.areas.filter(isHub), T = new Set(), Ls = new Set(), A = new Set(hubs.filter((H) => H.basePoint));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const t of world.trails) {
+      if (T.has(t) || !t.to) continue;
+      const k = t.to.kind, o = t.to.obj;
+      if (k === 'base' || (k === 'lift' && (o.fromBase || Ls.has(o))) || (k === 'top' && Ls.has(o)) || (k === 'trail' && T.has(o)) || (k === 'hub' && A.has(o))) { T.add(t); changed = true; }
+    }
+    for (const L of lifts) if (!Ls.has(L) && ((L.departing || []).some((t) => T.has(t)) || (L.transfers || []).some((M) => Ls.has(M)) || (L.hubTop && A.has(L.hubTop)) || (L.midLo && Ls.has(L.midLo)))) { Ls.add(L); changed = true; }
+    for (const H of hubs) if (!A.has(H) && (H.starts.some((t) => T.has(t)) || H.loads.some((L) => Ls.has(L)))) { A.add(H); changed = true; }
+  }
+  for (const t of world.trails) t.skiHome = T.has(t);
+  for (const L of lifts) L.skiHome = Ls.has(L);
+  for (const H of hubs) H.skiHome = A.has(H);
+}
+const downLift = (L) => !!L && cabinLift(L) && L.fromBase && L.open && !L.windHold && !isVillage(L);
+// A gondola or tram top within a short glide of here, with no ski run home from where the guest stands.
+function downNear(g, from) {
+  if (from && from.skiHome) return null;
+  let best = null, bd = 12; // a short glide or walk, as from the bottom of a lift beside its top
+  for (const L of world.lifts) { if (!downLift(L)) continue; const d = distXZ(L.b, g); if (d < bd) { bd = d; best = L; } }
+  return best;
+}
+function goDown(g, L, hub) {
+  g.dl = true;
+  if (g.rack != null) skisBack(g);
+  const a = Math.random() * Math.PI * 2, p = { x: L.b.x + Math.cos(a) * 0.5, z: L.b.z + Math.sin(a) * 0.5 }, then = { k: 'topq', lid: L.id };
+  if (hub) walkHub(g, hub, p, then); else setMove(g, p, 'walk', then);
+  if (Math.random() < 0.3) thought(g, g.leaving ? `No run skis back to the base, so I'm riding ${L.name} down.` : `Riding ${L.name} down to the base.`);
+  return true;
+}
 function hikeOut(g, why) {
+  if (state.phase === 'open') { const D = downNear(g); if (D && g.st !== 'topq') return goDown(g, D); } // a gondola beats a hike
   g.sat -= 12; today.complaints.stranded++;
   thought(g, why || 'The lift was closed, so I had to hike out.');
   goCar(g);
@@ -14817,6 +14858,7 @@ function baseDecision(g, skipHub = false) {
 function topDecision(g, L, skipVisit, skipHub = false) {
   if (L.hubTop && !skipHub) { hubDecision(g, L.hubTop, skipVisit); return true; }
   updateLeaving(g);
+  if (g.leaving && !L.skiHome && downLift(L)) return goDown(g, L);
   if (!skipVisit && maybeVisit(g, L.b, 10, false, { k: 'top', lid: L.id })) return true;
   // Arriving from the guest area at its top, they're already heading out: planning from inside it again sent hungry
   // skiers straight back to this spot, every step, all afternoon.
@@ -14922,6 +14964,7 @@ function endOfTrail(g) {
   updateLeaving(g);
   // Back at the base, compare all lifts instead of automatically rejoining this endpoint's lift.
   if (L.fromBase) return baseDecision(g);
+  if (g.leaving) { const D = downNear(g, L); if (D) return goDown(g, D); }
   if (!g.leaving && canRide(L, g) && maybeVisit(g, L.a, 9, false, { k: 'liftq', lid: L.id })) return;
   if (canRide(L, g)) {
     const o = shorterLift(g, L, liftWait(L));
@@ -15116,7 +15159,7 @@ function spawnCar(size, night, evening, evt) {
 // a missing field and is never saved). Browsers keep an object written as more than 128 fields, or given many fields
 // one by one later, as a slow lookup table: every guest was one, and guests are read millions of times a game minute.
 // Built by a constructor so each field has its own slot; a field not listed here still works, just added later.
-const GUEST_FIELDS = 'id noCross car name ab pref fs fsr pat qh stam explore sat fat leaveAt lane ph tf ta jc pc hc seen seenLift runs vert th st x z tx tz yaw then leaving onSkis T L s nb ns chair seat qStart qPrior qHopT spend fancy apres apresDone lunchAt arrT ate skipped bl blRate warmed needsRental wantsLesson lessoned bus bid svc resume deck sight paid pass qv qT qSince qLook until balkUntil waitOver leftEarly restT mealAt snackAt snacked shopped shopAt mealRecorded noLearnSaid rrComplained hungry hungerAt homeAt hungerIssue foodLine foodPrice foodReason pricedOut priceRetry avoidB avoidUntil hurtAt rescuer rescueLogged severe glade refunded sawView watched mealSet rounds local night apresGuest stayedNight stn lx lz xAt xEnd xLid xNext xUntil xZone xFinal hotel owner homeTries nap napped px py pz gone rack snowSkis hubLoop told viewL evt evSeat evB evDone noLift heard triedZ hops rqB rs bike bikeLaps bikeRuns bikeHard bkB bkPick bs priv tourN loBook shopper wantsGear wantsTune family owl first learnLaps cls clv mud xTries ws'.split(' ');
+const GUEST_FIELDS = 'id noCross car name ab pref fs fsr pat qh stam explore sat fat leaveAt lane ph tf ta jc pc hc seen seenLift runs vert th st x z tx tz yaw then leaving onSkis T L s nb ns chair seat qStart qPrior qHopT spend fancy apres apresDone lunchAt arrT ate skipped bl blRate warmed needsRental wantsLesson lessoned bus bid svc resume deck sight paid pass qv qT qSince qLook until balkUntil waitOver leftEarly restT mealAt snackAt snacked shopped shopAt mealRecorded noLearnSaid rrComplained hungry hungerAt homeAt hungerIssue foodLine foodPrice foodReason pricedOut priceRetry avoidB avoidUntil hurtAt rescuer rescueLogged severe glade refunded sawView watched mealSet rounds local night apresGuest stayedNight stn lx lz xAt xEnd xLid xNext xUntil xZone xFinal hotel owner homeTries nap napped px py pz gone rack snowSkis hubLoop told viewL evt evSeat evB evDone noLift heard triedZ hops rqB rs bike bikeLaps bikeRuns bikeHard bkB bkPick bs priv tourN loBook shopper wantsGear wantsTune family owl first learnLaps cls clv mud xTries dl ws'.split(' ');
 // Fields every new guest sets to a number start as 0, so each keeps its number in place rather than a new one per change.
 const GUEST_NUMS = new Set('id ab pref fsr pat qh stam explore sat fat leaveAt lane ph tf ta runs vert x z tx tz yaw s nb ns chair seat qStart qPrior spend lunchAt arrT bl blRate deck'.split(' '));
 const GuestShape = new Function(GUEST_FIELDS.map((k) => `this.${k} = ${GUEST_NUMS.has(k) ? 0 : 'undefined'};`).join('\n'));
@@ -15336,6 +15379,7 @@ function loadBottom(L, i, staff = patrolCrew()) {
     g.x = L.a.x; g.z = L.a.z; g.chair = -1;
     if (g.sight && summerNow()) { if (!g.evt) today.sightseers += AGENT; summerBase(g); continue; }
     if (g.sight) { g.sight = false; g.leaving = true; today.sightseers += AGENT; baseDecision(g); continue; }
+    if (g.dl) { g.dl = undefined; const d = today.downs || (today.downs = {}); d[L.id] = (d[L.id] || 0) + AGENT; baseDecision(g); continue; } // rode down on purpose
     g.sat -= 8;
     if (L.fromBase) baseDecision(g); else hikeOut(g);
   }
@@ -15577,7 +15621,7 @@ function updateGuest(g, dt) {
     case 'evt': if (state.time >= g.until) eventLeave(g); break;
     case 'zip': rideMove(g, dt); break;
     case 'bike': bikeMove(g, dt); break;
-    case 'topq': if (!g.L.open) { g.L.topQ = g.L.topQ.filter((x) => x !== g); hikeOut(g, 'The lift stopped, so I walked down.'); } break;
+    case 'topq': if (!g.L.open || (g.L.windHold && state.time - g.qStart > 30)) { g.L.topQ = g.L.topQ.filter((x) => x !== g); hikeOut(g, 'The lift stopped, so I walked down.'); } break;
     default: break;
   }
   if (g.st !== 'incar' && g.st !== 'room' && g.st !== 'busq' && g.st !== 'pq' && g.st !== 'hurt' && g.st !== 'tow' && g.st !== 'xride' && g.st !== 'xbus') updateNeeds(g, dt);
@@ -16019,7 +16063,7 @@ function endDay() {
     offsite: today.offCars ? { cars: today.offCars, peak: today.offPeak, full: today.offFull || 0, wait: today.parkWaitN ? today.parkWait / today.parkWaitN : 0 } : (today.offFull ? { cars: 0, peak: 0, full: today.offFull, wait: 0 } : null),
     profit: Math.round(rev - exp), sat: Math.round(sat), rep: state.reputation, repDay: { ...repDay, end: state.reputation },
     avgWait: today.waitN ? today.waitSum / today.waitN : 0, busiest, popular, trailsDay, parkHits: today.parkHits || 0, park: parkReport(),
-    meals: today.meals ? { ...today.meals } : null, racks: rackReport(),
+    meals: today.meals ? { ...today.meals } : null, racks: rackReport(), rrAt: rrReport(), downs: today.downs ? Object.entries(today.downs).map(([id, n]) => ({ name: (liftById(+id) || {}).name || 'a gondola', n })) : null,
     complaints: Object.fromEntries(Object.entries(today.complaints).map(([k, v]) => [k, v * AGENT])), hungry: hungerSummary(today.hungry),
     priceBy: today.priceBy ? JSON.parse(JSON.stringify(today.priceBy)) : null,
     diaries: today.diaries ? today.diaries.map(({ last, qAt, ...d }) => d) : null,
@@ -22111,7 +22155,7 @@ function updateNeeds(g, dt) {
   if (g.bl > 1 && g.st === 'inside' && g.bid != null && (offers(bldById(g.bid) || {}).includes('rr'))) g.bl = 0; // sitting in a bar or lodge: they use its restroom (Adum888)
   if (g.bl > 1.7) {
     g.sat -= dt / 60 * 0.06;
-    if (!g.rrComplained) { g.rrComplained = true; today.complaints.rr++; thought(g, 'I really need a restroom.'); }
+    if (!g.rrComplained) { g.rrComplained = true; today.complaints.rr++; rrMissAt(g); thought(g, 'I really need a restroom.'); }
   }
   // Not hungry yet: eating, in line or on the way to eat, or in a lesson (they eat after).
   const atLunch = g.st === 'lesson' || (LUNCH_STS.has(g.st) && LUNCH_SVCS.has(g.svc)) || onMealTrip(g);
@@ -22133,6 +22177,36 @@ function hungerCause(g) {
     if (d < bd) { bd = d; best = L; bottom = end === 'a'; }
   }
   return { kind: 'nowhere', lift: best && !(best.fromBase && bottom) ? best.id : 'base' };
+}
+// Where guests were when they couldn't hold on any longer, by the nearest lift station (or the base), so the report can
+// say where a restroom is missing (Liam, Dec 13: "I don't know where to put the restroom").
+function rrMissAt(g) {
+  const p = g.st === 'ski' && g.T ? guestPos(g) : g;
+  let best = null, bd = Infinity, top = false;
+  for (const L of world.lifts) for (const end of ['a', 'b']) { const d = distXZ(L[end], p); if (d < bd) { bd = d; best = L; top = end === 'b'; } }
+  const k = best && (top || !best.fromBase) ? `${best.id}:${top ? 't' : 'b'}` : 'base', at = today.rrAt || (today.rrAt = {});
+  at[k] = (at[k] || 0) + AGENT;
+}
+// The day's spots, most missed first: a name, and whether an open restroom (or a lodge, bar or café) stands near it.
+function rrReport() {
+  const at = Object.entries(today.rrAt || {});
+  if (!at.length) return null;
+  const lot = typeof lotCenter === 'function' && lotCenter();
+  return at.map(([k, n]) => {
+    const [id, end] = k.split(':'), L = id !== 'base' && world.lifts.find((x) => String(x.id) === id);
+    const p = L ? L[end === 't' ? 'b' : 'a'] : lot;
+    const name = L ? `the ${end === 't' ? 'top' : 'bottom'} of ${L.name}` : 'the base';
+    let near = Infinity;
+    if (p) for (const B of world.buildings) if (offers(B).includes('rr') && bldMode(B) !== 'closed') near = Math.min(near, distXZ(B.door || B, p));
+    return { name, n, near: near <= 20 };
+  }).sort((a, b) => b.n - a.n).slice(0, 3);
+}
+// The report's words for it: where, and what to do there (html: for the notes; the tip and event checks escape it).
+function rrWhere(r, html) {
+  const at = r.rrAt;
+  if (!at || !at.length) return '';
+  const nm = (x) => (html ? esc(x.name) : x.name), top = at[0], list = at.map((x) => `${nm(x)} (${x.n})`).join(', ');
+  return ` Mostly near ${list}. ${top.near ? `There’s a restroom close to ${nm(top)}, but its line was too long: add stalls (a heated restroom has more) or a second one beside it.` : `Nothing close to ${nm(top)} has a restroom: build one there.`}`;
 }
 function rememberHunger(g) {
   if (g.hungerAt) return;
@@ -26181,7 +26255,7 @@ function gradeEvent(ev, sat) {
   const hungry = ((c.food || 0) + (c.fline || 0)) * AGENT; // food lines only: a lesson or rental line given up isn't hunger
   pen('food', hungry / G * 250, 25, 'There was enough food to go round.', `${hungry.toLocaleString('en-US')} guests went hungry or gave up on food lines.`);
   const rr = (c.rr || 0) * AGENT;
-  pen('restrooms', rr / G * 250, 20, 'Restrooms kept up.', `${rr.toLocaleString('en-US')} guests couldn’t find a restroom in time.`);
+  pen('restrooms', rr / G * 250, 20, 'Restrooms kept up.', `${rr.toLocaleString('en-US')} guests couldn’t find a restroom in time.${rrWhere({ rrAt: rrReport() })}`);
   pen('guests', (70 - sat) * 1.5, 30, `Guests enjoyed the day (${Math.round(sat)} out of 100).`, `Guests weren’t happy (${Math.round(sat)} out of 100).`);
   const miss = setupMissing(ev), skipped = (ev.items || []).filter((it) => it.skip);
   const setupOk = !miss.length ? (Object.keys(E.needs[ev.size ?? 1] || {}).length ? 'The setup was in place.' : 'No setup was needed.') : '';
@@ -28560,7 +28634,7 @@ function adviceFor(r) {
     [r.leftLines ? r.leftLines * 30 + (r.lostSpend || 0) : 0, r.jam ? `${r.leftLines} guests went home early, fed up with lift lines; ${r.jam.name} averaged ${Math.round(r.jam.wait)} minutes.${r.jam.slow ? ` Your plan runs it slow; full speed would help.` : ` Upgrade it to a faster lift (tap it, then Upgrade lift), build a second lift beside it, or add terrain off other lifts to spread the crowd.`}` : ''],
     [r.avgWait > 8 ? (c.wait || 0) * 4 : 0, `Lift lines averaged ${Math.round(r.avgWait)} minutes. Another lift, or a faster one, would cut the wait.`],
     [(c.boring || 0) * 10, `${c.boring} strong skiers found too little challenging terrain. A steeper trail would bring them back.`],
-    [(c.rr || 0) * 5, `${c.rr} guests couldn’t find a restroom in time. Restrooms are cheap and keep guests happy.`],
+    [(c.rr || 0) * 5, `${c.rr} guests couldn’t find a restroom in time.${rrWhere(r) || ' Restrooms are cheap and keep guests happy.'}`],
     [(c.rack || 0) * 3, r.racks ? `${c.rack} guests found the ski racks full and left their skis in the snow, mostly at ${r.racks.at[0].name}. A ski rack (Build › Decor) holds 40 pairs for ${money(BTYPES.rack.cost)}.` : ''],
     [(r.rev.refunds || 0), `${money(r.rev.refunds || 0)} in tickets was refunded to guests who never got on a lift. More lift capacity from the base would help.`],
     ...opsTips(r),
@@ -28719,7 +28793,8 @@ function showReport(r = state.lastReport, past = false) {
   else if (c.food) note(3, hungryNote(r));
   if (c.lines) note(2, `${c.lines} guests gave up on a long line at a building.`);
   if (c.price) note(2, priceNote(c.price, r.priceBy, past));
-  if (c.rr) note(3, `${c.rr} guests couldn’t find a restroom in time.`);
+  if (c.rr) note(3, `${c.rr} guests couldn’t find a restroom in time.${rrWhere(r, true)}`);
+  for (const d of r.downs || []) note(1, `${d.n.toLocaleString('en-US')} guests rode <b>${esc(d.name)}</b> down to the base. No run skis back from up there; a trail down to the base would let them ski home.`);
   if (r.racks) note(r.racks.easy ? 1 : 2, r.racks.easy ? `${r.racks.n} guests found the ski racks full and stuck their skis in the snow. Guests go easy on a new resort for its first few days; after that, it bothers them.` : `${c.rack} guests found the ski racks full and left their skis in the snow: ${r.racks.at.map((x) => `${esc(x.name)} ${x.n}`).join(', ')}. Put ski racks close to those doors.`);
   if (c.noRental) note(3, `${c.noRental} guests needed rental gear and had to rent in town.`);
   if (c.rentOut) note(3, `Your rental shops ran out of skis for ${c.rentOut} guests.`);
@@ -33099,6 +33174,9 @@ function edDrawEnd(cancel) {
   const D = ED.draw; ED.draw = null; edDrawLine();
   if (!cancel && D && D.kind === 'pond') return edPondEnd(D);
   if (cancel || !D || D.pts.length < 2) return;
+  // Drawn from the base out to the edge: turn it round, so the base still goes where it starts.
+  const owned = (q) => inProperty(q.x, q.z);
+  if (D.kind === 'road' && !owned(D.pts[D.pts.length - 1]) && owned(D.pts[0])) D.pts.reverse();
   const L = edLinePoints(D.pts);
   if (L.len < 10) { toast(D.kind === 'road' ? 'Drag the road from the edge of the map to where the base should be.' : 'Drag along the stream’s course to draw it.'); return; }
   if (D.kind === 'stream') {
@@ -33111,8 +33189,11 @@ function edDrawEnd(cancel) {
   }
   // The access road: the base (the main parking lot) goes at its end, so that has to be on the resort's own land; its
   // start is carried out past the nearest edge of the map, where cars come from.
-  const [eu, ev] = L.pts[L.pts.length - 1], [su, sv] = L.pts[0], G = FU0 / FN; // G: how far the map reaches past the land, in u
-  if (eu < 0.05 || eu > 0.95 || ev < 0.01 || ev > 0.95) { toast('End the road inside the dashed line: the base goes where it ends.', true); return; }
+  const [su, sv] = L.pts[0], G = FU0 / FN; // G: how far the map reaches past the land, in u
+  // The test is the dashed line itself (the land a resort starts with), not the mountain's frame: on a Large map or with
+  // land painted Yours at start, the two differ.
+  const end = D.pts[D.pts.length - 1];
+  if (!owned(end) || Math.abs(end.x) > HALF - 6 || Math.abs(end.z) > HALF - 6) { toast('End the road inside the dashed line: the base goes where it ends.', true); return; }
   const out = [[su + G, [-G - 0.16, sv]], [1 + G - su, [1 + G + 0.16, sv]], [sv + G, [su, -G - 0.16]], [1 + G - sv, [su, 1 + G + 0.16]]].sort((a, b) => a[0] - b[0])[0];
   ED.road = [out[1], ...(out[0] > 0.03 ? [L.pts[0]] : []), ...L.pts.slice(1)];
   ED.noRoad = false; ED.saved = false;
@@ -33930,6 +34011,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.55.0', date: 'Dec 15, 2026', title: 'Ride the gondola down, and where the restrooms are missing', items: [
+    'Where no run skis back to the base, guests heading home ride a gondola or tram from the base down from its top, as at real resorts, instead of hiking out. The day report says how many did. Thanks James Rothman.',
+    'When guests can’t find a restroom in time, the day report and an event’s grade now say where they were (the top or bottom of a lift, or the base) and whether to build a restroom there or add stalls to a busy one. Thanks Liam.',
+    'A New sandbox card sits beside New mountain on the title screen: unlimited money and no goals, on any mountain.',
+    'Fixed: in the mountain maker, an access road ending inside the dashed line could still be refused, on a Large map, near the edge, or with land painted Yours at start. A road drawn from the base out to the edge now works too.'] },
   { v: '4.54.1', date: 'Dec 15, 2026', title: 'First Tracks report matches the score', small: true, items: [
     'In First Tracks, the winter report’s satisfaction is the per-guest average your score uses.',
     'A First Tracks resort open in a tab from before 4.54.0 asks you to reload before it saves, so every entry is scored the same way.'] },
@@ -35708,7 +35794,7 @@ $('blogCard').addEventListener('click', (e) => { e.preventDefault(); openForum()
 let slotAsk = null; // the mountain waiting for a delete confirmation
 let slotMore = null; // the mountain whose ⋯ menu is open
 let fileAsk = null; // the mountain a resort file would replace, waiting for a yes
-let picking = false; // choosing which mountain to start next
+let picking = false, pickSand = false; // choosing which mountain to start next (pickSand: from New sandbox, so it starts as one)
 // A flag on the title screen for a newly added mountain, for a few weeks after it arrives. It opens the picker.
 // A featured one gets a large card of its own instead.
 const WIDE_TITLE = matchMedia('(min-width: 760px) and (min-height: 440px)'); // as the CSS for the right-hand column (.tside)
@@ -35841,15 +35927,16 @@ function renderSlots() {
   box.hidden = false;
   const sc = seasonCard(), scBox = $('seasonCard'); scBox.hidden = !sc; if (scBox.innerHTML !== sc) scBox.innerHTML = sc;
   box.classList.toggle('picking', picking && left > 0);
-  $('mtsEyebrow').textContent = picking && left > 0 ? 'New mountain' : 'Mountains you’ve started';
-  $('mtsTitle').textContent = picking && left > 0 ? 'Pick a mountain' : 'Your mountains';
+  if (!(picking && left > 0)) pickSand = false;
+  $('mtsEyebrow').textContent = picking && left > 0 ? (pickSand ? 'New sandbox: unlimited money, no goals' : 'New mountain') : 'Mountains you’ve started';
+  $('mtsTitle').textContent = picking && left > 0 ? (pickSand ? 'Pick a mountain to build on' : 'Pick a mountain') : 'Your mountains';
   if (picking && left > 0) {
     // the 3D mountains first, then the older, valley-facing ones
     box.innerHTML = '<h4 class="pick-sec">Official mountains</h4>' + [...Object.values(MOUNTAINS)].filter((M) => !M.season).sort((p, q) => !!q.is3d - !!p.is3d).map((M) => `<article class="panel scard pick">
         <canvas width="720" height="450" data-mt="${M.id}" aria-hidden="true"></canvas>
         <div class="sc-body"><div class="eyebrow"><i class="diff-dot" style="background:${M.dot}"></i>${esc(M.level)} · starts with ${money(M.cash)}</div>
           <h2>${esc(M.name)}${M.is3d ? '<span class="newtag">3D</span>' : '<span class="newtag classic">Classic</span>'}</h2><p>${esc(unitBlurb(M.blurb))}</p>
-          <div class="actions"><button class="btn" data-slot="pick" data-mt="${M.id}">Start here</button><button class="btn secondary" data-slot="pick" data-mt="${M.id}" data-sandbox="1" title="Unlimited money, no goals">Sandbox</button></div></div></article>`).join('')
+          <div class="actions">${pickSand ? `<button class="btn" data-slot="pick" data-mt="${M.id}" data-sandbox="1">Sandbox here</button>` : `<button class="btn" data-slot="pick" data-mt="${M.id}">Start here</button><button class="btn secondary" data-slot="pick" data-mt="${M.id}" data-sandbox="1" title="Unlimited money, no goals">Sandbox</button>`}</div></div></article>`).join('')
       + (CUSTOM_OFF ? `<h4 class="pick-sec">Player mountains</h4><article class="panel scard pick pmcard">
         <div class="sc-body"><div class="eyebrow"><i class="diff-dot" style="background:#8a5cc7"></i>Made by players · built on by ${PICKS_MIN}+ others</div>
           <ul class="pm-list" id="pickList"></ul>
@@ -35875,7 +35962,9 @@ function renderSlots() {
   if ($('titleComm').innerHTML !== comm) $('titleComm').innerHTML = comm;
   if (CLOUD.ready) { loadPeek(false); loadRotd(); loadOwnSocial(); }
   refreshNewBar();
+  // Sandbox has its own card too: players stuck for money asked for one without finding the button on each mountain (Dec 12, 13)
   if (left > 0) cards.push(`<button class="scard empty" data-slot="new"><b>+ New mountain</b><span>${left} of ${MAX_MOUNTAINS} ${left === 1 ? 'slot' : 'slots'} free</span></button>`,
+    `<button class="scard empty sand" data-slot="newSand"><b>🛠 New sandbox</b><span>Just want to build? Unlimited money, no goals</span></button>`,
     `<button class="scard empty file" data-slot="fileNew"><b>Load a resort file</b><span>A resort you saved to a file, into a free slot</span></button>`);
   else cards.push(`<div class="scard empty full"><b>All ${MAX_MOUNTAINS} slots used</b><span>Delete a mountain to start another, or load a resort file over one: ⋯ on its card.</span></div>`);
   box.innerHTML = cards.join('');
@@ -36824,7 +36913,7 @@ async function titleClick(e) {
   if (act === 'editor') { location.href = `${location.pathname}?editor=1&start=1`; return; }
   if (act === 'customs') { openMapBrowser(); return; } // (not 'browse': that's the leaderboard's Browse)
   if (act === 'design') { if (CUSTOM_OFF) { toast(CUSTOM_OFF_MSG, true); return; } openBuilder(MOUNTAIN.recipe ? recipeCode(MOUNTAIN.recipe) : null); return; }
-  if (act === 'new') { picking = true; if ($('mtsBox').hidden) return openMine(); }
+  if (act === 'new' || act === 'newSand') { picking = true; pickSand = act === 'newSand'; if ($('mtsBox').hidden) return openMine(); }
   else if (act === 'pickNo') picking = false;
   else if (act === 'del') { slotAsk = id; slotMore = null; }
   else if (act === 'fileAsk') { fileAsk = id; slotMore = null; }

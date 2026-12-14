@@ -89,9 +89,10 @@ export default async function ({ browser, url }) {
   await g.click('#edNoStreams'); eq(await g.ev(`[edCreeks().length, Math.min(...CREEKD) > 2]`), [0, true], 'Clear streams leaves none');
   await g.ev('edUndo(false)');
   // the access road is drawn the same way: the base goes at its end, and its start is carried off the map
-  await g.ev(`ED.tool = 'road'; edStrokeStart({ x: 60, z: 70 }); edDrawTo({ x: 60, z: 110 }); edStrokeEnd()`);
-  assert(await g.ev('ED.road') === null, 'a road that ends off the resort’s land is refused');
-  await g.ev(`edStrokeStart({ x: 100, z: 20 }); for (let x = 96; x >= 40; x -= 4) edDrawTo({ x, z: 20 + (100 - x) * 0.4 }); edStrokeEnd()`);
+  await g.ev(`ED.tool = 'road'; edStrokeStart({ x: 60, z: 90 }); edDrawTo({ x: 60, z: 110 }); edStrokeEnd()`);
+  assert(await g.ev('ED.road') === null, 'a road that never reaches the resort’s land is refused');
+  // drawn the other way, from the base out past the dashed line (a guest, Dec 14): turned round, the base where it started
+  await g.ev(`edStrokeStart({ x: 40, z: 44 }); for (let x = 44; x <= 100; x += 4) edDrawTo({ x, z: 20 + (100 - x) * 0.4 }); edStrokeEnd()`);
   await g.reloaded();
   eq(await g.ev(`[Math.round(roadEnd().x), Math.round(roadEnd().z), ED.road[0][0] > 1.2, ROAD_WORLD.length > 10, !!lotCenter() && Math.hypot(lotCenter().x - 40, lotCenter().z - 44) < 20, ED.creeks.length]`), [40, 44, true, true, true, 2], 'the road comes in from off the map to the new base, with the lot at its end, and the streams are kept');
   // a snowmaking pond, painted on flattened ground: dug into it, kept clear of trees, and undone like the rest

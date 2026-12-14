@@ -34,6 +34,15 @@ export default async function ({ browser, url }) {
   await g.click('[data-slot=pick][data-mt=juniper]:not([data-sandbox])'); await g.wait(500);
   eq(await g.ev(`(() => { $('badge').onclick(); const h = $('mGoalsMenu').hidden; closeMenu(); return [state.sandbox, state.cash, h]; })()`), [false, await g.ev(`START_CASH`), false], 'a normal start is not a sandbox');
   eq(await g.ev(`ranked('guests', MOUNTAIN.id).length >= 0 && !summaryDoc().sandbox`), true, 'and counts for the boards');
+  // New sandbox, its own card beside New mountain (guests asked for a sandbox without finding it, Dec 12, 13)
+  await g.ev(`showTitle()`); await g.wait(300);
+  await g.click('[data-slot=newSand]'); await g.wait(200);
+  eq(await g.ev(`[$('mtsEyebrow').textContent.startsWith('New sandbox'), document.querySelectorAll('#titleSlots [data-slot=pick]:not([data-sandbox])').length, document.querySelectorAll('#titleSlots [data-slot=pick][data-sandbox]').length > 3]`), [true, 0, true], 'New sandbox picks a mountain with Sandbox buttons only');
+  await g.click('[data-slot=pick][data-mt=juniper]'); await g.wait(500);
+  eq(await g.ev(`[state.sandbox, $('cash').textContent]`), [true, 'Unlimited'], 'and starts a sandbox');
+  await g.ev(`showTitle()`); await g.wait(300);
+  await g.click('[data-slot=new]'); await g.wait(200);
+  eq(await g.ev(`[$('mtsEyebrow').textContent, document.querySelectorAll('#titleSlots [data-slot=pick]:not([data-sandbox])').length > 3]`), ['New mountain', true], 'New mountain afterwards offers both again');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
 }
