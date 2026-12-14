@@ -1170,6 +1170,8 @@ body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, 
 .cmp-rules { margin: 4px 0 0; padding-left: 18px; font-size: 13.5px; line-height: 1.45; } .cmp-rules li { margin: 3px 0; }
 .cmp-score { display: flex; align-items: baseline; gap: 10px; margin: 6px 0; } .cmp-score b { font-size: 22px; } .cmp-score span { color: var(--ink-2); font-size: 13px; }
 .cmp-years { width: 100%; border-collapse: collapse; font-size: 13px; margin: 4px 0 8px; } .cmp-years th { text-align: left; font-weight: 600; color: var(--ink-2); } .cmp-years td, .cmp-years th { padding: 3px 4px; } .cmp-years .so-far td { color: var(--ink-2); font-style: italic; }
+.cmp-sec { border: 1px solid rgba(122, 76, 196, 0.45); background: rgba(122, 76, 196, 0.05); border-radius: 10px; padding: 8px 12px; margin: 0 0 14px; }
+#cmBoard .cmp-sec .cmp-stand { margin-bottom: 2px; }
 .cmp-stand { list-style: none; margin: 4px 0 10px; padding: 0; font-size: 13.5px; }
 .cmp-stand li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .cmp-stand li.me { background: var(--accent-soft); } .cmp-stand li.gap { display: block; text-align: center; color: var(--ink-2); border: 0; }
@@ -30746,7 +30748,7 @@ function toggleBoardMt(k) {
 // Pass one mountain to rank just that mountain; otherwise the chips decide.
 function boardEntries(mt) {
   const keep = mt ? (k) => k === mt : (k) => boardMts().has(k);
-  const out = CLOUD.mountains.filter((m) => m.id !== slots.active && keep(boardOf(m.mt)));
+  const out = CLOUD.mountains.filter((m) => !m.cmp && m.id !== slots.active && keep(boardOf(m.mt))); // a season entry is here only while it's visited
   if (!visiting && !practice && slots.active && !cmpOn() && keep(boardOf(MOUNTAIN.id)) && onThisMountain() && (state.started || loadSave())) out.push({ ...summaryDoc(), id: slots.active, me: true, hidden: !listed(), guest: CLOUD.guest, ...((CLOUD.social && CLOUD.social.get(slots.active)) || {}) });
   return out;
 }
@@ -32378,7 +32380,7 @@ function browseCard(m, extra, noVisit) {
   return `<li class="bcard"><button class="bc-pic" ${go ? `data-action="visit" data-v="${esc(m.id)}" aria-label="Visit ${esc(m.name)}"` : 'disabled aria-hidden="true" tabindex="-1"'}>${rpicHtml(m.id, m.mt)}</button><div class="bc-top"><b>${esc(m.name)}</b>${m.stars ? ` <span class="stars">★${m.stars}</span>` : ''}${m.guest ? ' <span class="gtag">Guest</span>' : ''}${pickTag(m.id)}</div>
     <div class="bc-sub">${M ? `<i class="diff-dot" style="background:${M.dot}"></i>${esc(M.name)}` : 'Custom mountain'}${m.hideWho ? '' : ` · ${who}`}</div>
     <div class="bc-stats">${plural(m.lifts || 0, 'lift')} · ${plural(m.trails || 0, 'trail')} · best day ${(m.bestGuests || 0).toLocaleString('en-US')} guests${extra ? ` · ${extra}` : ''}</div>
-    ${cardActs('resort', m.id, m.owner || (m.me ? CLOUD.uid : ''), m.name)}
+    ${m.noActs ? '' : cardActs('resort', m.id, m.owner || (m.me ? CLOUD.uid : ''), m.name)}
     ${CLOUD.ready && !noVisit ? `<button class="visitb" data-action="visit" data-v="${esc(m.id)}">Visit</button>` : ''}</li>`;
 }
 // A creator's page: their name, totals and public resorts. Your own shows what others see.
@@ -32449,15 +32451,43 @@ function browseMt() {
 function setBrowseMt(v) { CLOUD.browseMt = v; try { localStorage.setItem('mm.browseMt', v); } catch (e) { /* storage blocked */ } }
 function browseShelves() {
   const mt = browseMt();
-  const others = CLOUD.mountains.filter((m) => m.owner !== CLOUD.uid && m.id !== slots.active && (!mt || boardOf(m.mt) === mt));
-  const week = Date.now() - 7 * 864e5;
+  const others = CLOUD.mountains.filter((m) => !m.cmp && m.owner !== CLOUD.uid && m.id !== slots.active && (!mt || boardOf(m.mt) === mt));
+  const week = Date.now() - 7 * 864e5, sz = !mt && seasonShelf();
   return [
+    ...(sz ? [sz] : []),
     ['picks', 'Staff picks', 'Hand-picked resorts worth a visit.', others.filter((m) => CLOUD.picks && CLOUD.picks.has(m.id)).sort((a, b) => CLOUD.picks.get(b.id) - CLOUD.picks.get(a.id)), null], // newest picks first
     ['recent', 'Recently active', 'Played in the last few hours and days.', [...others].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)), (m) => agoShort(m.updatedAt)],
     ['rising', 'Rising stars', 'New resorts in their first season, busiest first.', others.filter((m) => (m.season || 1) <= 1 && (m.updatedAt || 0) > week && (m.bestGuests || 0) > 0).sort((a, b) => (b.bestGuests || 0) - (a.bestGuests || 0)), null],
     ['liked', 'Most liked', 'The resorts players love most.', others.filter((m) => m.likes > 0).sort((a, b) => b.likes - a.likes), null],
     ['big', 'Biggest resorts', 'The most trails, lifts and buildings.', [...others].sort((a, b) => sizeOf(b) - sizeOf(a)), null],
   ].filter(([, , , list]) => list.length);
+}
+/* ---------- Season entries in Explore and the Leaderboards (Phil, Dec 14: "in their own section separated from regular
+   resorts") ----------
+   They come from season_standings, not the boards: the season's shelf leads Explore and the season's standings lead the
+   Leaderboards, each in purple, under All mountains only. Visit goes through visitEntry (a show-off visit). */
+const seasonShown = () => { const S = SEASONS[SEASON_NOW]; return !!S && CLOUD.ready && seasonPhase(S) !== 'soon'; };
+const seasonCardOf = (r) => ({ ...(r.summary || {}), id: r.id, owner: r.owner, updatedAt: Date.parse(r.at) || 0, cmpRow: r, noActs: true });
+function seasonShelf() {
+  if (!seasonShown()) return null;
+  if (!STAND.rows) { setTimeout(() => loadStandings(false), 0); return null; }
+  const S = SEASONS[SEASON_NOW], list = STAND.rows.filter((r) => r.owner !== CLOUD.uid).map(seasonCardOf);
+  if (!list.length) return null;
+  const ph = seasonPhase(S);
+  return ['season', `${S.name} season`, `${ph === 'open' ? 'The season running now' : 'This season’s entries'}: everyone on ${esc(MOUNTAINS[S.mt] ? MOUNTAINS[S.mt].name : 'one mountain')} with the same weather. Ranked by season points.`,
+    list, (m) => (m.cmpRow.rank != null ? `#${m.cmpRow.rank} · ${ptsWord(m.cmpRow.score)}` : 'no finished winter yet'), true];
+}
+// The season's standings above the ordinary boards: the top five and you, with See all.
+function seasonBoardHtml() {
+  if (!seasonShown() || boardMts().size !== BOARD_MTS().length) return '';
+  const S = SEASONS[SEASON_NOW], ph = seasonPhase(S);
+  if (!STAND.rows) { setTimeout(() => loadStandings(false), 0); return ''; }
+  const rows = STAND.rows; if (!rows.length) return '';
+  const top = CLOUD.cmpAll ? rows : rows.slice(0, 5), me = myStand(), mine = me && !top.includes(me) ? `<li class="gap">…</li>${standRow(me)}` : '';
+  const when = ph === 'open' ? `Saves count until ${esc(whenLocal(S.locks))}.` : ph === 'voting' ? 'The season has closed: these are the final standings.' : 'Final standings.';
+  return `<section class="cmp-sec"><div class="shelf-head"><h4><span class="sc-badge cmp">Season</span> ${esc(S.name)}</h4>${rows.length > 5 ? `<button class="seeall" data-action="cmpAll">${CLOUD.cmpAll ? 'Show fewer' : `See all ${rows.length}`}</button>` : ''}</div>
+    <p class="help">A season of its own on ${esc(MOUNTAINS[S.mt] ? MOUNTAINS[S.mt].name : 'one mountain')}, ranked by season points (profit and happy guests over ${S.years} winters). ${when}</p>
+    <ol class="cmp-stand">${top.map(standRow).join('')}${mine}</ol></section>`;
 }
 function browseHtml() {
   if (CLOUD.status === 'offline') return `<p class="help">${esc(cloudNote())}</p>`;
@@ -32468,16 +32498,17 @@ function browseHtml() {
   const one = shelves.find(([k]) => k === CLOUD.shelf);
   const cards = (list, extra, n, peek) => `<ul class="bcards${peek ? ' peek' : ''}">${list.slice(0, n).map((m) => browseCard(m, extra && extra(m))).join('')}</ul>`;
   if (one) {
-    const [, title, note, list, extra] = one;
+    const [, title, note, list, extra, cmp] = one;
     const chips = `<div class="shelf-chips" role="group" aria-label="Shelves"><button data-action="shelf" data-v="">‹ All shelves</button>${shelves.map(([k, t]) => `<button data-action="shelf" data-v="${k}" aria-pressed="${k === one[0]}">${t}</button>`).join('')}</div>`;
-    return `${mts}${chips}<section class="shelf"><h4>${title}</h4><p class="help">${note}${list.length > SHELF_MAX ? ` The top ${SHELF_MAX} of ${list.length}.` : ''}</p>${cards(list, extra, SHELF_MAX)}</section>`;
+    return `${mts}${chips}<section class="shelf${cmp ? ' cmp-sec' : ''}"><h4>${title}</h4><p class="help">${note}${list.length > SHELF_MAX ? ` The top ${SHELF_MAX} of ${list.length}.` : ''}</p>${cards(list, extra, SHELF_MAX)}</section>`;
   }
-  return mts + shelves.map(([k, title, note, list, extra]) => `<section class="shelf"><div class="shelf-head"><h4>${title}</h4>${list.length > SHELF_PEEK ? `<button class="seeall" data-action="shelf" data-v="${k}">See all ${Math.min(list.length, SHELF_MAX)} ›</button>` : ''}</div><p class="help">${note}</p>
+  return mts + shelves.map(([k, title, note, list, extra, cmp]) => `<section class="shelf${cmp ? ' cmp-sec' : ''}"><div class="shelf-head"><h4>${cmp ? '<span class="sc-badge cmp">Season</span> ' : ''}${title}</h4>${list.length > SHELF_PEEK ? `<button class="seeall" data-action="shelf" data-v="${k}">See all ${Math.min(list.length, SHELF_MAX)} ›</button>` : ''}</div><p class="help">${note}</p>
     ${cards(list, extra, SHELF_PEEK, true)}</section>`).join('');
 }
 // Where your resort stands on the board you're looking at, and how far it is to the next one up.
 function standingHtml() {
   if (visiting || practice || !slots.active || (CLOUD.ready && !CLOUD.boardLoaded)) return ''; // not until the board is here
+  if ((activeSlot() || {}).season) return ''; // a season resort's place is in the season's standings
   const mine = boardOf(MOUNTAIN.id);
   if (!boardMts().has(mine)) return `<div class="standing"><b>${esc(state.resortName)} is filtered out</b><span>Turn on ${esc(MOUNTAINS[mine] ? MOUNTAINS[mine].name : 'Custom')} above to see where you stand.</span></div>`;
   const B = BOARDS[CLOUD.board] || BOARDS.guests, r = ranked(CLOUD.board), i = r.findIndex((m) => m.me);
@@ -32557,7 +32588,7 @@ function refreshCommunity() {
   $('cmProfile').hidden = !inResort; $('cmResortNote').hidden = inResort;
   $('cmShare').hidden = !inResort || !CLOUD.ready || CLOUD.guest || !slots.active;
   $('cmStatus').hidden = !inResort;
-  const html = CLOUD.status === 'offline' ? `<p class="help">${esc(cloudNote())}</p>` : boardHtml(25);
+  const html = CLOUD.status === 'offline' ? `<p class="help">${esc(cloudNote())}</p>` : seasonBoardHtml() + boardHtml(25);
   if ($('cmBoard').innerHTML !== html) $('cmBoard').innerHTML = html;
   rpicWatch($('cmBoard'));
   const st = state.started || loadSave() ? standingHtml() : '';
@@ -32585,7 +32616,7 @@ function cmTab(t) {
   const [eb, ti] = CM_TITLES[t] || CM_TITLES.browse; $('cmEyebrow').textContent = eb; $('cmTitle').textContent = ti;
   $('cmTabs').hidden = t === 'profile';
   $('cmBoardTab').hidden = t !== 'board'; $('cmProfileTab').hidden = t !== 'profile'; $('cmBrowseTab').hidden = t !== 'browse'; $('cmCreatorTab').hidden = t !== 'creator';
-  if (t !== 'profile') loadBoard(false); // the full board, only now it's needed
+  if (t !== 'profile') { loadBoard(false); if (seasonShown()) loadStandings(false); } // the full board, only now it's needed
   if (t === 'board' || t === 'browse') noteBoardOpen(t);
 }
 function openCommunity(tab) {
@@ -32604,7 +32635,9 @@ function onBoardClick(e) {
   if (!b || b.disabled) return;
   if (b.dataset.action === 'board') { CLOUD.board = b.dataset.v; refreshCommunity(); }
   else if (b.dataset.action === 'boardMt') { toggleBoardMt(b.dataset.v); refreshCommunity(); }
-  else if (b.dataset.action === 'visit') visitResort(b.dataset.v);
+  else if (b.dataset.action === 'visit') { const v = b.dataset.v; if ((STAND.rows || []).some((r) => r.id === v)) visitEntry(v); else visitResort(v); }
+  else if (b.dataset.action === 'cmpVisit') visitEntry(b.dataset.v);
+  else if (b.dataset.action === 'cmpAll') { CLOUD.cmpAll = !CLOUD.cmpAll; refreshCommunity(); }
   else if (b.dataset.action === 'creator') openCreator(b.dataset.v);
   else if (b.dataset.action === 'cmBack') cmTab(cmPrev);
   else if (b.dataset.action === 'shelf') { CLOUD.shelf = b.dataset.v || null; refreshCommunity(); document.querySelector('#community .cm').scrollTop = 0; } // back to the top of the window
@@ -34014,6 +34047,9 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.56.0', date: 'Dec 15, 2026', title: 'First Tracks in Explore and the leaderboards', items: [
+    'First Tracks entries now have a section of their own in Explore resorts and Leaderboards, kept apart from everyday resorts. Explore shows them as photo cards, and Leaderboards shows the season’s standings. Tap Visit to look around any of them.',
+  ] },
   { v: '4.55.0', date: 'Dec 15, 2026', title: 'Ride the gondola down, and where the restrooms are missing', items: [
     'Where no run skis back to the base, guests heading home ride a gondola or tram from the base down from its top, as at real resorts, instead of hiking out. The day report says how many did. Thanks James Rothman.',
     'When guests can’t find a restroom in time, the day report and an event’s grade now say where they were (the top or bottom of a lift, or the base) and whether to build a restroom there or add stalls to a busy one. Thanks Liam.',
@@ -36123,6 +36159,7 @@ async function loadStandings(force, id = SEASON_NOW) {
   Object.assign(STAND, { id, at: Date.now(), err: !!error, rows: error ? STAND.rows : (data || []) });
   if (state.started && selected && selected.kind === 'manage' && selected.obj === 'season') renderSheet();
   if (!state.started) renderSlots();
+  if (!$('community').hidden) refreshCommunity();
 }
 const myStand = () => (STAND.rows || []).find((r) => r.owner === CLOUD.uid);
 const standRow = (r) => `<li class="${r.owner === CLOUD.uid ? 'me' : ''}"><span class="rk"${r.rank == null ? ' title="A place comes with the first finished winter"' : ''}>${r.rank == null ? '–' : r.rank}</span><span class="nm">${esc(r.name)}${r.guest ? ' <i class="g">Guest</i>' : ''}<small>${r.done ? 'Finished' : `Year ${r.y}${r.d != null && !r.sum ? ` · ${esc(dateLabel(r.d).replace(/^\w+, /, ''))}` : r.sum ? ' · summer' : ''}`}${r.live != null ? ` · this winter ${ptsWord(r.live)}` : ''}</small></span><b>${ptsWord(r.score)}</b>${r.owner === CLOUD.uid ? '' : `<button class="link" data-action="cmpVisit" data-v="${r.id}">Visit</button>`}</li>`;
