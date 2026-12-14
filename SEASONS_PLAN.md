@@ -46,7 +46,8 @@ resort, so three winters fit comfortably in the window for a late entrant.
 ## Opening day (must be live before players start)
 
 Status Dec 14: items 1–6 are built on the branch (tests 306, 307, `tests/sql/seasons.sql`). `supabase/seasons.sql` is
-not on the live database yet: run it before the opening, or season resorts can't save online.
+on the live database (all of it, gallery and votes included, Dec 14). People's Choice, results and the copy to an ordinary
+slot are built too (test 308). Still to come: Phil's own season mountain, a Hall of Fame across seasons.
 
 1. **Same randomness by date.** Done on this branch: `SEASONS`, `seasonRoll(d, salt)`; `genDay`/`nextPattern`, the daily
    crowd swing in `demandForDay` and `summerDemand`, `summerWx` and summer booking offers draw from the season's seed,
@@ -69,14 +70,14 @@ not on the live database yet: run it before the opening, or season resorts can't
 ## Before the lock (Dec 30)
 
 - Standings with nearby rivals and Visit from the row.
-- Photo framing for the gallery (day, dusk or night) and a short description.
-- People's Choice: `season_votes` (season, voter, entry), three each, different resorts, no self-votes, signed-in
+- Done: photo framing for the gallery (day, dusk or night) and a short note (`pcStart`/`pcTake`, `season_gallery`).
+- Done: People's Choice: `season_votes` (season, voter, entry), three each, different resorts, no self-votes, signed-in
   only, open only between lock and close; random gallery order, no totals or names while voting.
 
 ## After the close (Jan 1)
 
-- Results and Hall of Fame. Season rows stay as the frozen versions (the lock trigger keeps them read-only).
-- Transfer to My Mountains copies the frozen save into a new ordinary resort (needs a free slot of the five).
+- Done: results in the gallery (season winners, People's Choice places). To do: a Hall of Fame across seasons. Season rows stay as the frozen versions (the lock trigger keeps them read-only).
+- Done (as "Copy to your mountains", from the voting phase on): Transfer to My Mountains copies the frozen save into a new ordinary resort (needs a free slot of the five).
 - Before announcing: open the top ten and check them by hand. The game runs in the browser, so the server can check
   time, progress that only moves forward, one entry each and rough limits, not the simulation itself.
 

@@ -268,6 +268,28 @@ function query(table) {
         for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v);
         return { data: rows, error: null };
       }
+      if (table === 'season_gallery') { // People's Choice photos, as supabase/seasons.sql checks them
+        const g = d.gallery || (d.gallery = []);
+        if (q.op === 'select') {
+          let rows = g; for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c]));
+          const cols = q.cols.split(',').map((c) => c.trim());
+          return { data: rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c]]))), error: null };
+        }
+        if (!me) return { data: null, error: { code: '42501', message: 'row-level security' } };
+        if (q.op === 'delete') {
+          const gone = g.filter((r) => r.owner === me && q.filters.every(([c, v]) => r[c] === v));
+          if (gone.some((r) => seasonAt(d, r.season) === 'voting')) return { data: null, error: { code: 'P0001', message: 'season_locked' } };
+          d.gallery = g.filter((r) => !gone.includes(r)); put(d); return { data: null, error: null };
+        }
+        const o = { ...q.obj, owner: me }, at = seasonAt(d, o.season), m = d.rows.find((r) => r.id === o.mountain_id);
+        if (at === 'soon') return { data: null, error: { code: 'P0001', message: 'season_closed' } };
+        if (at !== 'open') return { data: null, error: { code: 'P0001', message: 'season_locked' } };
+        if (!m || m.owner !== me || m.season !== o.season) return { data: null, error: { code: 'P0001', message: 'season_entry' } };
+        if (!(o.photo || '').length || o.photo.length >= 200000 || (o.note || '').length > 140) return { data: null, error: { code: '23514', message: 'check constraint' } };
+        const ex = g.find((r) => r.mountain_id === o.mountain_id);
+        if (ex) Object.assign(ex, o, { updated_at: new Date().toISOString() }); else g.push({ note: '', look: 'day', ...o, updated_at: new Date().toISOString() });
+        put(d); return { data: null, error: null };
+      }
       if (q.op === 'update') { // your own rows only, like the "update own" policy
         for (const r of d.rows.filter((x) => x.owner === me && q.filters.every(([c, v]) => x[c] === v))) Object.assign(r, q.obj);
         put(d); return { data: null, error: null };
@@ -376,6 +398,32 @@ function query(table) {
             y: c.y, d: c.d, sum: !!c.sum, done: !!c.done, years: c.years, at: r.season_at, summary: r.summary }; });
         e.sort((a, b) => b.score - a.score || (b.live ?? -1e15) - (a.live ?? -1e15) || String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
         return { data: e.map((r, i) => ({ rank: i + 1, ...r })), error: null };
+      }
+      if (fn === 'season_vote') { // three votes each, signed-in players only, not your own, while voting
+        const at = seasonAt(d, args.pid), V = d.votes || (d.votes = []);
+        const err = (m) => ({ data: null, error: { code: 'P0001', message: m } });
+        if (!me || (d.users[me] || {}).anon) return err('season_vote_signin');
+        if (at !== 'voting') return err('season_vote_closed');
+        if (args.pon) {
+          const g = (d.gallery || []).find((r) => r.mountain_id === args.mid && r.season === args.pid), m = d.rows.find((r) => r.id === args.mid);
+          if (!g || !m || !m.public) return err('season_vote_entry');
+          if (g.owner === me) return err('season_vote_own');
+          if (!V.some((v) => v.season === args.pid && v.voter === me && v.mountain_id === args.mid)) {
+            if (V.filter((v) => v.season === args.pid && v.voter === me).length >= 3) return err('season_vote_full');
+            V.push({ season: args.pid, voter: me, mountain_id: args.mid });
+          }
+        } else d.votes = V.filter((v) => !(v.season === args.pid && v.voter === me && v.mountain_id === args.mid));
+        put(d); return { data: 3 - (d.votes || []).filter((v) => v.season === args.pid && v.voter === me).length, error: null };
+      }
+      if (fn === 'season_gallery_list') { // no totals or creators until the close
+        const over = seasonAt(d, args.pid) === 'over', V = d.votes || [];
+        const e = (d.gallery || []).filter((g) => g.season === args.pid).map((g) => ({ g, m: d.rows.find((r) => r.id === g.mountain_id) })).filter((x) => x.m && x.m.public)
+          .map(({ g, m }) => ({ g, m, n: V.filter((v) => v.season === args.pid && v.mountain_id === g.mountain_id).length }));
+        const rank = (n) => e.filter((x) => x.n > n).length + 1;
+        if (over) e.sort((a, b) => b.n - a.n || String(a.g.updated_at).localeCompare(String(b.g.updated_at))); else e.sort((a, b) => String(a.g.updated_at).localeCompare(String(b.g.updated_at)));
+        return { data: e.map(({ g, m, n }) => { const { creator, ...rest } = m.summary || {};
+          return { id: g.mountain_id, name: (m.summary || {}).name, note: g.note, look: g.look, mine: g.owner === me, voted: V.some((v) => v.season === args.pid && v.voter === me && v.mountain_id === g.mountain_id),
+            votes: over ? n : null, place: over ? rank(n) : null, creator: over ? creator : null, summary: over ? m.summary : rest }; }), error: null };
       }
       if (fn === 'board_peek') { // your standing on one board, as supabase/board.sql works it out
         const bo = (mt) => (String(mt || '').startsWith('c:') ? 'custom' : mt || 'juniper');

@@ -47,14 +47,48 @@ reset role;
 select pg_temp.ok((select string_agg(name || ':' || score, ',' order by rank) from st) = 'R2:900,R3:900,R4:300,R1:0', 'standings order: ' || (select string_agg(name || ':' || score, ',' order by rank) from st));
 select pg_temp.ok((select guest from st where name = 'R4') and not (select guest from st where name = 'R2'), 'guests are marked');
 select pg_temp.ok((select live from st where name = 'R1') = 50, 'this winter so far');
+-- People's Choice: entries while open, from your own season resort only
+create function pg_temp.gal(k int, key text, note text default 'Hi') returns text language plpgsql as $$
+begin perform pg_temp.as_user(k);
+  return pg_temp.err(format($q$set local role authenticated; insert into public.season_gallery(mountain_id, season, photo, note) values (%L, 'first-tracks', 'data:image/jpeg;base64,x', %L)
+    on conflict (mountain_id) do update set photo = excluded.photo, note = excluded.note$q$, pg_temp.i(key), note)); end $$;
+reset role;
+select pg_temp.ok(pg_temp.gal(1, 's1') is null, 'an entry in the gallery');
+select pg_temp.ok(pg_temp.gal(1, 's1', 'Updated') is null, 'changed while open');
+select pg_temp.ok(pg_temp.gal(2, 's3') like '%season_entry%' or pg_temp.gal(2, 's3') like '%row-level%', 'not someone else''s resort');
+select pg_temp.ok(pg_temp.gal(1, 'o1') like '%season_entry%', 'not an ordinary resort');
+select pg_temp.ok(pg_temp.gal(1, 's1', repeat('x', 141)) like '%season_gallery_note%', 'notes up to 140 letters');
+select pg_temp.ok(pg_temp.gal(2, 's2') is null and pg_temp.gal(3, 's3') is null, 'two more entries');
+create function pg_temp.vote(k int, key text, pon boolean default true) returns text language plpgsql as $$
+begin perform pg_temp.as_user(k); return pg_temp.err(format('set local role authenticated; select public.season_vote(%L, %L, %L)', 'first-tracks', pg_temp.i(key), pon)); end $$;
+reset role;
+select pg_temp.ok(pg_temp.vote(2, 's1') like '%season_vote_closed%', 'no votes while the season is open');
+create temp table gl as select * from public.season_gallery_list('first-tracks');
+select pg_temp.ok((select count(*) from gl) = 3 and (select bool_and(votes is null and creator is null and place is null) from gl), 'the gallery lists entries without totals or creators');
 -- the lock
 update public.seasons set locks_at = now() - interval '1 second' where id = 'first-tracks';
 select pg_temp.ok(pg_temp.up(1, pg_temp.i('s1'), 'first-tracks', '{"id":"first-tracks","run":2,"rules":1,"y":1,"d":31,"years":[]}') like '%season_locked%', 'saves after the lock are refused');
 select pg_temp.ok(pg_temp.up(1, pg_temp.i('o2'), null, null) is null, 'ordinary resorts still save');
+select pg_temp.ok(pg_temp.gal(1, 's1', 'Late') like '%season_locked%', 'the gallery is frozen at the lock');
+select pg_temp.ok(pg_temp.vote(2, 's1') is null, 'a vote');
+select pg_temp.ok(pg_temp.vote(2, 's1') is null and (select count(*) from public.season_votes where voter = (select id from u where n = 2)) = 1, 'the same vote twice counts once');
+select pg_temp.ok(pg_temp.vote(2, 's2') like '%season_vote_own%', 'not for your own resort');
+select pg_temp.ok(pg_temp.vote(4, 's1') like '%season_vote_signin%', 'guests can''t vote');
+select pg_temp.ok(pg_temp.vote(3, 's1') is null and pg_temp.vote(1, 's3') is null and pg_temp.vote(1, 's2') is null, 'more votes');
+select pg_temp.ok(pg_temp.vote(1, 's3', false) is null and pg_temp.vote(1, 's3') is null, 'take a vote back and give it again');
+insert into public.season_gallery(mountain_id, season, owner, photo) select pg_temp.i('s4'), 'first-tracks', (select id from u where n = 4), 'p' where false; -- (no fourth entry: three votes max is checked below)
+select pg_temp.ok(pg_temp.vote(2, 's3') is null and pg_temp.vote(2, 's4') like '%season_vote_entry%', 'only resorts in the gallery');
+select pg_temp.as_user(2);
+set role authenticated;
+select pg_temp.ok((select count(*) from public.season_votes) = 2, 'you see your own votes only');
+reset role;
 select pg_temp.as_user(1);
 select pg_temp.ok(pg_temp.err(format('set local role authenticated; delete from public.mountains where id = %L', pg_temp.i('s1'))) like '%season_locked%', 'no deleting during the vote');
 reset role;
 update public.seasons set closes_at = now() - interval '1 second' where id = 'first-tracks';
+select pg_temp.ok(pg_temp.vote(3, 's2') like '%season_vote_closed%', 'no votes after the close');
+create temp table res as select * from public.season_gallery_list('first-tracks');
+select pg_temp.ok((select string_agg(name || ':' || votes || ':' || place, ',' order by place, name) from res) = 'R1:2:1,R3:2:1,R2:1:3', 'results: ' || (select string_agg(name || ':' || votes || ':' || place, ',' order by place, name) from res));
 select pg_temp.as_user(1);
 select pg_temp.ok(pg_temp.err(format('set local role authenticated; delete from public.mountains where id = %L', pg_temp.i('s1'))) is null, 'deleting after the results');
 reset role;

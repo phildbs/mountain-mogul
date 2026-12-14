@@ -120,3 +120,118 @@ as $$
   from e order by 1;
 $$;
 grant execute on function public.season_standings(text) to anon, authenticated;
+
+-- ---------- People's Choice (the best-looking resort) ----------
+-- Entrants put a photo of their own framing (and a short note) in the gallery while the season is open; the entry
+-- freezes at the lock with the resort. Signed-in players then have three votes, for three different resorts, not their
+-- own, until the close. While voting, the list has no creator names or totals; after the close it has both.
+create table if not exists public.season_gallery (
+  mountain_id uuid primary key references public.mountains (id) on delete cascade,
+  season text not null references public.seasons (id),
+  owner uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  photo text not null constraint season_gallery_photo check (length(photo) < 200000),
+  note text not null default '' constraint season_gallery_note check (length(note) <= 140),
+  look text not null default 'day' constraint season_gallery_look check (look in ('day', 'dusk', 'night')),
+  updated_at timestamptz not null default now()
+);
+create index if not exists season_gallery_season on public.season_gallery (season);
+alter table public.season_gallery enable row level security;
+drop policy if exists "read gallery" on public.season_gallery;
+create policy "read gallery" on public.season_gallery for select using (true);
+drop policy if exists "write own gallery" on public.season_gallery;
+create policy "write own gallery" on public.season_gallery for insert with check (auth.uid() = owner);
+drop policy if exists "update own gallery" on public.season_gallery;
+create policy "update own gallery" on public.season_gallery for update using (auth.uid() = owner) with check (auth.uid() = owner);
+drop policy if exists "delete own gallery" on public.season_gallery;
+create policy "delete own gallery" on public.season_gallery for delete using (auth.uid() = owner);
+grant select on public.season_gallery to anon, authenticated;
+grant insert, update, delete on public.season_gallery to authenticated;
+
+create or replace function public.season_gallery_check()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare s public.seasons; r record;
+begin
+  if tg_op = 'DELETE' then -- withdraw before the lock; kept while voting; gone with its resort after the results
+    if exists (select 1 from public.seasons z where z.id = old.season and now() >= z.locks_at and now() < z.closes_at) then raise exception 'season_locked'; end if;
+    return old;
+  end if;
+  select * into s from public.seasons where id = new.season;
+  if not found or now() < s.opens_at then raise exception 'season_closed'; end if;
+  if now() >= s.locks_at then raise exception 'season_locked' using hint = 'The gallery is frozen once the season closes.'; end if;
+  select owner, season into r from public.mountains where id = new.mountain_id;
+  if not found or r.owner is distinct from new.owner or r.season is distinct from new.season then
+    raise exception 'season_entry' using hint = 'Only your own resort in this season.';
+  end if;
+  if tg_op = 'UPDATE' and (old.season, old.owner) is distinct from (new.season, new.owner) then raise exception 'season_entry'; end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+drop trigger if exists season_gallery_check on public.season_gallery;
+create trigger season_gallery_check before insert or update or delete on public.season_gallery
+  for each row execute function public.season_gallery_check();
+
+create table if not exists public.season_votes (
+  season text not null references public.seasons (id),
+  voter uuid not null references auth.users (id) on delete cascade,
+  mountain_id uuid not null references public.mountains (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (season, voter, mountain_id)
+);
+alter table public.season_votes enable row level security;
+drop policy if exists "read own votes" on public.season_votes;
+create policy "read own votes" on public.season_votes for select using (auth.uid() = voter);
+grant select on public.season_votes to authenticated;
+
+-- Vote (pon true) or take a vote back (false). Returns how many votes you have left.
+create or replace function public.season_vote(pid text, mid uuid, pon boolean)
+returns integer language plpgsql security definer set search_path = ''
+as $$
+declare uid uuid := auth.uid(); s public.seasons; g public.season_gallery; n integer;
+begin
+  if uid is null or not public.is_profile_user(uid) then raise exception 'season_vote_signin'; end if;
+  select * into s from public.seasons where id = pid;
+  if not found or now() < s.locks_at or now() >= s.closes_at then raise exception 'season_vote_closed'; end if;
+  if pon then
+    select * into g from public.season_gallery where mountain_id = mid and season = pid;
+    if not found or not exists (select 1 from public.mountains m where m.id = mid and m.public) then raise exception 'season_vote_entry'; end if;
+    if g.owner = uid then raise exception 'season_vote_own'; end if;
+    perform pg_advisory_xact_lock(hashtext(pid || uid::text));
+    if not exists (select 1 from public.season_votes v where v.season = pid and v.voter = uid and v.mountain_id = mid) then
+      if (select count(*) from public.season_votes v where v.season = pid and v.voter = uid) >= 3 then raise exception 'season_vote_full'; end if;
+      insert into public.season_votes (season, voter, mountain_id) values (pid, uid, mid);
+    end if;
+  else
+    delete from public.season_votes v where v.season = pid and v.voter = uid and v.mountain_id = mid;
+  end if;
+  select count(*) into n from public.season_votes v where v.season = pid and v.voter = uid;
+  return 3 - n;
+end;
+$$;
+revoke all on function public.season_vote(text, uuid, boolean) from public;
+grant execute on function public.season_vote(text, uuid, boolean) to authenticated;
+
+-- The gallery, without photos (fetch those a few at a time from season_gallery). Votes, places and creators only after
+-- the close.
+create or replace function public.season_gallery_list(pid text)
+returns table (id uuid, name text, note text, look text, mine boolean, voted boolean, votes integer, place integer, creator text, summary jsonb)
+language sql stable security definer set search_path = ''
+as $$
+  with s as (select * from public.seasons where seasons.id = pid),
+  e as (
+    select g.mountain_id, g.note, g.look, g.owner, m.summary, g.updated_at,
+      (select count(*) from public.season_votes v where v.season = pid and v.mountain_id = g.mountain_id)::integer as n
+    from public.season_gallery g join public.mountains m on m.id = g.mountain_id
+    where g.season = pid and m.public
+  )
+  select e.mountain_id, e.summary ->> 'name', e.note, e.look, e.owner = auth.uid(),
+    exists (select 1 from public.season_votes v where v.season = pid and v.voter = auth.uid() and v.mountain_id = e.mountain_id),
+    case when now() >= s.closes_at then e.n end,
+    case when now() >= s.closes_at then (rank() over (order by e.n desc))::integer end,
+    case when now() >= s.closes_at then e.summary ->> 'creator' end,
+    case when now() >= s.closes_at then e.summary else e.summary - 'creator' end
+  from e, s
+  order by case when now() >= s.closes_at then e.n end desc nulls last, e.updated_at; -- no hint of the totals while voting
+$$;
+grant execute on function public.season_gallery_list(text) to anon, authenticated;
