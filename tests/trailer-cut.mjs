@@ -23,8 +23,8 @@ const TRAILER = [
   { shot: 'express', fade: 0.25 },
   { shot: 'westside', fade: 0.6 },
   { shot: 'summer', text: 'And summer too', fade: 0.6 },
-  { shot: 'dusk', text: 'Light it up after dark', fade: 0.6 },
-  { shot: 'fireworks', fade: 0.8 },
+  { shot: 'dusk', fade: 0.6 },
+  { shot: 'fireworks', text: 'Light it up after dark', fade: 0.8 },
   { shot: 'finale', end: 2.2 },
 ];
 const REEL = [
@@ -36,8 +36,8 @@ const REEL = [
   { shot: 'skiers', to: 2, fade: 0.2 },
   { shot: 'summit', to: 2.2, fade: 0.4 },
   { shot: 'summer', to: 2.6, text: 'Summer too', fade: 0.4 },
-  { shot: 'dusk', speed: 2.4, text: 'Light it up', fade: 0.5 },
-  { shot: 'fireworks', from: 1, fade: 0.6 },
+  { shot: 'dusk', speed: 2.4, fade: 0.5 },
+  { shot: 'fireworks', from: 1, text: 'Light it up', fade: 0.6 },
   { shot: 'finale', from: 1.5, end: 1.6 },
 ];
 
@@ -61,7 +61,7 @@ async function cards(page, list, [w, h], tall, tag) {
   for (const [i, c] of list.entries()) {
     const names = [];
     if (c.text) names.push(['cap', tall
-      ? `<div class="cap" style="font-size:${w * 0.075}px;left:50%;top:${h * 0.2}px;transform:translateX(-50%);white-space:nowrap">${esc(c.text)}</div>`
+      ? `<div class="cap" style="font-size:${w * 0.064}px;left:50%;top:${h * 0.2}px;transform:translateX(-50%);max-width:${w * 0.84}px;width:max-content;line-height:1.08;text-align:left">${esc(c.text)}</div>`
       : `<div class="cap" style="font-size:${h * 0.06}px;left:${w * 0.05}px;bottom:${h * 0.09}px">${esc(c.text)}</div>`]);
     if (c.end != null) names.push(['end', `<div class="end" style="font-size:${tall ? w * 0.17 : h * 0.13}px${tall ? ';padding-bottom:' + h * 0.08 + 'px' : ''}"><div class="panel">
       <h1 class="wordmark">Mountain<br><span>Mogul</span></h1>
@@ -122,6 +122,7 @@ const browser = await chromium.launch(existsSync('/opt/pw-browsers/chromium') ? 
 const sheet = ['# Mountain Mogul trailer and reel: timings', '', 'Silent videos at 30 fps. Times are where each shot starts (seconds), for lining up music and sound.', ''];
 for (const [name, list, size, tall, dir] of [['trailer', TRAILER, [1920, 1080], false, `${OUT}/wide`], ['reel', REEL, [1080, 1920], true, `${OUT}/tall`]]) {
   if (!existsSync(dir)) { console.log('skip', name, '(no frames in', dir + ')'); continue; }
+  if (process.argv[3] && process.argv[3] !== name) continue; // node trailer-cut.mjs <out> reel: just that one
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } });
   await cards(page, list, size, tall, name);
   await page.close();
