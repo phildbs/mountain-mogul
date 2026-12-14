@@ -30,6 +30,7 @@ update public.seasons set opens_at = '2026-12-14 23:00+00' where id = 'first-tra
 
 alter table public.mountains add column if not exists season text references public.seasons (id);
 alter table public.mountains add column if not exists season_at timestamptz; -- when its score last changed (ties)
+alter table public.mountains add column if not exists season_joined timestamptz; -- when it entered (the stats page)
 create index if not exists mountains_season on public.mountains (season) where season is not null;
 
 -- At most five ordinary resorts per account; season resorts don't count (seasons check their own).
@@ -81,7 +82,7 @@ begin
     if exists (select 1 from public.mountains m where m.owner = new.owner and m.season = new.season and m.id <> new.id) then
       raise exception 'season_entry' using hint = 'One resort per account in each season.';
     end if;
-    new.season_at := now();
+    new.season_at := now(); new.season_joined := now();
     return new;
   end if;
   oc := old.summary -> 'cmp';
@@ -283,3 +284,49 @@ do $$ begin
     create trigger season_referral_guard before insert on referral_private.rewards for each row execute function public.season_referral_guard();
   end if;
 end $$;
+
+-- ---------- The stats page's Seasons tab (owner only, Dec 14) ----------
+-- Every entry, public or not: who plays it, how far it has got, what it has built, its score, when it last saved, and
+-- its People's Choice entry and votes; with totals for the season.
+create or replace function public.admin_seasons(pid text default 'first-tracks')
+returns jsonb language plpgsql security definer set search_path = ''
+as $$
+begin
+  if lower(coalesce(auth.jwt() ->> 'email', '')) <> 'phildbs@gmail.com' or coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  return (with e as (
+    select m.id, m.owner, m.public, m.updated_at, m.season_at, m.season_joined, m.summary s, m.summary -> 'cmp' c, m.save ->> 'gv' as gv,
+      coalesce(u.is_anonymous, false) as guest, pr.name as player,
+      (select coalesce(sum(round((t.v #>> '{}')::numeric)), 0) from jsonb_array_elements(case when jsonb_typeof(m.summary -> 'cmp' -> 'years') = 'array' then m.summary -> 'cmp' -> 'years' else '[]' end) t(v) where jsonb_typeof(t.v) = 'number') as score,
+      (case when jsonb_typeof(m.summary -> 'cmp' -> 'years') = 'array' then jsonb_array_length(m.summary -> 'cmp' -> 'years') else 0 end) as winters,
+      exists (select 1 from public.season_gallery g where g.mountain_id = m.id) as pc,
+      (select count(*) from public.season_votes v where v.mountain_id = m.id and v.season = pid) as votes
+    from public.mountains m left join auth.users u on u.id = m.owner left join public.profiles pr on pr.id = m.owner
+    where m.season = pid
+  )
+  select jsonb_build_object(
+    'season', (select to_jsonb(x) - 'seed' from public.seasons x where x.id = pid),
+    'totals', jsonb_build_object(
+      'entries', (select count(*) from e), 'public', (select count(*) from e where e.public), 'guests', (select count(*) from e where e.guest),
+      'active_24h', (select count(*) from e where e.updated_at > now() - interval '24 hours'),
+      'joined_24h', (select count(*) from e where e.season_joined > now() - interval '24 hours'),
+      'restarted', (select count(*) from e where coalesce((e.c ->> 'run')::int, 1) > 1),
+      'winters', (select coalesce(jsonb_object_agg(w, n), '{}') from (select e.winters as w, count(*) as n from e group by e.winters) z),
+      'years', (select coalesce(jsonb_object_agg(y, n), '{}') from (select coalesce(e.c ->> 'y', '1') as y, count(*) as n from e group by 1) z),
+      'built', (select count(*) from e where jsonb_typeof(e.s -> 'lifts') = 'number' and (e.s ->> 'lifts')::numeric > 0),
+      'gallery', (select count(*) from e where e.pc),
+      'votes', (select count(*) from public.season_votes v where v.season = pid),
+      'voters', (select count(distinct v.voter) from public.season_votes v where v.season = pid)),
+    'entries', (select coalesce(jsonb_agg(jsonb_build_object(
+      'id', e.id, 'name', e.s ->> 'name', 'creator', e.s ->> 'creator', 'player', e.player, 'guest', e.guest, 'public', e.public,
+      'run', coalesce((e.c ->> 'run')::int, 1), 'y', e.c -> 'y', 'd', e.c -> 'd', 'sum', e.c -> 'sum', 'done', e.c -> 'done', 'years', e.c -> 'years',
+      'score', e.score, 'live', e.c -> 'live', 'winters', e.winters, 'when', e.s ->> 'when',
+      'cash', e.s -> 'cash', 'rep', e.s -> 'rep', 'lifts', e.s -> 'lifts', 'trails', e.s -> 'trails', 'buildings', e.s -> 'buildings',
+      'guests_total', e.s -> 'totalVisitors', 'best_day', e.s -> 'bestGuests',
+      'joined', e.season_joined, 'scored', e.season_at, 'updated', e.updated_at, 'gv', e.gv, 'pc', e.pc, 'votes', e.votes)
+      order by e.score desc, e.season_at, e.updated_at desc), '[]') from e)));
+end;
+$$;
+revoke all on function public.admin_seasons(text) from public, anon;
+grant execute on function public.admin_seasons(text) to authenticated;

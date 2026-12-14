@@ -619,6 +619,17 @@ function query(table) {
       const owner = ((sess() || {}).user || {}).email === 'phildbs@gmail.com';
       if (/^admin_/.test(fn) && !owner) return { data: null, error: { code: '42501', message: 'not allowed' } };
       if (fn === 'admin_stats') return { data: { generated: new Date().toISOString(), per_day: [], visitors: 3, started: 2, built_lift: 1, opened: 1, goals3: 0, season2: 0, mountains: 1, mountains_built: 1, by_mountain: [], by_mountain_built: [], top: [], top_built: [], new_24h: 1, new_7d: 2, played_24h: 1, played_7d: 1, signed_in: 1, invited_joined: 0, feedback: [], feedback_count: 0 }, error: null };
+      if (fn === 'admin_seasons') { // as supabase/seasons.sql builds it
+        const E = d.rows.filter((r) => r.season === args.pid).map((r) => { const c = (r.summary && r.summary.cmp) || {}, s = r.summary || {}, w = Array.isArray(c.years) ? c.years.filter((v) => typeof v === 'number') : [];
+          return { id: r.id, name: s.name, creator: s.creator, player: null, guest: !!(d.users[r.owner] || {}).anon, public: !!r.public, run: c.run || 1, y: c.y, d: c.d, sum: c.sum, done: c.done, years: c.years,
+            score: w.reduce((a, v) => a + v, 0), live: c.live ?? null, winters: Array.isArray(c.years) ? c.years.length : 0, cash: s.cash, lifts: s.lifts, trails: s.trails, buildings: s.buildings,
+            guests_total: s.totalVisitors, joined: r.season_at, scored: r.season_at, updated: r.updated_at || r.season_at, gv: r.save && r.save.gv, pc: (d.gallery || []).some((g) => g.mountain_id === r.id), votes: 0 }; });
+        E.sort((a, b) => b.score - a.score);
+        const count = (f) => E.filter(f).length, by = (k) => E.reduce((o, e) => ((o[k(e)] = (o[k(e)] || 0) + 1), o), {});
+        return { data: { season: { id: args.pid, name: 'First Tracks', years: 3, opens_at: new Date(Date.now() - 864e5).toISOString(), locks_at: new Date(Date.now() + 864e6).toISOString(), closes_at: new Date(Date.now() + 1e9).toISOString() },
+          totals: { entries: E.length, public: count((e) => e.public), guests: count((e) => e.guest), active_24h: E.length, joined_24h: E.length, restarted: count((e) => e.run > 1), winters: by((e) => e.winters), years: by((e) => e.y || 1),
+            built: count((e) => e.lifts > 0), gallery: count((e) => e.pc), votes: 0, voters: 0 }, entries: E }, error: null };
+      }
       if (fn === 'admin_rotd') return { data: { eligible: 1, days: (d.rotd || []).slice().reverse().map((x) => ({ ...x, creator: ((d.rows.find((r) => r.id === x.mountain_id) || {}).summary || {}).creator || null, public: d.rows.some((r) => r.id === x.mountain_id && r.public) })) }, error: null };
       if (fn === 'admin_rotd_skip') { const day = new Date().toISOString().slice(0, 10); for (const x of d.rotd || []) if (x.day === day) x.skipped = true; const r = rotdToday(); put(d); return { data: r ? r.mountain_id : null, error: null }; }
       if (fn === 'admin_events' || fn === 'admin_events_log' || fn === 'admin_event_saves') {

@@ -23,6 +23,7 @@ header svg { width: 44px; height: 44px; border-radius: 10px; flex: none; }
 h1 { font-family: var(--display); font-weight: 800; font-size: 34px; letter-spacing: 0.02em; text-transform: uppercase; margin: 0; line-height: 1; }
 h2 { font-size: 15px; margin: 0 0 4px; }
 h3 { font-size: 13.5px; margin: 14px 0 4px; }
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; }
 .sub { color: var(--ink-2); font-size: 13px; margin-top: 3px; }
 header .back { margin-left: auto; color: var(--ink); font: 600 14px var(--ui); text-decoration: none; padding: 9px 6px; white-space: nowrap; }
 header button { border: 1px solid var(--line); background: var(--card); color: var(--ink); font: 600 14px var(--ui); padding: 9px 14px; border-radius: 10px; cursor: pointer; }
@@ -190,6 +191,7 @@ details > summary { cursor: pointer; }
     <button role="tab" data-tab="events">Events</button>
     <button role="tab" data-tab="health">Health<span class="badge warn" id="errBadge" hidden></span></button>
     <button role="tab" data-tab="custom">Custom mountains<span class="badge warn" id="cBadge" hidden></span></button>
+    <button role="tab" data-tab="seasons">Seasons</button>
     <button role="tab" data-tab="comments">Comments<span class="badge warn" id="cmBadge" hidden></span></button>
   </nav>
   <div id="out"></div>
@@ -409,6 +411,7 @@ details > summary { cursor: pointer; }
       </div>
       <div class="panel" data-panel="events" id="events"><section class="card"><h2>Events</h2><p class="note">Loading…</p></section></div>
       <div class="panel" data-panel="custom" id="custom"><section class="card"><h2>Custom mountains</h2><p class="note">Loading…</p></section></div>
+      <div class="panel" data-panel="seasons" id="seasons"><section class="card"><h2>Seasons</h2><p class="note">Loading…</p></section></div>
       <div class="panel" data-panel="comments" id="comments"><section class="card"><h2>Comments</h2><p class="note">Loading…</p></section></div>
       <div class="panel" data-panel="health">
         <section class="card" id="errs">${errorsHtml(errs)}</section>
@@ -424,7 +427,7 @@ details > summary { cursor: pointer; }
 
 
   // Tabs: the page shows one area at a time and remembers the last one (or the one in the address, like #feedback).
-  const TABS = ['overview', 'feedback', 'resorts', 'events', 'health', 'custom', 'comments'];
+  const TABS = ['overview', 'feedback', 'resorts', 'events', 'health', 'custom', 'comments', 'seasons'];
   let tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (() => { try { return localStorage.getItem('mm.stats.tab'); } catch (e) { return null; } })();
   if (!TABS.includes(tab)) tab = 'overview';
   function showTab(t) {
@@ -437,6 +440,7 @@ details > summary { cursor: pointer; }
     if (t === 'custom') loadCustom();
     if (t === 'comments') loadComments();
     if (t === 'events') loadEvents();
+    if (t === 'seasons') loadSeasons();
   }
   // Events (supabase/events.sql, 4.36.1): bookings, cancellations and event days the game notes as they happen, and what
   // resorts saved this week hold right now (booked this season, still to come, traditions), which older saves have too.
@@ -513,6 +517,37 @@ details > summary { cursor: pointer; }
   });
   // Comments on resorts and shared mountains (supabase/comments.sql, 4.28): totals, then every reported comment and the
   // newest 200, reported first, each one to take down.
+  // Seasons (supabase/seasons.sql, 4.54): every First Tracks entry, public or not, with who plays it, how far it has
+  // got, what it has built and its score; totals and how many winters entries have finished.
+  async function loadSeasons() {
+    const el = $('seasons'); if (!el) return;
+    const { data, error } = await sb.rpc('admin_seasons', { pid: 'first-tracks' });
+    if (error) { el.innerHTML = `<section class="card"><h2>Seasons</h2><p class="note">${/admin_seasons/.test(error.message) && !/not allowed/.test(error.message) ? 'Not set up yet. Run <b>supabase/seasons.sql</b> in the Supabase SQL Editor.' : `<span class="err">${esc(error.message)}</span>`}</p></section>`; return; }
+    const S = data.season || {}, t = data.totals || {}, list = data.entries || [], n = t.entries || 0;
+    const when = (x) => (x ? new Date(x).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–');
+    const ph = Date.now() < Date.parse(S.opens_at) ? 'Opens' : Date.now() < Date.parse(S.locks_at) ? 'Open · saves count until' : Date.now() < Date.parse(S.closes_at) ? 'Voting until' : 'Results out since';
+    const at = Date.now() < Date.parse(S.opens_at) ? S.opens_at : Date.now() < Date.parse(S.locks_at) ? S.locks_at : S.closes_at;
+    const bar = (rows) => `<div class="bars">${rows.map(([label, k]) => { const w = n ? (k / n) * 100 : 0; return `<div class="bar"><span class="lbl">${esc(label)}</span><span class="track"><span class="fill" style="width:${w}%"></span><span class="val${w > 70 ? ' in' : ''}" style="left:${w > 70 ? 'auto' : `calc(${w}% + 6px)`};${w > 70 ? 'right:8px' : ''}">${num(k)} (${pct(k, n)})</span></span></div>`; }).join('')}</div>`;
+    const wint = t.winters || {}, yrs = t.years || {};
+    const day = (r) => (r.done ? 'Finished' : `Year ${r.y ?? 1}${r.sum ? ' · summer' : r.d != null ? ` · day ${r.d}` : ''}`);
+    const row = (r, i) => `<tr><td class="num">${r.winters ? i + 1 : '–'}</td><td>${r.public ? `<a class="visit" href="./?visit=${encodeURIComponent(r.id)}">${esc(r.name || 'A resort')}</a>` : `${esc(r.name || 'A resort')} <small>private</small>`}</td>
+      <td>${r.guest ? '<small>Guest</small>' : esc(r.player || r.creator || '')}</td><td>${day(r)}${r.run > 1 ? ` <small>restart ${r.run - 1}</small>` : ''}</td>
+      <td class="num">${num(r.score)}<br><small>${(r.years || []).map(num).join(' · ')}</small></td><td class="num">${r.live != null ? num(r.live) : '–'}</td>
+      <td class="num">${num(r.lifts)} / ${num(r.trails)} / ${num(r.buildings)}</td><td class="num">${r.cash != null ? '$' + num(r.cash) : '–'}</td><td class="num">${num(r.guests_total)}</td>
+      <td>${when(r.joined)}</td><td>${r.updated ? ago(r.updated) : '–'}</td><td><small>${esc(r.gv || '')}</small></td><td>${r.pc ? `📷${r.votes ? ` ${num(r.votes)}` : ''}` : ''}</td></tr>`;
+    el.innerHTML = `<dl class="grid">
+        <div class="card tile"><dt>Entries</dt><dd>${num(n)}</dd><small>${num(n - (t.guests || 0))} signed in · ${num(t.guests)} guests · ${num(n - (t.public || 0))} private</small></div>
+        <div class="card tile"><dt>Last 24 hours</dt><dd>${num(t.active_24h)}</dd><small>played · ${num(t.joined_24h)} joined</small></div>
+        <div class="card tile"><dt>Built a lift</dt><dd>${num(t.built)}</dd><small>${pct(t.built, n)} of entries · ${num(t.restarted)} restarted</small></div>
+        <div class="card tile"><dt>People’s Choice</dt><dd>${num(t.gallery)}</dd><small>photos · ${num(t.votes)} votes by ${num(t.voters)} players</small></div>
+      </dl>
+      <section class="card"><h2>${esc(S.name || 'First Tracks')}</h2><p class="note">${esc(ph)} ${esc(when(at))} (your time). ${num(S.years || 3)} winters count.</p>
+        <div class="split"><div><h3>Winters finished</h3>${bar([0, 1, 2, 3].map((k) => [k === 3 ? 'All 3' : `${k}`, wint[k] || 0]))}</div>
+        <div><h3>Year they’re in</h3>${bar(Object.keys(yrs).sort((a, b) => a - b).map((k) => [`Year ${k}`, yrs[k]]))}</div></div></section>
+      <section class="card"><h2>Entries</h2><p class="note">By score, then whoever got there first. Lifts / trails / buildings and cash are from each resort’s last online save. 📷 is a People’s Choice photo, with its votes.</p>
+        ${list.length ? `<div class="scroll"><table class="cohorts"><thead><tr><th class="num">#</th><th>Resort</th><th>Player</th><th>Where</th><th class="num">Score</th><th class="num">This winter</th><th class="num">Built</th><th class="num">Cash</th><th class="num">Guests</th><th>Joined</th><th>Saved</th><th>Version</th><th></th></tr></thead>
+        <tbody>${(() => { let k = 0; return list.map((r) => row(r, r.winters ? k++ : 0)).join(''); })()}</tbody></table></div>` : '<p class="note">No entries yet.</p>'}</section>`;
+  }
   async function loadComments() {
     const { data, error } = await sb.rpc('admin_comments');
     const el = $('comments'); if (!el) return;

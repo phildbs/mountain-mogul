@@ -49,6 +49,11 @@ export default async function({browser,url}) {
     await g.page.waitForFunction(() => window.__dbg('!!visiting'), null, { timeout: 10000 });
     eq(await g.ev(`[MOUNTAIN.id,visiting.name,visiting.show]`),['birch','Rival Peak',true],'from another mountain: the visit, named, show-off');
   }
+  // the owner's stats page: a Seasons tab with every entry
+  await g.page.evaluate(() => { const x = JSON.parse(localStorage.getItem('FAKE_SESSION')); x.user.email = 'phildbs@gmail.com'; localStorage.setItem('FAKE_SESSION', JSON.stringify(x)); }); // the owner
+  await g.page.goto(url + 'stats.html?owner#seasons'); await g.page.waitForSelector('#seasons table', { timeout: 10000 });
+  const st = await g.page.innerText('#seasons');
+  assert(/Entries\s*2/i.test(st) && /Rival Peak/.test(st) && /Winters finished/i.test(st) && /Year they’re in/i.test(st), `the Seasons tab: ${st.slice(0, 300).replace(/\n/g, ' / ')}`);
   eq(g.errors,[],'no errors');
   return 'looked around from the title, visited without money or reports, watched two days';
 }
