@@ -57,9 +57,9 @@ export default async function ({ browser, url }) {
 
   // mid-day reload while a cabin waits at a station: the cabins and the wait come back as they were
   const before = await g.ev(`(() => { const L = liftById(${built.id}); let n = 0; while (!(L.dwell > 60) && n++ < 5000) simStep(1.5);
-    saveNow(); return { phase: L.phase, dwell: Math.round(L.dwell), riders: L.riders.map((r) => r.length) }; })()`);
+    state.speed = 0; saveNow(); return { phase: L.phase, dwell: Math.round(L.dwell), riders: L.riders.map((r) => r.length) }; })()`);
   await g.page.reload(); await g.reloaded();
-  await g.click('#startBtn'); await g.wait(300); await g.ev(`state.speed = 0`);
+  await g.ev(`$('startBtn').click(); state.speed = 0`); // paused in the same moment: a guest boarding the waiting cabin would change the count
   const after = await g.ev(`(() => { const L = world.lifts.find(isTram); return L ? { phase: L.phase, dwell: Math.round(L.dwell), riders: L.riders.map((r) => r.length) } : null; })()`);
   eq([after.phase, after.riders], [before.phase, before.riders], 'a reload keeps the cabins where they were');
   assert(after.dwell > 0 && before.dwell - after.dwell < 60, `and the cabin still waits its time at the station (${before.dwell} → ${after.dwell})`);
