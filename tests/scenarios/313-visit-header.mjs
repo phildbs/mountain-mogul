@@ -1,5 +1,5 @@
 // Visiting on a phone or small tablet held sideways (Phil, Dec 15): the eye button sat on top of the time bar when the
-// time bar drops to its own row. And the season standings name each entry's creator, not only guests.
+// time bar drops to its own row; with no cash box showing, the time bar keeps the top row where it fits. And the season standings name each entry's creator, not only guests.
 import {openGame,eq,assert,SETUPS} from '../harness.mjs';
 const fake=(f)=>`(() => {const d=JSON.parse(localStorage.getItem('FAKE_DB'));(${f})(d);localStorage.setItem('FAKE_DB',JSON.stringify(d));})()`;
 const RIVAL='00000000-0000-4000-8000-000000000002';
@@ -25,9 +25,10 @@ export default async function({browser,url}) {
   await g.page.waitForFunction(() => window.__dbg('!!visiting'), null, { timeout: 10000 });
   const rect=(sel)=>`(() => {const e=document.querySelector(${JSON.stringify(sel)});if(!e||e.hidden||!e.offsetParent)return null;const r=e.getBoundingClientRect();return {l:r.left,r:r.right,t:r.top,b:r.bottom};})()`;
   for (const [w,h] of [[1000,625],[900,420],[1280,800],[820,1180],[390,844],[844,390]]) {
-    await g.page.setViewportSize({width:w,height:h});await g.wait(400);
+    await g.page.setViewportSize({width:w,height:h});await g.wait(400);await g.ev(`fitTopBar()`);
     const fab=await g.ev(rect('#mpFab')), bar=await g.ev(rect('#timebar')), badge=await g.ev(rect('#badge'));
     assert(fab,`the eye shows at ${w}×${h}`);
+    if (w>=1000) assert(bar.t<40,`the time bar keeps the top row while visiting at ${w}×${h} (no cash box to make room for): ${JSON.stringify(bar)}`);
     assert(!overlap(fab,bar),`the eye clears the time bar at ${w}×${h}: ${JSON.stringify({fab,bar})}`);
     assert(!overlap(fab,badge),`the eye clears the name at ${w}×${h}: ${JSON.stringify({fab,badge})}`);
     await g.ev(`mpMenu(true)`);const vb=await g.ev(rect('#visitBar'));
