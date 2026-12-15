@@ -23,6 +23,15 @@ export default async function ({ browser, url }) {
   assert(!s.mid && s.extra < 600, `only the ground near the summit lot is base ground, not the mountain below it (${s.extra} more squares)`);
   assert(s.sc.every(([a, b]) => b > 0.5 && Math.abs(a - b) < 0.01), `the summit lot weighs the same runs as the main lot (${JSON.stringify(s.sc)})`);
 
+  // After a reload too (Phil, Dec 15: Grosser Arber's summit lot stayed empty all day on a visit). The world was laid out
+  // before the save's lots and roads were back, so no lift went up to the lot and it weighed only the lifts near it.
+  await g.ev(`saveNow()`); await g.page.reload(); await g.reloaded();
+  if (await g.ev(`!!$('startBtn').offsetParent`)) await g.click('#startBtn');
+  const r = await g.ev(`({ lots: parks().length, bases: baseCount(), carUp: world.lifts[0].carUp, sc: lotScores(2) })`);
+  eq([r.lots, r.bases, r.carUp], [2, 2, 1], 'after a reload the double still tops out at the summit lot');
+  assert(Math.abs(r.sc[0] - r.sc[1]) < 0.01, `and the summit lot still weighs the same as the main lot (${r.sc})`);
+  await g.ev(SETUPS.midwinter);
+
   await g.ev(`openDay()`);
   const d = await g.ev(`(() => {
     let n = 0, early = null; const lotOf = new Map(), first = new Map(), rodeUp = new Set(), ot = thought;
