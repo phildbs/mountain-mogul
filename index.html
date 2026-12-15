@@ -24746,7 +24746,7 @@ const ptsWord = (n) => `${(n || 0).toLocaleString('en-US')} ${Math.abs(n) === 1 
 const cmpTotal = (c = state.cmp) => (c && c.years ? c.years.reduce((a, y) => a + y.score, 0) : 0);
 const cmpDone = (c = state.cmp) => !!(c && SEASONS[c.id] && c.years && c.years.length >= SEASONS[c.id].years);
 // (null once this winter is recorded: from the winter report to summer it counted twice, outside audit Dec 15)
-const cmpLive = () => (cmpOn() && !cmpDone() && !state.summer && state.seasonStats && state.seasonStats.days && !(state.cmp.years || []).some((y) => y.y === state.season) ? winterScore(state.seasonStats) : null); // this winter so far
+const cmpLive = () => (cmpOn() && !cmpDone() && !state.summer && state.seasonStats && state.seasonStats.days && !(state.cmp.years || []).some((y) => y.y === state.season) ? winterScore({ ...state.seasonStats, profit: state.seasonStats.profit - pendingCosts() }) : null); // this winter so far, closed nights' costs in
 // At the end of a winter that is one of the season's years: its score, kept with the resort.
 function cmpWinter(st) {
   const c = state.cmp, S = cmpDef(); if (!S || visiting || practice || !st) return;
@@ -25874,8 +25874,16 @@ function seasonOver() {
   if (state.seasonStats && state.seasonStats.shut) return true;
   return springOld() ? avgBase() < SPRING_MIN_BASE : !springLoop();
 }
+// Overhead, snowmaking, loan interest and land rent are paid each night but reported with the next open day.
+const pendingCosts = () => (state.ohAcc || 0) + (state.smAcc || 0) + (state.intAcc || 0) + (state.leaseAcc || 0);
+function clearPending() { state.ohAcc = state.smAcc = state.intAcc = state.leaseAcc = 0; state.smNights = 0; }
 function endSeason() {
   state.phase = 'season';
+  // Nights since the last open day are this winter's costs: settled now, before the winter is scored, so they never
+  // slip into summer or the next winter, and a winter never opened counts its costs too (outside audit, Dec 15).
+  const st = state.seasonStats || (state.seasonStats = newSeasonStats()), left = Math.round(pendingCosts());
+  if (left) { st.expenses += left; st.profit -= left; st.closedCosts = left; }
+  clearPending();
   recordSeason(state.seasonStats);
   state.seasonStats.goals = checkGoals('season', state.seasonStats).map((G) => G.title);
   scnCheck(true);
@@ -26825,6 +26833,7 @@ function showSeasonReport() {
       <span>Revenue</span><span>${money(s.revenue)}</span>
       <span>Expenses</span><span>${money(s.expenses)}</span>
       ${s.interest ? `<span>Loan interest</span><span>${money(s.interest)}</span>` : ''}
+      ${s.closedCosts ? `<span>Of the expenses, closed days at the end</span><span>${money(s.closedCosts)}</span>` : ''}
       <span>Days open</span><span>${s.days}${s.bonus ? ` (${s.bonus} spring bonus)` : ''}</span>
       <span>Snowfall</span><span>${inch(s.snowfall)}</span>
       ${s.best ? `<span>Best day</span><span>${dateLabel(s.best.day)} · ${signedMoney(s.best.profit)}</span>` : ''}
@@ -28711,10 +28720,14 @@ function newSeason() {
   state.grads = (state.grads || 0) / 2; // last season's learners mostly come back, but the effect fades without more lessons
   const summerInterest = chargeInterest(OFFSEASON_DAYS);
   const sum = state.sum, summerCosts = Math.max(0, Math.round(dailyOverhead() * OFFSEASON_DAYS * OFFSEASON_RATE) - Math.round((sum && sum.paid) || 0)); // less what the summer days already paid
+  // Upkeep from closed summer days after the last open one, still waiting for a day report: summer's, so it is
+  // cleared here and never lands on the first winter day (skipping summer and playing it out cost the same winter).
+  const unbilled = Math.max(0, Math.round(pendingCosts() - summerInterest));
+  clearPending();
   state.sum = null;
   state.cash -= summerCosts;
-  const withSummer = sum && !visiting ? recordSummer(sum.stats.profit - summerCosts, sum.stats.days) : 0;
-  if (sum && sum.stats.days && !visiting) showSummerReport(sum, summerCosts + summerInterest, withSummer); // a look back before winter
+  const withSummer = sum && !visiting ? recordSummer(sum.stats.profit - summerCosts - unbilled, sum.stats.days) : 0;
+  if (sum && sum.stats.days && !visiting) showSummerReport(sum, summerCosts + summerInterest + unbilled, withSummer); // a look back before winter
   coverOverdraft(); updateCash(false);
   state.season++; state.summer = false; state.day = PRESEASON_DAY; state.phase = 'closed';
   const o = state.ops; if (o && o.springShut) { if (o.plans && o.plans.quiet) o.plans.quiet.hours = o.springShut; delete o.springShut; } // weekends only was for last spring
@@ -34278,6 +34291,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.62.0', date: 'Dec 15, 2026', title: 'Every cost in its own winter', items: [
+    'Overnight costs (staff, snowmaking, loan interest, land rent) show up with your next open day. Any still waiting when the winter ends now count in that winter, and its report shows them. Before, they slipped into the summer or the next winter.',
+    'First Tracks: every cost of a winter counts in its score, closed days included, so a winter you never open counts as a loss. Summer costs never count, whether you play the summer or skip it. Year 1 scores already finished stay as they are: the few costs they missed (a night or two) counted in Year 2 instead.',
+    'Fixed: after a summer played day by day, the upkeep of the last closed summer days was charged to the first open day of the next winter. Skipping the summer and playing it through now start the winter the same.',
+    'First Tracks: when the season locks, the standings switch to the final places straight away, even before they reload.',
+    'Phones: a long resort name gives way so the What next? bulb never covers your cash.',
+  ] },
   { v: '4.61.1', date: 'Dec 15, 2026', small: true, title: 'Lots up the mountain after a reload', items: [
     'Fixed: after loading a resort, or visiting one, a parking lot up the mountain was left almost empty all day. The lifts up to it only counted once something on the mountain changed.',
     'Fixed: when a lift on the way up to a lot stopped (wind, or switched off), guests heading for their cars rode the lift below it over and over. Now they get a ride back to their car instead.',
@@ -36429,7 +36449,16 @@ function freshCard() {
    The season's rules and numbers are in SEASONS and cmpSummary; supabase/seasons.sql keeps saves to the deadline and
    works out the standings. Plan: SEASONS_PLAN.md. */
 let seasonInfo = false;
-const STAND = { id: null, at: 0, rows: null, busy: false, err: false };
+// The rows remember the season's phase they were ordered in. When it moves on (the lock, the close), they're put in the
+// new order straight away, from the server's own ranks, and fetched again: a list cached across the lock showed places
+// so far as final ones, "#2 of 1" (outside audit, Dec 15).
+const STAND = { id: null, at: 0, raw: null, ph: null, busy: false, err: false,
+  get rows() {
+    const S = SEASONS[this.id];
+    if (this.raw && S && this.ph !== seasonPhase(S)) { this.ph = seasonPhase(S); this.raw = standOrder(this.raw, this.id); this.at = 0; setTimeout(() => loadStandings(true, this.id), 0); }
+    return this.raw;
+  },
+  set rows(v) { this.raw = v; this.ph = v && SEASONS[this.id] ? seasonPhase(SEASONS[this.id]) : null; } };
 const whenLocal = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 function leftWords(ms) {
   const h = Math.max(0, Math.round(ms / 3600000));
@@ -36455,7 +36484,7 @@ const standLive = (id = STAND.id) => { const S = SEASONS[id]; return !!S && seas
 const liveOf = (r) => (r.done || r.live == null || (Array.isArray(r.years) && r.y != null && r.years.length >= r.y) ? null : r.live);
 const soFar = (r) => (r.score || 0) + (liveOf(r) ?? 0);
 function standOrder(rows, id) {
-  if (!standLive(id)) { for (const r of rows) r.pr = r.rank; return rows; }
+  if (!standLive(id)) { for (const r of rows) r.pr = r.rank; return [...rows].sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9)); }
   const o = [...rows].sort((a, b) => soFar(b) - soFar(a) || (a.rank ?? 1e9) - (b.rank ?? 1e9) || (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
   o.forEach((r, i) => { r.pr = i + 1; });
   return o;
@@ -36515,9 +36544,9 @@ function restartSeason() {
 function seasonRules(S) {
   return `<ul class="cmp-rules">
     <li>Everyone starts on ${esc(MOUNTAINS[S.mt] ? MOUNTAINS[S.mt].name : 'the same mountain')} with the same money and reputation, and gets the same weather, the same daily swing in crowds and the same summer weather on the same year and date. How many guests come is up to you: prices, open terrain, reputation and what you build.</li>
-    <li>A winter’s score is its profit in thousands, times a happiness factor from your guests’ average satisfaction (each guest counts once, so busy days count more): ×0.6 at 40 or less, ×1 at 65, ×1.3 at 85 or more. A loss counts in full.</li>
+    <li>A winter’s score is its profit in thousands, times a happiness factor from your guests’ average satisfaction (each guest counts once, so busy days count more): ×0.6 at 40 or less, ×1 at 65, ×1.3 at 85 or more. A loss counts in full, and so does every cost of the winter, closed days included.</li>
     <li>Your score is your first ${S.years} winters added up. Later winters don’t count, but you can keep building for People’s Choice.</li>
-    <li>Summers don’t score, but their money carries into the next winter. You can play them or skip them.</li>
+    <li>Summers don’t score and their costs never count in a winter, but their money carries into the next winter. You can play them or skip them.</li>
     <li>Only progress saved online before ${esc(whenLocal(S.locks))} counts. Ties go to whoever got there first.</li>
     <li>Restart any time before then: you start again from Year 1 and lose everything, including your score.</li>
     <li>To place, a resort must be public and finish at least one winter.</li>
@@ -36530,7 +36559,7 @@ function seasonPanel() {
   if (!STAND.rows || Date.now() - STAND.at > 60000) setTimeout(() => loadStandings(false, state.cmp.id), 0);
   const ph = seasonPhase(S), c = state.cmp, live = cmpLive(), sl = activeSlot(), m = sl && (CLOUD.own || []).find((x) => x.id === sl.id);
   const yrs = (c.years || []).map((y) => `<tr><td>Year ${y.y}</td><td>${signedMoney(y.profit)}</td><td>${y.sat} · ×${happyF(y.sat).toFixed(2)}</td><td><b>${ptsWord(y.score)}</b></td></tr>`).join('')
-    + (live != null ? `<tr class="so-far"><td>Year ${state.season} so far</td><td>${signedMoney(Math.round(state.seasonStats.profit))}</td><td>${Math.round(avgSat(state.seasonStats))} · ×${happyF(avgSat(state.seasonStats)).toFixed(2)}</td><td>${ptsWord(live)}</td></tr>` : '');
+    + (live != null ? `<tr class="so-far"><td>Year ${state.season} so far</td><td>${signedMoney(Math.round(state.seasonStats.profit - pendingCosts()))}</td><td>${Math.round(avgSat(state.seasonStats))} · ×${happyF(avgSat(state.seasonStats)).toFixed(2)}</td><td>${ptsWord(live)}</td></tr>` : '');
   const when = ph === 'open' ? `Saves count until <b>${esc(whenLocal(S.locks))}</b> (${leftWords(Date.parse(S.locks) - Date.now())} left).` : ph === 'soon' ? `Opens ${esc(whenLocal(S.opens))}.` : 'The season has closed. Your resort as it was at the cutoff is the one that counts.';
   const saved = visiting ? '' : SEASON_TRY ? 'Preview: this resort stays on this device.' : !CLOUD.uid ? 'Not saved online yet.'
     : pendingFor(sl) ? '<b class="cmp-warn">Your latest changes haven’t saved online yet.</b>' : m ? `Last saved online ${ago(m.updatedAt)}.` : 'Not saved online yet: it saves after the next day.';
@@ -37443,11 +37472,24 @@ function widestBar() {
 function phoneBar() {
   const body = document.body, t = $('timebar').getBoundingClientRect(), on = innerWidth <= 640 && t.height > 0;
   body.classList.toggle('ph-bar', on);
-  if (!on) { body.style.removeProperty('--tbB'); return; }
+  if (!on) { body.style.removeProperty('--tbB'); return fitName(); }
   const b = Math.round($('timebar').getBoundingClientRect().bottom); // measured again: ph-bar moves it
   if (body.style.getPropertyValue('--tbB') !== `${b}px`) body.style.setProperty('--tbB', `${b}px`);
+  fitName();
 }
 if (window.ResizeObserver) new ResizeObserver(() => phoneBar()).observe($('timebar'));
+// The name gives way so the What next? bulb beside it never covers the cash: a long name with a big balance overlapped it
+// by 15 to 25 px on phones (outside audit, Dec 15). Measured, since the cash's width changes with the money.
+function fitName() {
+  const n = $('resortName'), b = $('badge').getBoundingClientRect(), t = $('tipsBtn').getBoundingClientRect(), c = $('cashBox').getBoundingClientRect();
+  if (!t.width || !c.width || t.top >= b.bottom || t.bottom <= c.top || c.bottom <= t.top) { if (n.style.maxWidth) n.style.maxWidth = ''; return; } // not side by side
+  const over = t.right + 8 - c.left, w = n.getBoundingClientRect().width;
+  if (over > 0) n.style.maxWidth = `${Math.max(40, Math.floor(w - over))}px`;
+  else if (n.style.maxWidth && n.scrollWidth > w && over < -12) { n.style.maxWidth = ''; fitName(); } // room again (less money, a shorter name)
+}
+if (window.ResizeObserver) new ResizeObserver(() => fitName()).observe($('cashBox'));
+new MutationObserver(() => { $('resortName').style.maxWidth = ''; fitName(); }).observe($('resortName'), { childList: true, characterData: true, subtree: true });
+addEventListener('resize', () => { $('resortName').style.maxWidth = ''; fitName(); });
 function fitsWithRoom(r, bar = $('timebar')) {
   const b = $('badge').getBoundingClientRect(), t = bar.getBoundingClientRect(), k = $('cashBox').getBoundingClientRect();
   const right = k.width ? k.left : innerWidth - 2; // visiting hides the cash box: the screen's edge is the limit (Phil, Dec 15)
