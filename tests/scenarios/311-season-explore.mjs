@@ -33,7 +33,7 @@ export default async function({browser,url}) {
   const bd=await g.ev(`(()=>{const c=$('cmBoard').querySelector('.cmp-sec');return {sec:!!c,first:$('cmBoard').firstElementChild===c,rows:c?c.querySelectorAll('.cmp-stand li').length:0,visit:c?c.querySelectorAll('[data-action=cmpVisit]').length:0,rival:c&&/Rival Peak/.test(c.textContent),ranked:ranked('guests').some((m)=>m.name==='Rival Peak'||m.cmp)};})()`);
   eq([bd.sec,bd.first,bd.rows,bd.visit,bd.rival,bd.ranked],[true,true,2,1,true,false],`Leaderboards: season standings first, apart from the boards (${JSON.stringify(bd)})`);
   // places so far: the winter in progress counts, the rival first
-  const pl=await g.ev(`[...$('cmBoard').querySelectorAll('.cmp-sec .cmp-stand li')].map((li)=>[li.querySelector('.rk').textContent,li.querySelector('.nm').firstChild.textContent,li.querySelector('b').textContent])`);
+  const pl=await g.ev(`[...$('cmBoard').querySelectorAll('.cmp-sec .cmp-stand li')].map((li)=>[li.querySelector('.rk').textContent,li.querySelector('.nm').firstChild.textContent.trim(),li.querySelector('b').textContent])`);
   eq(pl.map((r)=>r[0]+' '+r[1]),['1 Rival Peak','2 '+await g.ev(`state.resortName`)],'ordered by points so far');
   assert(pl[0][2]==='5,000 pointsso far','the points so far, marked so: '+pl[0][2]);
   assert(/#2 so far of 2/.test(await g.ev(`seasonCard()`)),'the title card shows your place so far');
