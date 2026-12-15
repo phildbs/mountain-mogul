@@ -37,6 +37,10 @@ export default async function({browser,url}) {
   eq(pl.map((r)=>r[0]+' '+r[1]),['1 Rival Peak','2 '+await g.ev(`state.resortName`)],'ordered by points so far');
   assert(pl[0][2]==='5,000 pointsso far','the points so far, marked so: '+pl[0][2]);
   assert(/#2 so far of 2/.test(await g.ev(`seasonCard()`)),'the title card shows your place so far');
+  // a finished winter counts once (outside audit, Dec 15): between the winter report and summer, a summary saved by 4.61.0
+  // carried it in the finished winters and as the winter in progress; the reader drops the live part, and the game stops sending it
+  eq(await g.ev(`[soFar({score:123,live:123,y:1,years:[123]}),soFar({score:123,live:40,y:2,years:[123]}),soFar({score:0,live:40,y:1,years:[]}),soFar({score:5,live:9})]`),[123,163,40,14],'a winter already finished counts once; one in progress counts');
+  eq(await g.ev(`(()=>{const c=state.cmp,was=c.years;c.years=[...(was||[]),{y:state.season,score:1}];const v=cmpLive();c.years=was;return v;})()`),null,'once this winter is recorded, it is no longer the winter in progress');
   // once the season closes, only finished winters count: no places yet
   const locks=await g.ev(`SEASONS[SEASON_NOW].locks`);
   await g.ev(`(async()=>{SEASONS[SEASON_NOW].locks=new Date(Date.now()-1000).toISOString();await loadStandings(true);refreshCommunity();})()`);

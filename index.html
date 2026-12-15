@@ -24745,7 +24745,8 @@ function winterScore(st) { const p = (st && st.profit) || 0; return Math.round((
 const ptsWord = (n) => `${(n || 0).toLocaleString('en-US')} ${Math.abs(n) === 1 ? 'point' : 'points'}`;
 const cmpTotal = (c = state.cmp) => (c && c.years ? c.years.reduce((a, y) => a + y.score, 0) : 0);
 const cmpDone = (c = state.cmp) => !!(c && SEASONS[c.id] && c.years && c.years.length >= SEASONS[c.id].years);
-const cmpLive = () => (cmpOn() && !cmpDone() && !state.summer && state.seasonStats && state.seasonStats.days ? winterScore(state.seasonStats) : null); // this winter so far
+// (null once this winter is recorded: from the winter report to summer it counted twice, outside audit Dec 15)
+const cmpLive = () => (cmpOn() && !cmpDone() && !state.summer && state.seasonStats && state.seasonStats.days && !(state.cmp.years || []).some((y) => y.y === state.season) ? winterScore(state.seasonStats) : null); // this winter so far
 // At the end of a winter that is one of the season's years: its score, kept with the resort.
 function cmpWinter(st) {
   const c = state.cmp, S = cmpDef(); if (!S || visiting || practice || !st) return;
@@ -32674,7 +32675,7 @@ function seasonShelf() {
   if (!list.length) return null;
   const ph = seasonPhase(S);
   return ['season', `${S.name} season`, `${ph === 'open' ? 'The season running now' : 'This season’s entries'}: everyone on ${esc(MOUNTAINS[S.mt] ? MOUNTAINS[S.mt].name : 'one mountain')} with the same weather. Ranked by season points.${ph === 'open' ? ` ${SOFAR_NOTE}` : ''}`,
-    list, (m) => { const r = m.cmpRow; return standLive() ? `#${r.pr} so far · ${ptsWord(soFar(r))}${r.live != null && !r.done ? ` (this winter ${ptsWord(r.live)})` : ''}` : r.rank != null ? `#${r.rank} · ${ptsWord(r.score)}` : 'no finished winter'; }, true];
+    list, (m) => { const r = m.cmpRow; return standLive() ? `#${r.pr} so far · ${ptsWord(soFar(r))}${liveOf(r) != null ? ` (this winter ${ptsWord(r.live)})` : ''}` : r.rank != null ? `#${r.rank} · ${ptsWord(r.score)}` : 'no finished winter'; }, true];
 }
 // The season's standings above the ordinary boards: the top five and you, with See all.
 function seasonBoardHtml() {
@@ -34281,6 +34282,7 @@ const CHANGES = [
     'Fixed: after loading a resort, or visiting one, a parking lot up the mountain was left almost empty all day. The lifts up to it only counted once something on the mountain changed.',
     'Fixed: when a lift on the way up to a lot stopped (wind, or switched off), guests heading for their cars rode the lift below it over and over. Now they get a ride back to their car instead.',
     'A lot up the mountain takes no cars on a day when no running lift serves it, so nobody parks where they can’t ski.',
+    'Fixed: First Tracks places so far counted a finished winter twice between its winter report and the summer. Final standings were never affected.',
   ] },
   { v: '4.61.0', date: 'Dec 15, 2026', title: 'Two lifts up to the car', items: [
     'A parking lot by the top of an upper lift now works too. Guests who park there ski off from it, and at the end of the day ride the lifts back up to their cars, gliding over or skiing down a trail from one lift to the next, as many lifts as it takes.',
@@ -36448,7 +36450,10 @@ async function loadStandings(force, id = SEASON_NOW) {
    winters count for the real standings (r.rank, from season_standings), which take over once the season closes. A winter
    in progress can lose points, so a place so far can drop. */
 const standLive = (id = STAND.id) => { const S = SEASONS[id]; return !!S && seasonPhase(S) === 'open'; };
-const soFar = (r) => (r.score || 0) + (r.done || r.live == null ? 0 : r.live);
+// The winter in progress, unless it's already among the finished ones (a summary saved by 4.61.0 or before, between the
+// winter report and summer, carried it in both).
+const liveOf = (r) => (r.done || r.live == null || (Array.isArray(r.years) && r.y != null && r.years.length >= r.y) ? null : r.live);
+const soFar = (r) => (r.score || 0) + (liveOf(r) ?? 0);
 function standOrder(rows, id) {
   if (!standLive(id)) { for (const r of rows) r.pr = r.rank; return rows; }
   const o = [...rows].sort((a, b) => soFar(b) - soFar(a) || (a.rank ?? 1e9) - (b.rank ?? 1e9) || (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
@@ -36459,7 +36464,7 @@ function standOrder(rows, id) {
 const placeWord = (r) => (!r || r.pr == null ? '' : standLive() ? `#${r.pr} so far of ${(STAND.rows || []).length}` : `#${r.pr} of ${rankedN()}`);
 const SOFAR_NOTE = 'Places so far include the winter in progress. Only finished winters count for the final standings.';
 const myStand = () => (STAND.rows || []).find((r) => r.owner === CLOUD.uid);
-const standRow = (r) => { const lv = standLive(); return `<li class="${r.owner === CLOUD.uid ? 'me' : ''}"><span class="rk"${r.pr == null ? ' title="A place comes with the first finished winter"' : lv ? ' title="Place so far, with the winter in progress"' : ''}>${r.pr == null ? '–' : r.pr}</span><span class="nm">${esc(r.name)}${r.guest ? ' <i class="g">Guest</i>' : r.summary && r.summary.creator ? ` <i class="g">by ${esc(r.summary.creator)}</i>` : ''}<small>${r.done ? 'Finished' : `Year ${r.y}${r.d != null && !r.sum ? ` · ${esc(dateLabel(r.d).replace(/^\w+, /, ''))}` : r.sum ? ' · summer' : ''}`}${r.live != null && !r.done ? ` · this winter ${ptsWord(r.live)}` : ''}${lv && r.score ? ` · finished winters ${ptsWord(r.score)}` : ''}</small></span><b>${ptsWord(lv ? soFar(r) : r.score)}${lv ? '<small class="sofar">so far</small>' : ''}</b>${r.owner === CLOUD.uid ? '' : `<button class="link" data-action="cmpVisit" data-v="${r.id}">Visit</button>`}</li>`; };
+const standRow = (r) => { const lv = standLive(); return `<li class="${r.owner === CLOUD.uid ? 'me' : ''}"><span class="rk"${r.pr == null ? ' title="A place comes with the first finished winter"' : lv ? ' title="Place so far, with the winter in progress"' : ''}>${r.pr == null ? '–' : r.pr}</span><span class="nm">${esc(r.name)}${r.guest ? ' <i class="g">Guest</i>' : r.summary && r.summary.creator ? ` <i class="g">by ${esc(r.summary.creator)}</i>` : ''}<small>${r.done ? 'Finished' : `Year ${r.y}${r.d != null && !r.sum ? ` · ${esc(dateLabel(r.d).replace(/^\w+, /, ''))}` : r.sum ? ' · summer' : ''}`}${liveOf(r) != null ? ` · this winter ${ptsWord(r.live)}` : ''}${lv && r.score ? ` · finished winters ${ptsWord(r.score)}` : ''}</small></span><b>${ptsWord(lv ? soFar(r) : r.score)}${lv ? '<small class="sofar">so far</small>' : ''}</b>${r.owner === CLOUD.uid ? '' : `<button class="link" data-action="cmpVisit" data-v="${r.id}">Visit</button>`}</li>`; };
 const rankedN = () => (STAND.rows || []).filter((r) => r.rank != null).length; // a place comes with the first finished winter
 function visitEntry(id) {
   const r = (STAND.rows || []).find((x) => x.id === id); if (!r) return;
