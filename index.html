@@ -32760,6 +32760,10 @@ function standingHtml() {
   if (visiting || practice || !slots.active || (CLOUD.ready && !CLOUD.boardLoaded)) return ''; // not until the board is here
   if ((activeSlot() || {}).season) return ''; // a season resort's place is in the season's standings
   const mine = boardOf(MOUNTAIN.id);
+  if (!BOARD_MTS().includes(mine)) { // a season's own mountain: a copied entry plays on, but off the everyday boards (no chip to turn on)
+    const S = Object.values(SEASONS).find((x) => x.mt === mine);
+    return `<div class="standing"><b>Not on the everyday leaderboards</b><span>${esc(MOUNTAIN.name)} is ${S ? `${esc(S.name)}’s mountain` : 'a season mountain'}, so resorts on it aren’t ranked here. Season entries have their own standings.</span></div>`;
+  }
   if (!boardMts().has(mine)) return `<div class="standing"><b>${esc(state.resortName)} is filtered out</b><span>Turn on ${esc(MOUNTAINS[mine] ? MOUNTAINS[mine].name : 'Custom')} above to see where you stand.</span></div>`;
   const B = BOARDS[CLOUD.board] || BOARDS.guests, r = ranked(CLOUD.board), i = r.findIndex((m) => m.me);
   if (i < 0) return `<div class="standing"><b>Not ranked yet</b><span>Open for a day to put ${esc(state.resortName)} on the board.</span></div>`;
@@ -34328,6 +34332,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.63.1', date: 'Dec 15, 2026', title: 'First Tracks fixes', small: true, items: [
+    'Fixed: Take it out could say your People’s Choice photo was out of the gallery while it was still there. It now checks with the gallery, and says so if it couldn’t, or if you’re offline.',
+    'Fixed: on the results, Season winners could stay on Loading… after the standings arrived. It now says when no one finished a winter, or when the standings couldn’t load.',
+    'Results: every gallery card shows its votes, even without a creator name.',
+    'A photo of a private resort stays private: only you can see it until your resort is public.',
+    'A Birch Hollow resort copied out of First Tracks says it isn’t on the everyday leaderboards, instead of pointing to a filter that doesn’t exist.',
+  ] },
   { v: '4.63.0', date: 'Dec 15, 2026', title: 'The player’s guide, easier to find', items: [
     'The title screen has a Player’s guide card again: your first day step by step, plus tips and shortcuts. Don’t need it? Hide it in the menu’s Settings, and the guide stays linked at the bottom of the title screen.',
     'The menu has a Player’s guide link too, so you can look something up during a game. It opens in a new tab and your game keeps running.',
@@ -36514,6 +36525,7 @@ async function loadStandings(force, id = SEASON_NOW) {
   if (state.started && selected && selected.kind === 'manage' && selected.obj === 'season') renderSheet();
   if (!state.started) renderSlots();
   if (!$('community').hidden) refreshCommunity();
+  if (!$('galBox').hidden) renderGallery(); // the results' Season winners wait for these (they said Loading… until reopened)
 }
 /* Places so far (Phil, Dec 15: "see the … pending points … the ranking when exploring"). While the season is open, every
    list orders entries by finished winters plus the winter in progress (soFar), as places "so far" (r.pr). Only finished
@@ -36754,12 +36766,18 @@ async function pcSend(sl) {
   loadGallery(true, sl.season);
   return null;
 }
+// Taking your photo out asks the database whenever you're online, whatever the gallery list on this device says, and
+// checks it's gone: a cached list without your row said "out" while the photo stayed in (outside audit, Dec 15).
 async function pcWithdraw() {
   const sl = activeSlot(); if (!sl || !sl.season) return;
-  if (!SEASON_TRY && CLOUD.ready && (GAL.rows || []).some((r) => r.id === sl.id)) {
-    const { error } = await CLOUD.sb.from('season_gallery').delete().eq('mountain_id', sl.id).then((r) => r, (e) => ({ error: e }));
+  if (pcSend.busy) { toast('Your photo is still going in. Try again in a moment.', true); return; }
+  const sent = !!(sl.pc ? sl.pc.sent : pcMine(sl)) || (GAL.rows || []).some((r) => r.id === sl.id);
+  if (!SEASON_TRY && CLOUD.ready && CLOUD.uid) {
+    const q = (x) => x.then((r) => r, (e) => ({ error: e }));
+    let { error } = await q(CLOUD.sb.from('season_gallery').delete().eq('mountain_id', sl.id));
+    if (!error) { const r = await q(CLOUD.sb.from('season_gallery').select('mountain_id').eq('mountain_id', sl.id)); error = r.error || ((r.data || []).length ? { message: 'still there' } : null); }
     if (error) { toast(/season_locked/.test(String(error.message)) ? 'The gallery has closed: entries stay in until the results.' : 'Your photo couldn’t be taken out just now. Try again in a moment.', true); return; }
-  }
+  } else if (!SEASON_TRY && sent) { toast('You’re offline, so your photo can’t be taken out of the gallery yet. Try again once you’re back online.', true); return; }
   delete sl.pc; writeSlots(); GAL.photos.delete(sl.id);
   if (GAL.rows) GAL.rows = GAL.rows.filter((r) => r.id !== sl.id);
   toast('Your photo is out of the gallery.');
@@ -36801,7 +36819,8 @@ function renderGallery() {
   if (over) {
     const pc = rows.filter((r) => r.place && r.place <= 3 && r.votes > 0), st = (STAND.rows || []).filter((r) => r.rank != null && r.rank <= 3);
     const li = (me, k, name, by, what) => `<li class="${me ? 'me' : ''}">${medal(k)} ${esc(name)}${by ? ` <small>by ${esc(by)}</small>` : ''} <small>· ${what}</small></li>`;
-    podium = `<div class="gal-podium"><div><div class="field-label">Season winners</div>${st.length ? `<ol>${st.map((r) => li(r.owner === CLOUD.uid, r.rank, r.name, r.guest ? 'Guest' : r.summary && r.summary.creator, ptsWord(r.score))).join('')}</ol>` : '<p class="help">Loading…</p>'}</div>
+    podium = `<div class="gal-podium"><div><div class="field-label">Season winners</div>${st.length ? `<ol>${st.map((r) => li(r.owner === CLOUD.uid, r.rank, r.name, r.guest ? 'Guest' : r.summary && r.summary.creator, ptsWord(r.score))).join('')}</ol>`
+      : `<p class="help">${STAND.id !== SEASON_NOW || !STAND.rows ? (STAND.err ? 'The standings couldn’t load. Try again in a moment.' : 'Loading…') : 'No one finished a winter this season.'}</p>`}</div>
       <div><div class="field-label">People’s Choice</div>${pc.length ? `<ol>${pc.map((r) => li(r.mine, r.place, r.name, r.creator, `${r.votes} ${r.votes === 1 ? 'vote' : 'votes'}`)).join('')}</ol>` : '<p class="help">No votes this time.</p>'}</div></div>`;
   }
   const card = (r) => {
@@ -36809,7 +36828,7 @@ function renderGallery() {
     const vote = r.mine ? '<small>Your photo</small>' : canVote ? `<button class="${r.voted ? 'btn' : 'btn secondary'}" data-gal="vote" data-id="${r.id}" ${!r.voted && left <= 0 ? 'disabled title="You’ve used your three votes"' : ''}>${r.voted ? '✓ Voted' : 'Vote'}</button>` : '';
     const visit = r.preview ? '' : `<button class="link" data-gal="visit" data-id="${r.id}">Visit</button>`;
     return `<article class="gal-card${r.voted ? ' voted' : ''}"><div class="pic"><img data-gal="${r.id}" alt="${esc(r.name || 'A resort')}"${pic ? ` src="${pic}"` : ''} width="720" height="450" loading="lazy">${over && r.place && r.votes ? medal(r.place) : ''}</div>
-      <div class="gb"><b>${esc(r.name || 'A resort')}</b>${over && r.creator ? `<small>by ${esc(r.creator)} · ${r.votes} ${r.votes === 1 ? 'vote' : 'votes'}</small>` : ''}${r.note ? `<p>“${esc(r.note)}”</p>` : ''}
+      <div class="gb"><b>${esc(r.name || 'A resort')}</b>${over ? `<small>${r.creator ? `by ${esc(r.creator)} · ` : ''}${r.votes} ${r.votes === 1 ? 'vote' : 'votes'}</small>` : ''}${r.note ? `<p>“${esc(r.note)}”</p>` : ''}
       <div class="row">${vote}${visit}</div></div></article>`;
   };
   $('galBody').innerHTML = `<p class="gal-head">${head}</p>${podium}`

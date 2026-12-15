@@ -166,7 +166,8 @@ create table if not exists public.season_gallery (
 create index if not exists season_gallery_season on public.season_gallery (season);
 alter table public.season_gallery enable row level security;
 drop policy if exists "read gallery" on public.season_gallery;
-create policy "read gallery" on public.season_gallery for select using (true);
+create policy "read gallery" on public.season_gallery for select using ( -- your own, or a public resort's (4.63.1)
+  auth.uid() = owner or exists (select 1 from public.mountains m where m.id = season_gallery.mountain_id and m.public));
 drop policy if exists "write own gallery" on public.season_gallery;
 create policy "write own gallery" on public.season_gallery for insert with check (auth.uid() = owner);
 drop policy if exists "update own gallery" on public.season_gallery;

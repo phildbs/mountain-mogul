@@ -275,7 +275,9 @@ function query(table) {
       if (table === 'season_gallery') { // People's Choice photos, as supabase/seasons.sql checks them
         const g = d.gallery || (d.gallery = []);
         if (q.op === 'select') {
-          let rows = g; for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c]));
+          // as supabase/season-gallery-private.sql: your own photo, or a public resort's
+          let rows = g.filter((r) => r.owner === me || (d.rows.find((m) => m.id === r.mountain_id) || {}).public);
+          for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c]));
           const cols = q.cols.split(',').map((c) => c.trim());
           return { data: rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c]]))), error: null };
         }

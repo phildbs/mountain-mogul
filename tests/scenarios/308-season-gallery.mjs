@@ -49,6 +49,24 @@ export default async function({browser,url}) {
   eq(await g.ev(`!!activeSlot().pc`),false,'taken out');
   await g.ev(`(async () => {pcStart();await pcTake();})()`);
   await g.page.waitForFunction(() => (JSON.parse(localStorage.getItem('FAKE_DB')).gallery || []).some((r) => r.owner === 'me1'), null, { timeout: 15000 });
+  // 4.63.1 (outside audit): an empty gallery list on this device still takes it out; offline or still going in, it stays and says so
+  const inDb=()=>g.ev(`(JSON.parse(localStorage.getItem('FAKE_DB')).gallery||[]).some((r)=>r.owner==='me1')`);
+  await g.ev(`(async () => {GAL.rows=[];await pcWithdraw();})()`);
+  eq([await inDb(),await g.ev(`!!activeSlot().pc`)],[false,false],'an empty list on this device: taken out of the gallery all the same');
+  await g.ev(`(async () => {pcStart();await pcTake();})()`);eq(await inDb(),true,'back in');
+  const toasts=()=>g.ev(`[...document.querySelectorAll('.toast')].map((t)=>t.textContent).join(' | ')`);
+  await g.ev(`(async () => {const r=CLOUD.ready;CLOUD.ready=false;await pcWithdraw();CLOUD.ready=r;})()`);
+  eq([await inDb(),await g.ev(`!!activeSlot().pc`)],[true,true],'offline: the photo stays, here and in the gallery');
+  assert(/offline/.test(await toasts()),`and it says why (${await toasts()})`);
+  await g.ev(`(async () => {pcSend.busy=true;await pcWithdraw();pcSend.busy=false;})()`);
+  eq([await inDb(),await g.ev(`!!activeSlot().pc`)],[true,true],'still going in: it waits');
+  // a private resort's photo: only its owner can read it
+  const rv='00000000-0000-4000-8000-000000000002';
+  const peek=()=>g.ev(`(async () => (await CLOUD.sb.from('season_gallery').select('mountain_id,note').eq('mountain_id','${rv}')).data.length)()`);
+  eq(await peek(),1,'a public resort’s photo can be read');
+  await g.ev(fake(`(d)=>{d.rows.find((r)=>r.id==='${rv}').public=false;}`));eq(await peek(),0,'made private: its photo and note can’t');
+  await g.ev(fake(`(d)=>{d.rows.find((r)=>r.id==='${rv}').public=true;}`));
+  eq(await g.ev(`(async () => (await CLOUD.sb.from('season_gallery').select('mountain_id').eq('mountain_id','${sid}')).data.length)()`),1,'your own you can always read');
   await g.ev(`(async () => {select(null);saveNow();CLOUD.lastUp=0;await cloudSave(true);})()`);
   // voting: the card says so, three votes, not your own
   await g.ev(times(-1000,864e5));
@@ -71,7 +89,8 @@ export default async function({browser,url}) {
   // the gallery is frozen while voting
   eq(await g.ev(`(async () => {const r=await CLOUD.sb.from('season_gallery').delete().eq('mountain_id','${sid}');return r.error&&r.error.message;})()`),'season_locked','no taking it out while voting');
   // other voters (the fake database's own rows), then the results
-  await g.ev(fake(`(d)=>{for(const u of ['x1','x2','x3'])d.votes.push({season:'first-tracks',voter:u,mountain_id:'${sid}'});d.votes.push({season:'first-tracks',voter:'x1',mountain_id:'${ids[1]}'});}`));
+  await g.ev(fake(`(d)=>{for(const u of ['x1','x2','x3'])d.votes.push({season:'first-tracks',voter:u,mountain_id:'${sid}'});d.votes.push({season:'first-tracks',voter:'x1',mountain_id:'${ids[1]}'});
+    d.votes.push({season:'first-tracks',voter:'x2',mountain_id:'${ids[2]}'});d.rows.find((r)=>r.id==='${ids[2]}').summary.creator='';}`)); // Rival 4: two votes (yours and x2's), no creator name
   await g.ev(`closeGallery()`);
   await g.ev(times(-864e5,-1000));
   await g.page.reload();await g.reloaded();
@@ -83,7 +102,19 @@ export default async function({browser,url}) {
   assert(/Player 3/.test(res.txt)&&/3 votes/.test(res.txt),'places, votes and creators once it\'s over');
   assert(/Rival 5/.test(res.txt.split('People’s Choice')[0]),'the season winners');
   eq(res.first,await g.ev(`state.resortName`),'your resort came first');
+  eq(await g.ev(`[...$('galBody').querySelectorAll('.gal-card')].find((c)=>/Rival 4/.test(c.textContent)).querySelector('small').textContent`),'2 votes','a card without a creator name still shows its votes (4.63.1)');
+  // 4.63.1: Season winners fill in when the standings arrive after the gallery, without reopening; no finishers and a failed load say so
   await g.ev(`closeGallery()`);
+  await g.ev(`(() => {const rpc=CLOUD.sb.rpc.bind(CLOUD.sb);window.__rpc=rpc;CLOUD.sb.rpc=(f,a)=>f==='season_standings'?new Promise((ok)=>setTimeout(()=>ok(rpc(f,a)),900)):rpc(f,a);STAND.raw=null;STAND.id=null;STAND.at=0;openGallery();})()`);
+  await g.page.waitForFunction(() => /Rival 5/.test(document.getElementById('galBody').textContent) && document.querySelectorAll('#galBody .gal-card').length === 5, null, { timeout: 5000 });
+  assert(/Loading/.test(await g.ev(`$('galBody').querySelector('.gal-podium').textContent`)),'the gallery first, the winners still loading');
+  await g.page.waitForFunction(() => !/Loading/.test(document.querySelector('.gal-podium').textContent), null, { timeout: 5000 });
+  assert(/Rival 5/.test(await g.ev(`$('galBody').querySelector('.gal-podium > div').textContent`)),'then the winners, in the open dialog');
+  await g.ev(`(async () => {CLOUD.sb.rpc=(f,a)=>f==='season_standings'?Promise.resolve({data:null,error:{message:'down'}}):window.__rpc(f,a);STAND.raw=null;STAND.id=null;STAND.at=0;await loadStandings(true);})()`);
+  assert(/couldn’t load/.test(await g.ev(`$('galBody').querySelector('.gal-podium > div').textContent`)),'a failed load says so');
+  await g.ev(`(() => {CLOUD.sb.rpc=window.__rpc;STAND.rows=[];STAND.id=SEASON_NOW;renderGallery();})()`);
+  assert(/No one finished/.test(await g.ev(`$('galBody').querySelector('.gal-podium > div').textContent`)),'no finishers says so');
+  await g.ev(`(async () => {await loadStandings(true);closeGallery();})()`);
   // copy it into an ordinary slot and keep building
   await g.ev(`playSlot('${sid}')`);await g.wait(400);
   const before=await g.ev(`({used:usedSlots(),lifts:world.lifts.length,cash:state.cash})`);
@@ -93,6 +124,10 @@ export default async function({browser,url}) {
   const cp=await g.ev(`({id:slots.active,cmp:state.cmp,season:activeSlot().season,used:usedSlots(),lifts:world.lifts.length,cash:state.cash,word:SZN(),still:!!slotById('${sid}')})`);
   assert(cp.id!==sid,'a new slot');eq([cp.cmp,cp.season||null,cp.word],[null,null,'Season'],'an ordinary resort');
   eq([cp.used,cp.lifts,cp.cash,cp.still],[before.used+1,before.lifts,before.cash,true],'everything built comes along, and the entry stays');
+  // 4.63.1: the copy is on Birch Hollow, which has no chip on the everyday boards: it says so instead of pointing to one
+  await g.ev(`(() => {CLOUD.boardLoaded=true;})()`);
+  const sh=await g.ev(`standingHtml()`);
+  assert(/Not on the everyday leaderboards/.test(sh)&&/First Tracks/.test(sh)&&!/Turn on/.test(sh),`the copy's standing explains (${sh})`);
   eq(g.errors,[],'no errors');
   return 'framed, withdrawn, voted three times, results with places, copied out';
 }
