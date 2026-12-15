@@ -13976,7 +13976,7 @@ function canLoadNow(L) {
   if (state.phase !== 'open' || !L.open || L.windHold) return false;
   if (isVillage(L)) return state.time < apresEnd() + 30; // the village gondola runs until après is over, so everyone gets back to their car
   if (state.time < closeTime()) return true;
-  if (L.ups && state.time < apresEnd() + 30 && upCars(L)) return true; // guests parked up top ride back to their cars, like the village gondola
+  if (state.time < apresEnd() + 30 && (ensureUps(), L.ups) && upCars(L)) return true; // guests parked up top ride back to their cars, like the village gondola
   // Night hours apply to every ski lift, including mid-mountain connections.
   if (nightEnd()) return nightNow() && liftLit(L);
   return !L.fromBase; // daytime-only upper lifts can still bring stranded guests out
@@ -14611,6 +14611,7 @@ function upHome(g, L) {
 // from where they stand up to base k, a lot up the mountain.
 function carBase(g) { const c = !g.bus && !g.hotel && cars.find((c) => c.id === g.car); return c ? baseOfLot(stalls[c.stall].lot || 0) : -1; }
 function liftUp(g, k) {
+  ensureUps();
   const zg = baseOf(g); let best = null, bd = Infinity;
   for (const L of world.lifts) { const n = L.ups && L.ups[k]; if (!n || !L.fromBase || !canLoad(L) || baseOf(L.a) !== zg) continue; const d = n * 1000 + distXZ(L.a, g); if (d < bd) { bd = d; best = L; } } // fewest rides, then nearest
   return best;
@@ -14863,9 +14864,20 @@ function skiHomeSets() {
 // The ways up to each lot up the mountain: for each base k that a lift tops out at (L.carUp), how many rides each lift
 // is from the lot (L.ups[k], 1 for the lift up to it), going on by gliding over to another lift or down a trail that
 // leads to one; and the trails on the way. A lot two lifts up gets its guests home by both.
-let upRouteSets = new Map();
+// Only running lifts count (not Off in the day's plan, not on wind hold): worked out again as soon as one stops or starts,
+// so nobody heads up a way that's broken. With the upper lift on hold, leaving guests rode the lower one round and round
+// (outside audit, Dec 15); now they take the ride back to their car once (stranded).
+let upRouteSets = new Map(), upSig = '', upAt = -1, upRev = -1;
+function ensureUps() {
+  if (upAt === state.time && upRev === netRev) return;
+  upAt = state.time; upRev = netRev;
+  let sig = ''; for (const L of world.lifts) sig += L.open && !L.windHold ? '1' : '0';
+  if (sig !== upSig) upRoutes();
+}
 function upRoutes() {
-  const lifts = world.lifts.filter((L) => !isVillage(L)), hubs = world.areas.filter(isHub);
+  let sig = ''; for (const L of world.lifts) sig += L.open && !L.windHold ? '1' : '0';
+  upSig = sig;
+  const lifts = world.lifts.filter((L) => !isVillage(L) && L.open && !L.windHold), hubs = world.areas.filter(isHub);
   upRouteSets = new Map();
   for (const L of world.lifts) L.ups = undefined;
   for (const k of new Set(lifts.map((L) => L.carUp).filter((k) => k != null))) {
@@ -15012,7 +15024,7 @@ function baseDecision(g, skipHub = false) {
   goQueue(g, best, g.onSkis ? 'glide' : 'walk');
 }
 function topDecision(g, L, skipVisit, skipHub = false) {
-  if (g.leaving && L.ups && upHome(g, L)) return true; // on the way up to the car
+  if (g.leaving && (ensureUps(), L.ups) && upHome(g, L)) return true; // on the way up to the car
   if (L.hubTop && !skipHub) { hubDecision(g, L.hubTop, skipVisit); return true; }
   updateLeaving(g);
   if (g.leaving && !L.skiHome && downLift(L) && !(L.ups && L.ups[carBase(g)])) return goDown(g, L);
@@ -15258,6 +15270,13 @@ function lotScores(ab) {
       // time it ran: guests drift toward the popular lifts.
       let sc = 0.01;
       const k = baseCount() > 1 ? baseOfLot(lot) : 0;
+      // A lot up the mountain with no running lift to ski off from, or no way back up to it, takes no cars: with its only
+      // lift Off in the plan every guest parked there got a refund (outside audit, Dec 15).
+      if (k && world.lifts.some((L) => L.carUp === k)) {
+        ensureUps();
+        const off = world.lifts.some((L) => L.open && !L.windHold && L.departing.some(runnable) && (L.carUp === k || (L.fromBase && baseOf(L.a) === k)));
+        if (!off || !world.lifts.some((L) => L.fromBase && L.ups && L.ups[k])) return -1;
+      }
       for (const L of world.lifts) {
         // (a lot up the mountain by a lift's top: its guests ski off down that lift's runs)
         if (!L.open || L.windHold || !L.reachable || (distXZ(L.a, c) > 48 && !(k && L.carUp === k)) || isVillage(L)) continue;
@@ -22942,7 +22961,7 @@ function condoEvening(repDay) {
 }
 // Heading home to a slopeside condo: on the way down, ride a lift whose trails pass the door; with no way, walk.
 function homeBound(g) {
-  if (!g.hotel && g.leaving && upRouteSets.size) return upRouteSets.get(carBase(g)) || null; // parked up the mountain: the trails on the way up
+  if (!g.hotel && g.leaving && (ensureUps(), upRouteSets.size)) return upRouteSets.get(carBase(g)) || null; // parked up the mountain: the trails on the way up
   if (!g.hotel || !(g.leaving || g.nap)) return null;
   const C = bldById(g.hotel);
   return C && C.type === 'condo' && C.slope && C.home ? C : null;
@@ -34260,6 +34279,8 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 const CHANGES = [
   { v: '4.61.1', date: 'Dec 15, 2026', small: true, title: 'Lots up the mountain after a reload', items: [
     'Fixed: after loading a resort, or visiting one, a parking lot up the mountain was left almost empty all day. The lifts up to it only counted once something on the mountain changed.',
+    'Fixed: when a lift on the way up to a lot stopped (wind, or switched off), guests heading for their cars rode the lift below it over and over. Now they get a ride back to their car instead.',
+    'A lot up the mountain takes no cars on a day when no running lift serves it, so nobody parks where they can’t ski.',
   ] },
   { v: '4.61.0', date: 'Dec 15, 2026', title: 'Two lifts up to the car', items: [
     'A parking lot by the top of an upper lift now works too. Guests who park there ski off from it, and at the end of the day ride the lifts back up to their cars, gliding over or skiing down a trail from one lift to the next, as many lifts as it takes.',

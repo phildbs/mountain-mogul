@@ -87,5 +87,27 @@ export default async function ({ browser, url }) {
   assert(e.up > 60 && e.rodeUp > e.up * 0.8, `guests parked two lifts up ride back up to their cars (${e.rodeUp} of ${e.up})`);
   assert(e.rides[1] > 100, `the upper lift is ridden (${e.rides})`);
   eq([e.stranded, e.left], [0, 0], 'nobody stranded two lifts up, everyone home');
+
+  // The upper lift stops at noon (outside audit, Dec 15: leaving guests rode the lower lift up to six times, finding the
+  // way on broken each time). Now the way up is worked out again with it stopped: they take the ride back to their car once.
+  const w = await h.ev(`(() => {
+    nextDay(); openDay(); const L = liftById(${u.ids[0]}), M = liftById(${u.ids[1]});
+    const lotOf = (q) => { const c = cars.find((c) => c.id === q.car); return c ? stalls[c.stall].lot : -1; };
+    const rides = new Map(), ob = boardLine; let n = 0, stopped = false;
+    boardLine = (q, X, U) => { if (q.leaving && X === L && lotOf(q) === 1) rides.set(q.id, (rides.get(q.id) || 0) + 1); return ob(q, X, U); };
+    while (state.phase === 'open' && n < 90000) { simStep(1.5); n++; if (!stopped && state.time >= 720) { M.open = false; stopped = true; } }
+    boardLine = ob; M.open = true;
+    return { most: Math.max(0, ...rides.values()), riders: rides.size, left: guests.filter((q) => !q.gone && q.st !== 'incar').length, phase: state.phase };
+  })()`);
+  assert(w.most <= 1, `nobody rides the lower lift round and round while the upper one is stopped (most rides by one guest: ${w.most}, ${w.riders} guests)`);
+  eq(w.left, 0, 'everyone gets back to their car with the upper lift stopped');
+
+  // The upper lift Off in the day's plan: the summit lot takes no cars, rather than guests who can't ski from it.
+  const o = await h.ev(`(() => {
+    nextDay(); for (const P of Object.values(opsState().plans)) P.lifts[${u.ids[1]}] = 'off'; openDay();
+    let n = 0, peak = 0; while (state.phase === 'open' && n < 90000) { simStep(1.5); n++; if (n % 20 === 0) peak = Math.max(peak, stalls.filter((x) => x.lot === 1 && x.car).length); }
+    return { peak, off: liftById(${u.ids[1]}).planOff, guests: state.lastReport.guests };
+  })()`);
+  eq(o.peak, 0, `with the upper lift Off for the day, nobody parks at the summit lot (${o.guests} guests came)`);
   eq(h.errors, [], 'no page errors, two lifts up');
 }
