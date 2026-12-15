@@ -36,6 +36,13 @@ export default async function({browser,url}) {
   await g.click('#tbGo');eq(await g.ev(`state.phase`),'open','Watch a day opens it');
   await g.ev(SETUPS.finishDay);await g.wait(200);
   eq(await g.ev(`[state.phase,getComputedStyle($('report')).display]`),['report','none'],'the day ends without a report');
+  eq(await g.ev(`getComputedStyle($('tbGo')).display!=='none'`),true,'Watch a day stays once the day is over (it hid on a visit: Phil, Dec 15)');
+  // on a phone: no dock to build with, and the time bar sits on the top row beside the name
+  await g.page.setViewportSize({width:412,height:915});
+  await g.page.waitForFunction(() => window.__dbg(`(()=>{const b=$('badge').getBoundingClientRect(),t=$('timebar').getBoundingClientRect();return t.left>b.right&&t.top<b.bottom&&$('mpFab').getBoundingClientRect().top>=t.bottom;})()`), null, { timeout: 5000 });
+  const ph=await g.ev(`(()=>{const b=$('badge').getBoundingClientRect(),t=$('timebar').getBoundingClientRect(),e=$('mpFab').getBoundingClientRect();return {dock:getComputedStyle($('dock')).display,inside:t.right<=innerWidth,eye:e.top>=t.bottom,go:getComputedStyle($('tbGo')).display!=='none'};})()`);
+  eq(ph,{dock:'none',inside:true,eye:true,go:true},'a phone visit: no dock, the time bar beside the name and on screen, the eye below it');
+  await g.page.setViewportSize({width:1280,height:900});
   const d0=await g.ev(`state.day`);
   await g.click('#tbGo');eq(await g.ev(`[state.phase,state.day]`),['open',d0+1],'Watch a day again plays the next day');
   // home again: an ordinary title, nothing of theirs kept
