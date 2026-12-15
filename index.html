@@ -1178,6 +1178,7 @@ body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, 
 .cmp-stand { list-style: none; margin: 4px 0 10px; padding: 0; font-size: 13.5px; }
 .cmp-stand li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .cmp-stand li.me { background: var(--accent-soft); } .cmp-stand li.gap { display: block; text-align: center; color: var(--ink-2); border: 0; }
+.cmp-stand b .sofar { display: block; font-weight: 400; font-size: 11px; color: var(--ink-2); text-align: right; }
 .cmp-stand .rk { font-weight: 700; text-align: right; } .cmp-stand .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .cmp-stand .nm small { display: block; color: var(--ink-2); font-size: 11.5px; } .cmp-stand .nm .g { font-style: normal; color: var(--ink-2); font-size: 11.5px; }
 .cmp-how { margin: 6px 0 10px; } .cmp-how summary { cursor: pointer; font-weight: 600; } .cmp-restart .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .cmp-warn { color: #b3261e; }
@@ -32503,8 +32504,8 @@ function seasonShelf() {
   const S = SEASONS[SEASON_NOW], list = STAND.rows.filter((r) => r.owner !== CLOUD.uid).map(seasonCardOf);
   if (!list.length) return null;
   const ph = seasonPhase(S);
-  return ['season', `${S.name} season`, `${ph === 'open' ? 'The season running now' : 'This season’s entries'}: everyone on ${esc(MOUNTAINS[S.mt] ? MOUNTAINS[S.mt].name : 'one mountain')} with the same weather. Ranked by season points.`,
-    list, (m) => (m.cmpRow.rank != null ? `#${m.cmpRow.rank} · ${ptsWord(m.cmpRow.score)}` : 'no finished winter yet'), true];
+  return ['season', `${S.name} season`, `${ph === 'open' ? 'The season running now' : 'This season’s entries'}: everyone on ${esc(MOUNTAINS[S.mt] ? MOUNTAINS[S.mt].name : 'one mountain')} with the same weather. Ranked by season points.${ph === 'open' ? ` ${SOFAR_NOTE}` : ''}`,
+    list, (m) => { const r = m.cmpRow; return standLive() ? `#${r.pr} so far · ${ptsWord(soFar(r))}${r.live != null && !r.done ? ` (this winter ${ptsWord(r.live)})` : ''}` : r.rank != null ? `#${r.rank} · ${ptsWord(r.score)}` : 'no finished winter'; }, true];
 }
 // The season's standings above the ordinary boards: the top five and you, with See all.
 function seasonBoardHtml() {
@@ -32515,7 +32516,7 @@ function seasonBoardHtml() {
   const top = CLOUD.cmpAll ? rows : rows.slice(0, 5), me = myStand(), mine = me && !top.includes(me) ? `<li class="gap">…</li>${standRow(me)}` : '';
   const when = ph === 'open' ? `Saves count until ${esc(whenLocal(S.locks))}.` : ph === 'voting' ? 'The season has closed: these are the final standings.' : 'Final standings.';
   return `<section class="cmp-sec"><div class="shelf-head"><h4><span class="sc-badge cmp">Season</span> ${esc(S.name)}</h4>${rows.length > 5 ? `<button class="seeall" data-action="cmpAll">${CLOUD.cmpAll ? 'Show fewer' : `See all ${rows.length}`}</button>` : ''}</div>
-    <p class="help">A season of its own on ${esc(MOUNTAINS[S.mt] ? MOUNTAINS[S.mt].name : 'one mountain')}, ranked by season points (profit and happy guests over ${S.years} winters). ${when}</p>
+    <p class="help">A season of its own on ${esc(MOUNTAINS[S.mt] ? MOUNTAINS[S.mt].name : 'one mountain')}, ranked by season points (profit and happy guests over ${S.years} winters). ${when}${ph === 'open' ? ` ${SOFAR_NOTE}` : ''}</p>
     <ol class="cmp-stand">${top.map(standRow).join('')}${mine}</ol></section>`;
 }
 function browseHtml() {
@@ -34076,6 +34077,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.57.0', date: 'Dec 15, 2026', title: 'First Tracks places so far', items: [
+    'While First Tracks is open, the standings, Explore and your season card rank entries by their points so far, including the winter in progress, so you can see who’s ahead before anyone finishes a winter.',
+    'Only finished winters count for the final standings. A winter in progress can still lose points, so places so far can move both ways.',
+  ] },
   { v: '4.56.0', date: 'Dec 15, 2026', title: 'First Tracks in Explore, and naming your resort', items: [
     'First Tracks entries now have a section of their own in Explore resorts and Leaderboards, kept apart from everyday resorts. Explore shows them as photo cards, and Leaderboards shows the season’s standings. Tap Visit to look around any of them.',
     'Renaming your resort is easier: tap its name at the top left and type a new one at the top of the menu, or roll the dice for an idea.',
@@ -36189,13 +36194,28 @@ async function loadStandings(force, id = SEASON_NOW) {
   STAND.busy = true;
   const { data, error } = await CLOUD.sb.rpc('season_standings', { pid: id }).then((r) => r, (e) => ({ error: e }));
   STAND.busy = false;
-  Object.assign(STAND, { id, at: Date.now(), err: !!error, rows: error ? STAND.rows : (data || []) });
+  Object.assign(STAND, { id, at: Date.now(), err: !!error, rows: error ? STAND.rows : standOrder(data || [], id) });
   if (state.started && selected && selected.kind === 'manage' && selected.obj === 'season') renderSheet();
   if (!state.started) renderSlots();
   if (!$('community').hidden) refreshCommunity();
 }
+/* Places so far (Phil, Dec 15: "see the … pending points … the ranking when exploring"). While the season is open, every
+   list orders entries by finished winters plus the winter in progress (soFar), as places "so far" (r.pr). Only finished
+   winters count for the real standings (r.rank, from season_standings), which take over once the season closes. A winter
+   in progress can lose points, so a place so far can drop. */
+const standLive = (id = STAND.id) => { const S = SEASONS[id]; return !!S && seasonPhase(S) === 'open'; };
+const soFar = (r) => (r.score || 0) + (r.done || r.live == null ? 0 : r.live);
+function standOrder(rows, id) {
+  if (!standLive(id)) { for (const r of rows) r.pr = r.rank; return rows; }
+  const o = [...rows].sort((a, b) => soFar(b) - soFar(a) || (a.rank ?? 1e9) - (b.rank ?? 1e9) || (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
+  o.forEach((r, i) => { r.pr = i + 1; });
+  return o;
+}
+// "#3 so far of 12" while open, "#3 of 10" after (or '' with no place).
+const placeWord = (r) => (!r || r.pr == null ? '' : standLive() ? `#${r.pr} so far of ${(STAND.rows || []).length}` : `#${r.pr} of ${rankedN()}`);
+const SOFAR_NOTE = 'Places so far include the winter in progress. Only finished winters count for the final standings.';
 const myStand = () => (STAND.rows || []).find((r) => r.owner === CLOUD.uid);
-const standRow = (r) => `<li class="${r.owner === CLOUD.uid ? 'me' : ''}"><span class="rk"${r.rank == null ? ' title="A place comes with the first finished winter"' : ''}>${r.rank == null ? '–' : r.rank}</span><span class="nm">${esc(r.name)}${r.guest ? ' <i class="g">Guest</i>' : ''}<small>${r.done ? 'Finished' : `Year ${r.y}${r.d != null && !r.sum ? ` · ${esc(dateLabel(r.d).replace(/^\w+, /, ''))}` : r.sum ? ' · summer' : ''}`}${r.live != null ? ` · this winter ${ptsWord(r.live)}` : ''}</small></span><b>${ptsWord(r.score)}</b>${r.owner === CLOUD.uid ? '' : `<button class="link" data-action="cmpVisit" data-v="${r.id}">Visit</button>`}</li>`;
+const standRow = (r) => { const lv = standLive(); return `<li class="${r.owner === CLOUD.uid ? 'me' : ''}"><span class="rk"${r.pr == null ? ' title="A place comes with the first finished winter"' : lv ? ' title="Place so far, with the winter in progress"' : ''}>${r.pr == null ? '–' : r.pr}</span><span class="nm">${esc(r.name)}${r.guest ? ' <i class="g">Guest</i>' : ''}<small>${r.done ? 'Finished' : `Year ${r.y}${r.d != null && !r.sum ? ` · ${esc(dateLabel(r.d).replace(/^\w+, /, ''))}` : r.sum ? ' · summer' : ''}`}${r.live != null && !r.done ? ` · this winter ${ptsWord(r.live)}` : ''}${lv && r.score ? ` · finished winters ${ptsWord(r.score)}` : ''}</small></span><b>${ptsWord(lv ? soFar(r) : r.score)}${lv ? '<small class="sofar">so far</small>' : ''}</b>${r.owner === CLOUD.uid ? '' : `<button class="link" data-action="cmpVisit" data-v="${r.id}">Visit</button>`}</li>`; };
 const rankedN = () => (STAND.rows || []).filter((r) => r.rank != null).length; // a place comes with the first finished winter
 function visitEntry(id) {
   const r = (STAND.rows || []).find((x) => x.id === id); if (!r) return;
@@ -36268,12 +36288,12 @@ function seasonPanel() {
   const top = rows.slice(0, 10), mine = me && !top.includes(me) ? [me] : [];
   const row = standRow;
   const stand = STAND.err ? '<p class="help">The standings couldn’t load. Try again in a moment.</p>' : !STAND.rows ? '<p class="help">Loading the standings…</p>'
-    : rows.length ? `<ol class="cmp-stand">${top.map(row).join('')}${mine.length ? '<li class="gap">…</li>' + mine.map(row).join('') : ''}</ol>` : '<p class="help">No one has saved online yet. Be the first.</p>';
+    : rows.length ? `<ol class="cmp-stand">${top.map(row).join('')}${mine.length ? '<li class="gap">…</li>' + mine.map(row).join('') : ''}</ol>${standLive() ? `<p class="help">${SOFAR_NOTE}</p>` : ''}` : '<p class="help">No one has saved online yet. Be the first.</p>';
   const restart = visiting || ph !== 'open' ? '' : sheetConfirm ? `<div class="cmp-restart"><p class="help">Start ${esc(state.resortName)} over from Year 1? Everything you’ve built and earned goes, and so does your score. This can’t be undone.</p>
       <div class="row"><button class="btn danger" data-action="cmpYes">Restart from Year 1</button><button class="btn secondary" data-action="cmpNo">Keep playing</button></div></div>`
     : `<button class="btn secondary" data-action="cmpRestart" ${state.phase === 'open' ? 'disabled title="Restart once the day is over"' : ''}>Restart from Year 1</button>`;
   return `<p class="help">${cmpDone() ? `All ${S.years} winters are in.` : `Year ${Math.min(state.season, S.years)} of ${S.years}.`} ${when}</p>
-    <div class="cmp-score"><span>${visiting ? 'Score' : 'Your score'}</span><b>${ptsWord(cmpTotal())}</b>${me && me.rank != null ? `<span>#${me.rank} of ${rankedN()}</span>` : ''}</div>
+    <div class="cmp-score"><span>${visiting ? 'Score' : 'Your score'}</span><b>${ptsWord(cmpTotal())}</b>${placeWord(me) ? `<span>${placeWord(me)}</span>` : ''}</div>
     ${showoff() ? '' : yrs ? `<table class="cmp-years"><thead><tr><th></th><th>Profit</th><th>Happiness</th><th>Score</th></tr></thead><tbody>${yrs}</tbody></table>` : '<p class="help">Your first winter’s score comes in when it ends. Until then, the standings show this winter so far.</p>'}
     ${saved ? `<p class="help">${saved}</p>` : ''}
     <div class="field-label">Standings <button class="link" data-action="cmpStand">Refresh</button></div>${stand}
@@ -36542,7 +36562,7 @@ function openLook() {
   $('cmpLookTitle').textContent = `Look around ${S.name}`;
   if (!STAND.rows && !openLook.asked) { openLook.asked = true; loadStandings(true).then(() => { if (!$('cmpLook').hidden) openLook(); }); }
   const rows = STAND.rows || [];
-  $('cmpLookBody').innerHTML = !STAND.rows && STAND.busy ? '<p class="help">Loading the entries…</p>' : `<p class="help">Visit any entry to see the mountain and watch a day of guests. Prices, money and reports stay private.</p>
+  $('cmpLookBody').innerHTML = !STAND.rows && STAND.busy ? '<p class="help">Loading the entries…</p>' : `<p class="help">Visit any entry to see the mountain and watch a day of guests. Prices, money and reports stay private.${standLive() ? ` ${SOFAR_NOTE}` : ''}</p>
     ${rows.length ? `<ol class="cmp-stand">${rows.map(standRow).join('')}</ol>` : '<p class="help">No one has saved online yet.</p>'}`;
   $('cmpLook').hidden = false;
 }
@@ -36563,7 +36583,7 @@ function seasonCard() {
   if (CLOUD.ready && (!STAND.rows || Date.now() - STAND.at > 60000)) setTimeout(() => loadStandings(false), 0);
   const me = myStand(), n = rankedN();
   const when = ph === 'soon' ? `Opens ${esc(whenLocal(S.opens))}` : ph === 'open' ? `${leftWords(Date.parse(S.locks) - Date.now())} left<span class="cmp-long"> · closes ${esc(whenLocal(S.locks))}</span>` : ph === 'voting' ? `Closed · voting until ${esc(whenLocal(S.closes))}` : 'Closed · results are in';
-  const mineLine = e ? `<p class="cmp-mine"><b>${esc((r && r.name) || 'Your resort')}</b> · ${c ? (c.done ? `${ptsWord(c.score)} · finished` : `Year ${Math.min(c.y, S.years)} of ${S.years} · ${ptsWord(c.score)}`) : 'Year 1'}${me && me.rank != null ? ` · #${me.rank} of ${n}` : ''}${ph === 'voting' || ph === 'over' ? ' · <button class="link" data-slot="seasonJoin">Open</button>' : ''}</p>` : '';
+  const mineLine = e ? `<p class="cmp-mine"><b>${esc((r && r.name) || 'Your resort')}</b> · ${c ? (c.done ? `${ptsWord(c.score)} · finished` : `Year ${Math.min(c.y, S.years)} of ${S.years} · ${ptsWord(c.score)}`) : 'Year 1'}${placeWord(me) ? ` · ${placeWord(me)}` : ''}${ph === 'voting' || ph === 'over' ? ' · <button class="link" data-slot="seasonJoin">Open</button>' : ''}</p>` : '';
   const btn = ph === 'voting' ? `<button class="btn" data-slot="galOpen">Vote<span class="cmp-long"> for People’s Choice</span></button>`
     : ph === 'over' ? `<button class="btn" data-slot="galOpen">See the results</button>`
     : e ? `<button class="btn" data-slot="seasonJoin">Continue</button>` : `<button class="btn" data-slot="seasonJoin"${ph === 'soon' ? ` disabled title="Opens ${esc(whenLocal(S.opens))}"` : ''}>Enter<span class="cmp-long"> ${esc(S.name)}</span></button>`;

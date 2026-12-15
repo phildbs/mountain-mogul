@@ -15,13 +15,15 @@ export default async function({browser,url}) {
   await g.ev(`(() => {for(let k=0;k<NV*NV;k++)NS[k]=50;refreshSnowState(todayWx());openDay();state.speed=0;})()`);await g.ev(SETUPS.finishDay);await g.ev(`nextDay()`);
   await g.ev(`(async () => {saveNow();CLOUD.lastUp=0;await cloudSave(true);})()`);
   const sid=await g.ev(`slots.active`);
-  await g.ev(fake(`(d)=>{const me=d.rows.find((r)=>r.id===${JSON.stringify(sid)});d.rows.push({...JSON.parse(JSON.stringify(me)),id:'${RIVAL}',owner:'u2',summary:{...me.summary,name:'Rival Peak',creator:'Player 2'}});}`));
+  await g.ev(fake(`(d)=>{const me=d.rows.find((r)=>r.id===${JSON.stringify(sid)});d.rows.push({...JSON.parse(JSON.stringify(me)),id:'${RIVAL}',owner:'u2',summary:{...me.summary,name:'Rival Peak',creator:'Player 2',cmp:{...me.summary.cmp,live:5000}}});}`));
   await g.ev(`showTitle()`);await g.ev(`setBoardMt('');setBrowseMt('')`);
   // Explore: the season's shelf first, the rival on it, not on the ordinary shelves
   await g.ev(`openCommunity('browse')`);await g.ev(`(async()=>{CLOUD.boardAt=0;await loadBoard(true);await loadStandings(true);refreshCommunity();})()`);
   const br=await g.ev(`(()=>{const s=[...$('cmBrowseTab').querySelectorAll('section.shelf')];return {first:s[0]&&s[0].classList.contains('cmp-sec'),head:s[0]&&s[0].querySelector('h4').textContent,cards:s[0]?s[0].querySelectorAll('.bcard').length:0,rival:s[0]&&/Rival Peak/.test(s[0].textContent),rank:s[0]&&s[0].querySelector('.bc-stats').textContent,likes:s[0]?s[0].querySelectorAll('.bc-like').length:-1,elsewhere:s.slice(1).some((x)=>/Rival Peak/.test(x.textContent))};})()`);
   eq([br.first,br.cards,br.rival,br.likes,br.elsewhere],[true,1,true,0,false],`Explore: a season shelf first, the rival only there (${JSON.stringify(br)})`);
   assert(/First Tracks/.test(br.head),`the shelf is named: ${br.head}`);
+  assert(/#1 so far · 5,000 points \(this winter 5,000 points\)$/.test(br.rank),`the card shows its place so far and points: ${br.rank}`);
+  assert(/Places so far include the winter in progress/.test(await g.ev(`$('cmBrowseTab').querySelector('.cmp-sec').textContent`)),'the shelf says what so far means');
   // one mountain chosen: no season shelf
   await g.ev(`setBrowseMt('juniper');refreshCommunity()`);
   eq(await g.ev(`$('cmBrowseTab').querySelectorAll('.cmp-sec').length`),0,'no season shelf with one mountain chosen');
@@ -30,6 +32,17 @@ export default async function({browser,url}) {
   await g.ev(`cmTab('board');refreshCommunity()`);
   const bd=await g.ev(`(()=>{const c=$('cmBoard').querySelector('.cmp-sec');return {sec:!!c,first:$('cmBoard').firstElementChild===c,rows:c?c.querySelectorAll('.cmp-stand li').length:0,visit:c?c.querySelectorAll('[data-action=cmpVisit]').length:0,rival:c&&/Rival Peak/.test(c.textContent),ranked:ranked('guests').some((m)=>m.name==='Rival Peak'||m.cmp)};})()`);
   eq([bd.sec,bd.first,bd.rows,bd.visit,bd.rival,bd.ranked],[true,true,2,1,true,false],`Leaderboards: season standings first, apart from the boards (${JSON.stringify(bd)})`);
+  // places so far: the winter in progress counts, the rival first
+  const pl=await g.ev(`[...$('cmBoard').querySelectorAll('.cmp-sec .cmp-stand li')].map((li)=>[li.querySelector('.rk').textContent,li.querySelector('.nm').firstChild.textContent,li.querySelector('b').textContent])`);
+  eq(pl.map((r)=>r[0]+' '+r[1]),['1 Rival Peak','2 '+await g.ev(`state.resortName`)],'ordered by points so far');
+  assert(pl[0][2]==='5,000 pointsso far','the points so far, marked so: '+pl[0][2]);
+  assert(/#2 so far of 2/.test(await g.ev(`seasonCard()`)),'the title card shows your place so far');
+  // once the season closes, only finished winters count: no places yet
+  const locks=await g.ev(`SEASONS[SEASON_NOW].locks`);
+  await g.ev(`(async()=>{SEASONS[SEASON_NOW].locks=new Date(Date.now()-1000).toISOString();await loadStandings(true);refreshCommunity();})()`);
+  const cl=await g.ev(`[...$('cmBoard').querySelectorAll('.cmp-sec .cmp-stand li')].map((li)=>li.querySelector('.rk').textContent+' '+li.querySelector('b').textContent)`);
+  eq(cl,['– 0 points','– 0 points'],'closed: the real standings, finished winters only');
+  await g.ev(`(async()=>{SEASONS[SEASON_NOW].locks=${JSON.stringify(locks)};await loadStandings(true);refreshCommunity();})()`);
   await g.ev(`setBoardMt('maple');refreshCommunity()`);
   eq(await g.ev(`$('cmBoard').querySelectorAll('.cmp-sec').length`),0,'no season section with one mountain chosen');
   await g.ev(`setBoardMt('');refreshCommunity()`);
