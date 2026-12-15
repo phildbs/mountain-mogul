@@ -448,6 +448,17 @@ function query(table) {
         if (!old) L.push(row); else if (old.what === 'day') Object.assign(old, { info: row.info, at: row.at });
         put(d); return { data: true, error: null };
       }
+      if (fn === 'record_guide_open') {
+        if (!me || !['title', 'menu', 'footer'].includes(args.src)) return { data: false, error: null };
+        const o = d.guideOpens || (d.guideOpens = []), day = new Date().toISOString().slice(0, 10);
+        if (!o.some((r) => r.player === me && r.day === day && r.src === args.src)) o.push({ player: me, day, src: args.src });
+        put(d); return { data: true, error: null };
+      }
+      if (fn === 'admin_guide_opens') { // as supabase/guide.sql: players who opened the guide, per day and place (no played counts here)
+        const o = d.guideOpens || [], ps = (f) => new Set(o.filter(f).map((r) => r.player)).size, today = new Date().toISOString().slice(0, 10);
+        const days = o.length ? [today].map((day) => ({ day, opened: ps((r) => r.day === day), title: ps((r) => r.day === day && r.src === 'title'), menu: ps((r) => r.day === day && r.src === 'menu'), footer: ps((r) => r.day === day && r.src === 'footer'), played: 0 })) : [];
+        return { data: { since: o.length ? o.map((r) => r.day).sort()[0] : null, days, opened: ps(() => true), title: ps((r) => r.src === 'title'), menu: ps((r) => r.src === 'menu'), footer: ps((r) => r.src === 'footer'), played: 0 }, error: null };
+      }
       if (fn === 'record_board_open') {
         if (!me) return { data: false, error: null };
         const o = d.boardOpens || (d.boardOpens = []), day = new Date().toISOString().slice(0, 10);
