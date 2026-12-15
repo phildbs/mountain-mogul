@@ -105,9 +105,10 @@ export default async function({browser,url}) {
   eq(await g.ev(`[...$('galBody').querySelectorAll('.gal-card')].find((c)=>/Rival 4/.test(c.textContent)).querySelector('small').textContent`),'2 votes','a card without a creator name still shows its votes (4.63.1)');
   // 4.63.1: Season winners fill in when the standings arrive after the gallery, without reopening; no finishers and a failed load say so
   await g.ev(`closeGallery()`);
-  await g.ev(`(() => {const rpc=CLOUD.sb.rpc.bind(CLOUD.sb);window.__rpc=rpc;CLOUD.sb.rpc=(f,a)=>f==='season_standings'?new Promise((ok)=>setTimeout(()=>ok(rpc(f,a)),900)):rpc(f,a);STAND.raw=null;STAND.id=null;STAND.at=0;openGallery();})()`);
+  await g.ev(`(() => {const rpc=CLOUD.sb.rpc.bind(CLOUD.sb);window.__rpc=rpc;CLOUD.sb.rpc=(f,a)=>f==='season_standings'?new Promise((ok)=>{window.__release=()=>ok(rpc(f,a));}):rpc(f,a);STAND.raw=null;STAND.id=null;STAND.at=0;openGallery();})()`);
   await g.page.waitForFunction(() => /Rival 5/.test(document.getElementById('galBody').textContent) && document.querySelectorAll('#galBody .gal-card').length === 5, null, { timeout: 5000 });
   assert(/Loading/.test(await g.ev(`$('galBody').querySelector('.gal-podium').textContent`)),'the gallery first, the winners still loading');
+  await g.ev(`window.__release()`); // the standings arrive only now, held back so a slow machine can't change the order
   await g.page.waitForFunction(() => !/Loading/.test(document.querySelector('.gal-podium').textContent), null, { timeout: 5000 });
   assert(/Rival 5/.test(await g.ev(`$('galBody').querySelector('.gal-podium > div').textContent`)),'then the winners, in the open dialog');
   await g.ev(`(async () => {CLOUD.sb.rpc=(f,a)=>f==='season_standings'?Promise.resolve({data:null,error:{message:'down'}}):window.__rpc(f,a);STAND.raw=null;STAND.id=null;STAND.at=0;await loadStandings(true);})()`);
