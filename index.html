@@ -5529,13 +5529,15 @@ function baseReach() {
   try { sites = newLots() ? baseList().flatMap((b) => b.pts) : Array.from({ length: baseCount() }, (_, n) => lotSite(n)); } catch (e) { return null; } // the road isn't laid out yet
   // Base ground is as low as the lot's own (siteFloor): the highest-sitting lots spread first, so the lower ones stop
   // where it's already base.
-  sites = sites.map((s) => ({ x: s.x, z: s.z, top: siteFloor(s) + 3.5, mark: siteFloor(s) + 1003.5 })).sort((a, b) => b.top - a.top);
+  // A lot up the mountain only makes the ground about its own level, near it, base ground: from one near the summit,
+  // everything below it was base, the whole mountain under the lift tops, and its guests glided straight down off the trails.
+  sites = sites.map((s) => { const f = siteFloor(s), up = f > MOUNTAIN.baseH; return { x: s.x, z: s.z, top: f + 3.5, bot: up ? f - 3.5 : -Infinity, reach: up ? 30 * 30 : Infinity, mark: f + 1003.5 }; }).sort((a, b) => b.top - a.top);
   const R = new Float32Array(NV * NV), stack = [];
   let any = false;
   for (const s of sites) {
-    const low = (k) => HT[k] < s.top && inGridLand(k % NV, Math.floor(k / NV));
-    // Start from the low ground round each lot (or the nearest, if the lot itself sits a little high).
     const si = Math.round(s.x + HALF), sj = Math.round(s.z + HALF), n0 = stack.length;
+    const low = (k) => HT[k] < s.top && HT[k] >= s.bot && inGridLand(k % NV, Math.floor(k / NV)) && (k % NV - si) ** 2 + (Math.floor(k / NV) - sj) ** 2 <= s.reach;
+    // Start from the low ground round each lot (or the nearest, if the lot itself sits a little high).
     let near = -1, nd = Infinity;
     for (let j = Math.max(0, sj - 40); j <= Math.min(WN, sj + 40); j++) for (let i = Math.max(0, si - 40); i <= Math.min(WN, si + 40); i++) {
       const k = j * NV + i; if (!low(k)) continue;
@@ -8291,8 +8293,13 @@ function computeNetwork() {
     }
     t.stops.sort((p, q) => p.at - q.at);
   }
+  const many = baseCount() > 1;
   for (const L of world.lifts) {
     L.fromBase = isBase(L.a) || !!(L.hubBottom && L.hubBottom.basePoint);
+    // A lift up to another base: a lot built by its top, up the mountain. Guests parked there ski off from its top in
+    // the morning and ride it back up to their cars at the end of the day.
+    const kb = many && L.fromBase && !isVillage(L) && (isBase(L.b) || !!(L.hubTop && L.hubTop.basePoint)) ? baseOf(L.b) : -1;
+    L.carUp = kb >= 0 && kb !== baseOf(L.a) && Math.abs(baseFloor(kb) - baseFloor(baseOf(L.a))) > BASE_HILL ? kb : undefined; // (not a walk away)
     L.feeders = world.trails.filter((t) => t.to && ((t.to.kind === 'lift' && t.to.obj === L) || (t.to.kind === 'hub' && t.to.obj === L.hubBottom)));
     L.departing = world.trails.filter((t) => liftTrailMode(L, t));
     if (L.midUp) {
@@ -12028,6 +12035,7 @@ function baseList() {
   const lotBase = [];
   if (newLots()) {
     const hill = (a, b) => { // more of a climb between two spots than base ground has
+      if (Math.abs(siteFloor(a) - siteFloor(b)) > BASE_HILL) return true; // one far up the mountain from the other
       const d = Math.hypot(b.x - a.x, b.z - a.z), top = Math.max(trueY(a.x, a.z), trueY(b.x, b.z), MOUNTAIN.baseH) + BASE_HILL;
       for (let i = 1, n = Math.ceil(d / 1.5); i < n; i++) if (trueY(a.x + (b.x - a.x) * i / n, a.z + (b.z - a.z) * i / n) > top) return true;
       return false;
@@ -12047,7 +12055,7 @@ function baseList() {
   B.forEach((b) => { b.floor = Math.max(MOUNTAIN.baseH, ...b.pts.map(siteFloor)); });
   const walk = B.map(() => B.map(() => null));
   for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
-    if (B[i].map && B[j].map) continue;
+    if ((B[i].map && B[j].map) || Math.abs(B[i].floor - B[j].floor) > BASE_HILL) continue; // a lot up the mountain is a ride up, not a walk
     let w = null; const top = Math.max(B[i].floor, B[j].floor) + 3.5;
     for (const p of B[i].pts) for (const q of B[j].pts) {
       const d = Math.hypot(q.x - p.x, q.z - p.z); if (w && d >= w.d) continue;
@@ -13963,10 +13971,14 @@ function canLoadNow(L) {
   if (state.phase !== 'open' || !L.open || L.windHold) return false;
   if (isVillage(L)) return state.time < apresEnd() + 30; // the village gondola runs until après is over, so everyone gets back to their car
   if (state.time < closeTime()) return true;
+  if (L.carUp != null && state.time < apresEnd() + 30 && carsAt(L.carUp)) return true; // guests parked up top ride it back to their cars, like the village gondola
   // Night hours apply to every ski lift, including mid-mountain connections.
   if (nightEnd()) return nightNow() && liftLit(L);
   return !L.fromBase; // daytime-only upper lifts can still bring stranded guests out
 }
+// Cars still parked at base k (a lot up the mountain), and after closing a lift up to one that runs only for them.
+const carsAt = (k) => cars.some((c) => c.st === 'parked' && baseOfLot(stalls[c.stall].lot || 0) === k);
+const homeOnly = (L) => L.carUp != null && state.time >= closeTime() && !(nightEnd() && nightNow() && liftLit(L));
 // A lift kept for learners (`L.learn`, a switch on its panel) carries beginners only: everyone else plans as if it
 // weren't there. Strong skiers rode the carpets as a shortcut from the lot to the base area and crowded out the learners.
 const canRide = (L, g) => canLoad(L) && !(L.learn && g && g.ab > 0) && !(g && lessonsOnly(L));
@@ -14570,10 +14582,22 @@ function goCar(g) {
   const s = st ? st.door : car ? stalls[car.stall] : roadEnd();
   // Up in a guest area that touches the base: walk inside it down to the base edge first.
   const A = hubAt(g); if (A && !isBase(g) && A.baseSet && A.baseSet.size && !A.baseSet.has(cellKey(Math.round(g.x), Math.round(g.z)))) { const e = hubBaseCell(A, s); if (e && walkHub(g, A, e, { k: 'hubCar' })) return; }
+  // Parked up the mountain: back up the lift that tops out by the lot.
+  if (car && !st && baseCount() > 1 && baseOf(g) !== baseOf(s)) { const U = liftUp(g, baseOf(s)); if (U) { if (g.homeTries !== -1) { g.homeTries = -1; thought(g, `Riding ${U.name} back up to the car.`); } return goQueue(g, U, g.onSkis ? 'glide' : 'walk'); } }
+  // Out on the mountain nearer a lot up top than their own lower down, or hurt up there: straight down to the car.
+  const down = baseCount() > 1 && (!isBase(g) || g.st === 'hurt' || g.st === 'tow') && baseFloor(baseOf(g)) - baseFloor(baseOf(s)) > BASE_HILL;
   // Parked at the other base, or the only open station is there. With no way across, a bus rider just walks.
-  if ((car || st) && baseCount() > 1 && baseOf(g) !== baseOf(s) && (!st || crossCost(baseOf(g), baseOf(s)) < Infinity) && !walkOver(g, s, baseOf(s))) return crossTo(g, baseOf(s), { k: 'car' });
+  if ((car || st) && baseCount() > 1 && !down && baseOf(g) !== baseOf(s) && (!st || crossCost(baseOf(g), baseOf(s)) < Infinity) && !walkOver(g, s, baseOf(s))) return crossTo(g, baseOf(s), { k: 'car' });
   if (st) return setMove(g, { x: st.door.x + (Math.random() - 0.5) * 1.6, z: st.door.z + (Math.random() - 0.5) * 0.4 }, 'walk', { k: g.bus ? 'bus' : 'pq' });
   setMove(g, { x: s.x + 0.25, z: s.z }, 'walk', { k: 'car' });
+}
+// The base a guest's car is parked at (-1 for bus riders, hotel guests and off-site parking), and the nearest lift
+// from where they stand up to base k, a lot up the mountain.
+function carBase(g) { const c = !g.bus && !g.hotel && cars.find((c) => c.id === g.car); return c ? baseOfLot(stalls[c.stall].lot || 0) : -1; }
+function liftUp(g, k) {
+  const zg = baseOf(g); let best = null, bd = Infinity;
+  for (const L of world.lifts) { if (L.carUp !== k || !canLoad(L) || baseOf(L.a) !== zg) continue; const d = distXZ(L.a, g); if (d < bd) { bd = d; best = L; } }
+  return best;
 }
 /* ---------- Two bases: getting between them ----------
    A mountain with more than one lot has a base by each. Guests cross by the village gondola (both ways)
@@ -14660,7 +14684,7 @@ function walkOver(g, p, zone) {
   let via = Infinity;
   for (const { L, a } of villageLinks(zg, zone)) { const e = a === zg ? 'a' : 'b', f = e === 'a' ? 'b' : 'a'; via = Math.min(via, distXZ(L[e], g) + distXZ(L[f], p)); }
   if (baseShuttle(zg, zone)) for (const A of zoneStations(zg)) for (const B of zoneStations(zone)) via = Math.min(via, distXZ(A.door, g) + distXZ(B.door, p));
-  if (!(d < via)) return false;
+  if (!(d < via) || Math.abs(baseFloor(zg) - baseFloor(zone)) > BASE_HILL) return false;
   const top = baseTop2(zg, zone); // as low as base ground (the ends of a big lot can be off it)
   for (let i = 1, n = Math.ceil(d / 1.5); i < n; i++) if (trueY(g.x + (p.x - g.x) * i / n, g.z + (p.z - g.z) * i / n) >= top) return false;
   return true;
@@ -14922,13 +14946,23 @@ function baseDecision(g, skipHub = false) {
   const memo = new Map();
   const zg = baseCount() > 1 ? baseOf(g) : 0;
   for (const L of world.lifts) {
-    if (!L.fromBase || !canRide(L, g) || isVillage(L)) continue;
+    if (!L.fromBase || !canRide(L, g) || isVillage(L) || homeOnly(L)) continue;
     let cross = zg === (baseCount() > 1 ? baseOf(L.a) : 0) ? 0 : crossCost(zg, baseOf(L.a)); // the other base: worth it only with a way across
     if (cross === Infinity || (cross && g.noCross > state.time && !walkOver(g, L.a, baseOf(L.a)))) continue; // or just gave up on the line across
     if (cross && walkOver(g, L.a, baseOf(L.a))) cross = 0; // or just walk over, if that's quicker
     const d = Math.hypot(L.a.x - g.x, L.a.z - g.z), v = noisy(vLift(L, g, 0, memo) - (cross ? cross : d * 0.02 + walkFar(g, d)));
     if (v > bv) { bv = v; best = L; }
   }
+  // Parked up the mountain: ski off from the top of a lift that comes up to this base, down its best run.
+  let out = null;
+  if (baseCount() > 1) for (const L of world.lifts) {
+    if (L.carUp !== zg || !L.open || L.windHold) continue;
+    let v = -Infinity; for (const D of L.departing) if (runnable(D)) v = Math.max(v, vTrail(D, 0, g, 0, memo));
+    if (v === -Infinity) continue;
+    const d = distXZ(L.b, g); v = noisy(v - d * 0.02 - walkFar(g, d));
+    if (v > bv) { bv = v; out = L; }
+  }
+  if (out) { g.onSkis = true; return setMove(g, { x: out.b.x + (Math.random() - 0.5) * 1.2, z: out.b.z + (Math.random() - 0.5) * 1.2 }, 'glide', { k: 'skiOut', lid: out.id }); }
   if (best && baseCount() > 1 && baseOf(best.a) !== zg && !g.leaving && !walkOver(g, best.a, baseOf(best.a))) return crossTo(g, baseOf(best.a), { k: 'queue', lid: best.id });
   if (!best) { refundGuest(g, world.lifts.some((L) => L.fromBase && L.windHold) ? 'Wind hold on the lifts. Getting my money back.' : null); return goCar(g); }
   if (balk(g, best, { k: 'base' })) return;
@@ -14937,6 +14971,7 @@ function baseDecision(g, skipHub = false) {
   goQueue(g, best, g.onSkis ? 'glide' : 'walk');
 }
 function topDecision(g, L, skipVisit, skipHub = false) {
+  if (g.leaving && L.carUp != null && carBase(g) === L.carUp) { goCar(g); return true; } // rode up to the car
   if (L.hubTop && !skipHub) { hubDecision(g, L.hubTop, skipVisit); return true; }
   updateLeaving(g);
   if (g.leaving && !L.skiHome && downLift(L)) return goDown(g, L);
@@ -15172,7 +15207,7 @@ const drawAbility = () => { const r = Math.random(), s = lessonShift(), m0 = MOU
 function lotCentre(lot) { const S = stalls.filter((s) => (s.lot || 0) === lot); if (!S.length) return null; let x = 0, z = 0; for (const t of S) { x += t.x; z += t.z; } return { x: x / S.length, z: z / S.length }; }
 let lotScoreCache = null;
 function lotScores(ab) {
-  const key = `${netRev}:${state.day}:${world.lifts.map((L) => `${L.id}${L.open && !L.windHold ? '' : 'x'}`).join(',')}:${world.trails.map((t) => `${t.id}${trailSign(t)}${runnable(t) ? '' : 'x'}`).join(',')}:${state.lotSections}`;
+  const key = `${netRev}:${state.day}:${baseCount()}:${world.lifts.map((L) => `${L.id}${L.open && !L.windHold ? '' : 'x'}`).join(',')}:${world.trails.map((t) => `${t.id}${trailSign(t)}${runnable(t) ? '' : 'x'}`).join(',')}:${state.lotSections}`;
   if (!lotScoreCache || lotScoreCache.key !== key) {
     const rides = (state.lastReport && state.lastReport.liftRides) || {}, most = Math.max(1, ...Object.values(rides));
     lotScoreCache = { key, by: [0, 1, 2, 3].map((a) => Array.from({ length: lotCount() }, (_, lot) => {
@@ -15181,8 +15216,10 @@ function lotScores(ab) {
       // they'd enjoy (runs too hard for them count for nothing, however many there are), plus how busy it was last
       // time it ran: guests drift toward the popular lifts.
       let sc = 0.01;
+      const k = baseCount() > 1 ? baseOfLot(lot) : 0;
       for (const L of world.lifts) {
-        if (!L.open || L.windHold || !L.reachable || distXZ(L.a, c) > 48 || isVillage(L)) continue;
+        // (a lot up the mountain by a lift's top: its guests ski off down that lift's runs)
+        if (!L.open || L.windHold || !L.reachable || (distXZ(L.a, c) > 48 && !(k && L.carUp === k)) || isVillage(L)) continue;
         let best = 0;
         for (const t of L.departing) {
           if (!runnable(t)) continue;
@@ -15530,6 +15567,7 @@ function arrive(g) {
   if (t.k === 'hubEnter') { const A = areaById(t.aid); if (A && walkHub(g, A, { x: t.x, z: t.z }, t.next)) return; return setMove(g, { x: t.x, z: t.z }, 'walk', t.next); }
   if (t.k === 'hubCar') return goCar(g);
   if (t.k === 'hubTop') { const L = liftById(t.lid); return L && topDecision(g, L, true, true) || hikeOut(g); }
+  if (t.k === 'skiOut') { const L = liftById(t.lid); return L && topDecision(g, L, true) || baseDecision(g, true); } // from a lot up the mountain
   if (t.k === 'hubQueue') { const L = liftById(t.lid); return L && canRide(L, g) ? goQueue(g, L, 'walk') : hubDecision(g, areaById(t.aid)); }
   if (t.k === 'queue') {
     const L = liftById(t.lid);
@@ -34178,6 +34216,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.60.0', date: 'Dec 15, 2026', title: 'Parking up the mountain', items: [
+    'A parking lot up by the top of a lift now fills alongside your other lots. Guests who park there ski off down that lift’s runs and ride it back up to their cars at the end of the day; before, they only parked there once every other lot was full.',
+    'The lift up to a lot like that keeps running after closing until everyone parked up top is back at their car.',
+    'Fixed: a lot near the summit made the whole mountain under it count as base area, so its guests skied straight down off the trails.',
+  ] },
   { v: '4.59.0', date: 'Dec 15, 2026', title: 'A tidier top of the screen on phones', items: [
     'On a phone held upright, the bar with the date, clock and weather now runs along the top, playing or visiting, with your resort’s name and cash in a slim row under it. It takes up less of the screen too.',
     'Fixed: on tablets and smaller computer windows, the time bar could still drop to a row of its own partway through a day, when night skiing began. It now picks one place for your screen from the start and stays there.',

@@ -1,0 +1,49 @@
+// A lot up by the summit (Phil, Dec 15, a player's resort: "this user put a lot on the summit of this mountain, but no one
+// parks there"; "it would be nice if the lots got filled independently of each other"). Cars weighed each lot by the lifts
+// whose bottoms were near it, so a summit lot scored nothing and took cars only once the main lot was full. Its lot also
+// made everything below the summit base ground, and its guests glided straight down the mountain off the trails.
+// Now its guests ski off from the lift top beside it and ride that lift back up to their cars, and both lots fill together.
+import { openGame, eq, assert, SETUPS } from '../harness.mjs';
+export default async function ({ browser, url }) {
+  const g = await openGame(browser, url);
+  await g.click('#startBtn'); await g.wait(300);
+  await g.ev(SETUPS.juniperStarter); await g.ev(SETUPS.midwinter);
+  const s = await g.ev(`(() => {
+    const count = () => { let n = 0; for (let j = 0; j <= WN; j += 2) for (let i = 0; i <= WN; i += 2) if (isBase({ x: i - HALF, z: j - HALF })) n++; return n; };
+    const before = count(); state.cash = 1e8;
+    // A lot beside the double's top, and a road up to its entrance
+    state.parks.push({ id: 2, name: 'Summit lot', x: 22, z: -12, a: 0, n: 16, R: 2, ents: [{ s: 2, t: PK.lane / 2 }] });
+    const d = gateDoor(state.parks[1], state.parks[1].ents[0]), p0 = ROAD_WORLD[Math.floor(ROAD_WORLD.length * 0.8)];
+    state.proads = [{ id: 1, kind: 'road', name: 'Summit Road', cost: 0, pts: [[p0.x, p0.z], [-20, 40], [-15, 10], [5, -17], [d.x, d.z - 3], [d.x, d.z]] }];
+    netChanged(); buildLot(); computeNetwork();
+    const L = world.lifts[0];
+    return { reached: parkReached(1), bases: baseCount(), extra: count() - before, mid: isBase({ x: 18, z: 20 }), carUp: L.carUp, top: baseOf(L.b), sc: [1, 2, 3].map((a) => lotScores(a)) };
+  })()`);
+  eq([s.reached, s.bases, s.carUp, s.top], [true, 2, 1, 1], 'a road reaches the summit lot, a base of its own, and the double tops out at it');
+  assert(!s.mid && s.extra < 600, `only the ground near the summit lot is base ground, not the mountain below it (${s.extra} more squares)`);
+  assert(s.sc.every(([a, b]) => b > 0.5 && Math.abs(a - b) < 0.01), `the summit lot weighs the same runs as the main lot (${JSON.stringify(s.sc)})`);
+
+  await g.ev(`openDay()`);
+  const d = await g.ev(`(() => {
+    let n = 0, early = null; const lotOf = new Map(), first = new Map(), rodeUp = new Set(), ot = thought;
+    thought = (q, m) => { if (/back up to the car/.test(m)) rodeUp.add(q.id); return ot(q, m); };
+    while (state.phase === 'open' && n < 90000) { simStep(1.5); n++;
+      const used = [0, 1].map((i) => stalls.filter((x) => x.lot === i && x.car).length);
+      if (early == null && used[1] >= 10) early = used[0];
+      if (n % 4) continue;
+      for (const q of guests) {
+        if (!lotOf.has(q.id)) { const c = cars.find((c) => c.id === q.car); if (c) lotOf.set(q.id, stalls[c.stall].lot); }
+        if (lotOf.get(q.id) === 1 && !first.has(q.id) && (q.st === 'ski' || q.st === 'queue' || q.st === 'ride')) first.set(q.id, q.st);
+      }
+    }
+    thought = ot;
+    const top = [...first.values()], up = [...lotOf].filter(([, l]) => l === 1).length;
+    return { early, lots: state.lastReport.bases.lots, stranded: state.lastReport.bases.stranded, skiFirst: top.filter((x) => x === 'ski').length, n: top.length, up, rodeUp: rodeUp.size, left: guests.filter((q) => !q.gone && q.st !== 'incar').length };
+  })()`);
+  assert(d.early != null && d.early < 90, `the summit lot takes cars while the main lot still has room (main lot at ${d.early} of 96 when the summit lot had 10)`);
+  assert(d.lots[1] > 60, `plenty park at the summit (${d.lots})`);
+  assert(d.n > 30 && d.skiFirst / d.n > 0.9, `guests parked up top ski down first, rather than heading for a lift line (${d.skiFirst} of ${d.n})`);
+  assert(d.rodeUp > 30, `and ride the double back up to their cars (${d.rodeUp} of ${d.up})`);
+  eq([d.stranded, d.left], [0, 0], 'nobody stranded, everyone home');
+  eq(g.errors, [], 'no page errors');
+}
