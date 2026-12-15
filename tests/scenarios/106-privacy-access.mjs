@@ -23,7 +23,7 @@ export default async function ({ browser, url }) {
     await openPolicy('#titlePrivacy');
     assert(await entry.isVisible(),'game stays on title screen');
     await g.click('#startBtn');await g.wait(2200);
-    await g.click('#badge');
+    await g.click('#badge'); await g.click('#mSet');
     eq(await g.page.locator('#mPrivacy').getAttribute('rel'),'noopener','policy cannot control the game tab');
     const before=await g.ev('[state.day,state.cash,state.tool]');
     await openPolicy('#mPrivacy');

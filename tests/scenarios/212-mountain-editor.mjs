@@ -12,7 +12,7 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`[getComputedStyle(document.getElementById('badge')).display !== 'none', document.getElementById('resortSub').textContent, document.getElementById('badge').getBoundingClientRect().bottom <= document.getElementById('edPanel').getBoundingClientRect().top]`), [true, 'Mountain editor', true], 'the mountain button is its own card, above the editor');
   // the mountain button opens the game's menu, without what belongs to a resort; Back to title leaves the editor
   await g.click('#badge');
-  eq(await g.ev(`[...document.querySelectorAll('#menu button')].filter((b) => b.offsetParent).map((b) => b.id).filter((id) => ['mFeedback', 'mTitle', 'mFull', 'mGoalsMenu', 'commBtn', 'mInvite', 'mReset'].includes(id))`), ['mFull', 'mFeedback', 'mTitle'], 'the menu: full screen, feedback, back to title, and no resort items');
+  eq(await g.ev(`[...document.querySelectorAll('#menu button')].filter((b) => b.offsetParent).map((b) => b.id).filter((id) => ['mFeedback', 'mTitle', 'mSet', 'mGoalsMenu', 'commBtn', 'mInvite', 'mReset'].includes(id))`), ['mFeedback', 'mSet', 'mTitle'], 'the menu: feedback, settings, back to title, and no resort items');
   await g.click('#mFeedback'); assert(await g.ev(`!document.getElementById('feedbackBox').hidden && document.getElementById('menu').hidden`), 'Feedback opens from the editor');
   await g.ev(`document.getElementById('feedbackBox').hidden = true`);
   // the panel: a hint for the tool in hand, and only the settings it uses

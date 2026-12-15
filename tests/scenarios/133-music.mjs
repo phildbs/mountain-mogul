@@ -11,7 +11,7 @@ export default async function ({ browser, url }) {
     const cloudMusic = async () => { await g.ev(`saveNow(); CLOUD.lastUp = 0; cloudSave(true)`); await g.wait(400);
       return g.ev(`(() => { const r = JSON.parse(localStorage.getItem('FAKE_DB')).rows.find((x) => x.id === slots.active); return r && [r.summary.music, r.summary.musicEver]; })()`); };
     eq(await cloudMusic(), [false, false], 'the online save says music is off and was never on');
-    await g.page.locator('#badge').click();
+    await g.page.locator('#badge').click(); await g.page.locator('#mSet').click();
     await g.page.locator('#mMusic').click();
     await g.page.waitForFunction(() => window.__dbg('music.el && !music.el.paused && music.el.currentTime > 0.2'), null, { timeout: 15000 });
     eq(await g.ev(`!music.gain && music.el.volume > 0`), true, 'phones and computers play the song straight from the audio element');
@@ -42,7 +42,7 @@ export default async function ({ browser, url }) {
     await g.page.mouse.click(4, 690); // any tap on the title screen
     await g.page.waitForFunction(() => window.__dbg('music.el && !music.el.paused'), null, { timeout: 15000 });
     await g.click('#startBtn'); await g.wait(300);
-    await g.page.locator('#badge').click(); await g.page.locator('#mMusic').click(); await g.wait(1000);
+    await g.page.locator('#badge').click(); await g.page.locator('#mSet').click(); await g.page.locator('#mMusic').click(); await g.wait(1000);
     eq(await g.ev(`[music.on, music.el.paused, $('mMusicBox').hidden, JSON.parse(localStorage.getItem('mm.music')).on]`), [false, true, true, false], 'turning music off fades it out and remembers');
     eq(await g.ev(`[music.ever, JSON.parse(localStorage.getItem('mm.music')).ever]`), [true, true], 'and remembers it was turned on once');
     eq(await cloudMusic(), [false, true], 'the online save says music is off now but was turned on');
@@ -68,7 +68,7 @@ export default async function ({ browser, url }) {
   await page.goto(url); await page.waitForFunction(() => window.__dbg && !document.getElementById('loading'), null, { timeout: 60000 });
   const ev = (c) => page.evaluate((x) => window.__dbg(x), c);
   await page.tap('#startBtn'); await page.waitForTimeout(500);
-  await ev(`state.welcomed=true; $('hint').hidden=true; $('badge').click();`);
+  await ev(`state.welcomed=true; $('hint').hidden=true; $('badge').click(); $('mSet').click();`);
   await page.tap('#mMusic');
   await page.waitForFunction(() => window.__dbg('music.el && !music.el.paused && music.el.currentTime > 0.2'), null, { timeout: 15000 });
   eq(await ev(`[MUSIC_IOS, !!music.gain, $('musVol').hidden]`), [true, false, true], 'an older iPhone plays the song directly, with the slider hidden');

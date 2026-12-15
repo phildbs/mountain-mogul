@@ -8,7 +8,7 @@ export default async function ({ browser, url }) {
       window.__unitBefore=JSON.stringify({world:serializeWorld(),cash:state.cash,wx:state.wx,prices:state.prices,ops:opsState(),snow:Array.from(NS)});`);
     const values=()=>g.ev(`[fmtFt(1000),inch(12),tempF(32),tempF(68),fmtWind(10),fmtAcres(10)]`);
     eq(await values(), ['1,000 ft','12″','32°F','68°F','10 mph','10 acres'], 'existing defaults are imperial and Fahrenheit');
-    await g.page.locator('#badge').click();
+    await g.page.locator('#badge').click(); await g.page.locator('#mSet').click(); // the settings card
     await g.page.locator('#mUnits').click();
     eq(await values(), ['305 m','30 cm','32°F','68°F','16 km/h','4.0 ha'], 'metric measurements do not change Fahrenheit');
     assert((await g.ev(`$('sheet').textContent`)).includes(' m'), 'the open trail panel updates immediately');
