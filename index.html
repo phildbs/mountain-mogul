@@ -8296,10 +8296,10 @@ function computeNetwork() {
   const many = baseCount() > 1;
   for (const L of world.lifts) {
     L.fromBase = isBase(L.a) || !!(L.hubBottom && L.hubBottom.basePoint);
-    // A lift up to another base: a lot built by its top, up the mountain. Guests parked there ski off from its top in
-    // the morning and ride it back up to their cars at the end of the day.
-    const kb = many && L.fromBase && !isVillage(L) && (isBase(L.b) || !!(L.hubTop && L.hubTop.basePoint)) ? baseOf(L.b) : -1;
-    L.carUp = kb >= 0 && kb !== baseOf(L.a) && Math.abs(baseFloor(kb) - baseFloor(baseOf(L.a))) > BASE_HILL ? kb : undefined; // (not a walk away)
+    // A lift up to another base: a lot built by its top, up the mountain (not a walk from the lift's bottom). Guests parked
+    // there ski off from its top in the morning and ride back up to their cars at the end of the day (upRoutes).
+    const kb = many && !isVillage(L) && (isBase(L.b) || !!(L.hubTop && L.hubTop.basePoint)) ? baseOf(L.b) : -1;
+    L.carUp = kb >= 0 && !(isBase(L.a) && baseOf(L.a) === kb) && baseFloor(kb) - (L.fromBase ? baseFloor(baseOf(L.a)) : MOUNTAIN.baseH) > BASE_HILL ? kb : undefined;
     L.feeders = world.trails.filter((t) => t.to && ((t.to.kind === 'lift' && t.to.obj === L) || (t.to.kind === 'hub' && t.to.obj === L.hubBottom)));
     L.departing = world.trails.filter((t) => liftTrailMode(L, t));
     if (L.midUp) {
@@ -8330,6 +8330,7 @@ function computeNetwork() {
   for (const t of world.trails) { t.reachable = trailR.has(t); t.drains = drains.has(t); t.returns = ret.has(t); }
   for (const L of [...world.lifts, ...midParts()]) { L.reachable = liftR.has(L); L.returns = liftRet.has(L); }
   skiHomeSets();
+  upRoutes();
   condoHomes();
   rebuildPads();
   const sidx = surfaceIndex();
@@ -13971,14 +13972,15 @@ function canLoadNow(L) {
   if (state.phase !== 'open' || !L.open || L.windHold) return false;
   if (isVillage(L)) return state.time < apresEnd() + 30; // the village gondola runs until après is over, so everyone gets back to their car
   if (state.time < closeTime()) return true;
-  if (L.carUp != null && state.time < apresEnd() + 30 && carsAt(L.carUp)) return true; // guests parked up top ride it back to their cars, like the village gondola
+  if (L.ups && state.time < apresEnd() + 30 && upCars(L)) return true; // guests parked up top ride back to their cars, like the village gondola
   // Night hours apply to every ski lift, including mid-mountain connections.
   if (nightEnd()) return nightNow() && liftLit(L);
   return !L.fromBase; // daytime-only upper lifts can still bring stranded guests out
 }
 // Cars still parked at base k (a lot up the mountain), and after closing a lift up to one that runs only for them.
 const carsAt = (k) => cars.some((c) => c.st === 'parked' && baseOfLot(stalls[c.stall].lot || 0) === k);
-const homeOnly = (L) => L.carUp != null && state.time >= closeTime() && !(nightEnd() && nightNow() && liftLit(L));
+const upCars = (L) => Object.keys(L.ups).some((k) => carsAt(+k));
+const homeOnly = (L) => !!L.ups && state.time >= closeTime() && !(nightEnd() && nightNow() && liftLit(L));
 // A lift kept for learners (`L.learn`, a switch on its panel) carries beginners only: everyone else plans as if it
 // weren't there. Strong skiers rode the carpets as a shortcut from the lot to the base area and crowded out the learners.
 const canRide = (L, g) => canLoad(L) && !(L.learn && g && g.ab > 0) && !(g && lessonsOnly(L));
@@ -14591,12 +14593,22 @@ function goCar(g) {
   if (st) return setMove(g, { x: st.door.x + (Math.random() - 0.5) * 1.6, z: st.door.z + (Math.random() - 0.5) * 0.4 }, 'walk', { k: g.bus ? 'bus' : 'pq' });
   setMove(g, { x: s.x + 0.25, z: s.z }, 'walk', { k: 'car' });
 }
+// Leaving, at the top of L on the way up to their car: at the lot, on to it; or over to the next lift up, or down a
+// trail that leads to it.
+function upHome(g, L) {
+  const k = carBase(g), n = L.ups[k]; if (!n) return false;
+  if (L.carUp === k) { goCar(g); return true; }
+  let hop = null, hn = n;
+  for (const M of L.transfers || []) { const m = M.ups && M.ups[k]; if (m && m < hn && canLoad(M)) { hn = m; hop = M; } }
+  if (hop) { const mode = liftTransferMode(L, hop) || 'glide'; g.onSkis = mode !== 'walk'; goQueue(g, hop, mode); return true; }
+  return false; // down a trail on the way (homeBound) or into the guest area at the top
+}
 // The base a guest's car is parked at (-1 for bus riders, hotel guests and off-site parking), and the nearest lift
 // from where they stand up to base k, a lot up the mountain.
 function carBase(g) { const c = !g.bus && !g.hotel && cars.find((c) => c.id === g.car); return c ? baseOfLot(stalls[c.stall].lot || 0) : -1; }
 function liftUp(g, k) {
   const zg = baseOf(g); let best = null, bd = Infinity;
-  for (const L of world.lifts) { if (L.carUp !== k || !canLoad(L) || baseOf(L.a) !== zg) continue; const d = distXZ(L.a, g); if (d < bd) { bd = d; best = L; } }
+  for (const L of world.lifts) { const n = L.ups && L.ups[k]; if (!n || !L.fromBase || !canLoad(L) || baseOf(L.a) !== zg) continue; const d = n * 1000 + distXZ(L.a, g); if (d < bd) { bd = d; best = L; } } // fewest rides, then nearest
   return best;
 }
 /* ---------- Two bases: getting between them ----------
@@ -14844,6 +14856,31 @@ function skiHomeSets() {
   for (const L of lifts) L.skiHome = Ls.has(L);
   for (const H of hubs) H.skiHome = A.has(H);
 }
+// The ways up to each lot up the mountain: for each base k that a lift tops out at (L.carUp), how many rides each lift
+// is from the lot (L.ups[k], 1 for the lift up to it), going on by gliding over to another lift or down a trail that
+// leads to one; and the trails on the way. A lot two lifts up gets its guests home by both.
+let upRouteSets = new Map();
+function upRoutes() {
+  const lifts = world.lifts.filter((L) => !isVillage(L)), hubs = world.areas.filter(isHub);
+  upRouteSets = new Map();
+  for (const L of world.lifts) L.ups = undefined;
+  for (const k of new Set(lifts.map((L) => L.carUp).filter((k) => k != null))) {
+    const D = new Map(), T = new Map(), min = (a, b) => (b == null ? a : Math.min(a, b));
+    const hubD = (A) => { let d = Infinity; for (const M of A.loads) d = min(d, D.get(M)); for (const t of A.starts) d = min(d, T.get(t.id)); return d; };
+    const topD = (L) => { if (L.carUp === k) return 0; let d = L.hubTop ? hubD(L.hubTop) : Infinity; for (const M of L.transfers || []) d = min(d, D.get(M)); for (const t of L.departing || []) d = min(d, T.get(t.id)); return d; };
+    for (let changed = true, n = 0; changed && n < 60; n++) {
+      changed = false;
+      for (const t of world.trails) {
+        if (!t.to) continue;
+        const o = t.to.obj, kd = t.to.kind, d = kd === 'lift' ? D.get(o) : kd === 'trail' ? T.get(o.id) : kd === 'top' ? topD(o) : kd === 'hub' ? hubD(o) : null;
+        if (d != null && d < Infinity && !(d >= (T.get(t.id) ?? Infinity))) { T.set(t.id, d); changed = true; }
+      }
+      for (const L of lifts) { const d = topD(L) + 1; if (d < Infinity && !(d >= (D.get(L) ?? Infinity))) { D.set(L, d); changed = true; } }
+    }
+    for (const [L, d] of D) (L.ups || (L.ups = {}))[k] = d;
+    upRouteSets.set(k, { homeTrails: new Set(T.keys()), home: null, up: k });
+  }
+}
 const downLift = (L) => !!L && cabinLift(L) && L.fromBase && L.open && !L.windHold && !isVillage(L);
 // A gondola or tram top within a short glide of here, with no ski run home from where the guest stands.
 function downNear(g, from) {
@@ -14971,10 +15008,10 @@ function baseDecision(g, skipHub = false) {
   goQueue(g, best, g.onSkis ? 'glide' : 'walk');
 }
 function topDecision(g, L, skipVisit, skipHub = false) {
-  if (g.leaving && L.carUp != null && carBase(g) === L.carUp) { goCar(g); return true; } // rode up to the car
+  if (g.leaving && L.ups && upHome(g, L)) return true; // on the way up to the car
   if (L.hubTop && !skipHub) { hubDecision(g, L.hubTop, skipVisit); return true; }
   updateLeaving(g);
-  if (g.leaving && !L.skiHome && downLift(L)) return goDown(g, L);
+  if (g.leaving && !L.skiHome && downLift(L) && !(L.ups && L.ups[carBase(g)])) return goDown(g, L);
   if (!skipVisit && maybeVisit(g, L.b, 10, false, { k: 'top', lid: L.id })) return true;
   // Arriving from the guest area at its top, they're already heading out: planning from inside it again sent hungry
   // skiers straight back to this spot, every step, all afternoon.
@@ -15080,7 +15117,7 @@ function endOfTrail(g) {
   updateLeaving(g);
   // Back at the base, compare all lifts instead of automatically rejoining this endpoint's lift.
   if (L.fromBase) return baseDecision(g);
-  if (g.leaving) { const D = downNear(g, L); if (D) return goDown(g, D); }
+  if (g.leaving && !(L.ups && L.ups[carBase(g)])) { const D = downNear(g, L); if (D) return goDown(g, D); }
   if (!g.leaving && canRide(L, g) && maybeVisit(g, L.a, 9, false, { k: 'liftq', lid: L.id })) return;
   if (canRide(L, g)) {
     const o = shorterLift(g, L, liftWait(L));
@@ -15682,7 +15719,7 @@ function updateSki(g, dt) {
     // Both choices include the skiing ahead; the current run still has value after the fork.
     const hb = homeBound(g);
     if (hb) { // heading home: stay on the trails that pass the door
-      const ahead = T.id === hb.home.tid && hb.home.at > b.at;
+      const ahead = !!hb.home && T.id === hb.home.tid && hb.home.at > b.at;
       if (!ahead && hb.homeTrails.has(b.trail.id)) { g.seen[T.id] = (g.seen[T.id] || 0) + 1; return startSki(g, b.trail, 0); }
       if (ahead || hb.homeTrails.has(T.id)) continue;
     }
@@ -22901,6 +22938,7 @@ function condoEvening(repDay) {
 }
 // Heading home to a slopeside condo: on the way down, ride a lift whose trails pass the door; with no way, walk.
 function homeBound(g) {
+  if (!g.hotel && g.leaving && upRouteSets.size) return upRouteSets.get(carBase(g)) || null; // parked up the mountain: the trails on the way up
   if (!g.hotel || !(g.leaving || g.nap)) return null;
   const C = bldById(g.hotel);
   return C && C.type === 'condo' && C.slope && C.home ? C : null;
@@ -34216,6 +34254,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // The top entry is the version shown on the title screen. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.61.0', date: 'Dec 15, 2026', title: 'Two lifts up to the car', items: [
+    'A parking lot by the top of an upper lift now works too. Guests who park there ski off from it, and at the end of the day ride the lifts back up to their cars, gliding over or skiing down a trail from one lift to the next, as many lifts as it takes.',
+    'Every lift on the way up keeps running after closing until everyone parked up top is back at their car.',
+  ] },
   { v: '4.60.0', date: 'Dec 15, 2026', title: 'Parking up the mountain', items: [
     'A parking lot up by the top of a lift now fills alongside your other lots. Guests who park there ski off down that lift’s runs and ride it back up to their cars at the end of the day; before, they only parked there once every other lot was full.',
     'The lift up to a lot like that keeps running after closing until everyone parked up top is back at their car.',

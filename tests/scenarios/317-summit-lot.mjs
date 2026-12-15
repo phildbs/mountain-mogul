@@ -46,4 +46,37 @@ export default async function ({ browser, url }) {
   assert(d.rodeUp > 30, `and ride the double back up to their cars (${d.rodeUp} of ${d.up})`);
   eq([d.stranded, d.left], [0, 0], 'nobody stranded, everyone home');
   eq(g.errors, [], 'no page errors');
+  await g.page.close();
+
+  // Two lifts up (Phil, Dec 15: "Can we make guests ride a second lift up to the lot if needed"): a lot by the top of an
+  // upper lift that loads beside the double's top. Guests ride the double, glide over, then the upper lift, to their cars.
+  const h = await openGame(browser, url);
+  await h.click('#startBtn'); await h.wait(300);
+  await h.ev(SETUPS.juniperStarter); await h.ev(SETUPS.midwinter);
+  const u = await h.ev(`(() => {
+    state.cash = 1e8;
+    const L = world.lifts[0], M = (() => { const i = evalLift({ x: 14, z: -16 }, { x: 6, z: -60 }, 'double'); if (i.problems.length) throw new Error('upper lift: ' + i.problems); commitLift(i, 'double'); computeNetwork(); return world.lifts.at(-1); })();
+    const pts = [[M.b.x + 3, M.b.z + 3], [22, -35], [24, 0], [24, 40], [22, 58]].map(([x, z]) => ({ x, z, y: heightAt(x, z) })), t = evalTrail(pts, 'wide');
+    if (t.an.problems.length) throw new Error('trail: ' + t.an.problems); commitTrail(t, pts, 'wide');
+    state.parks.push({ id: 2, name: 'Summit lot', x: M.b.x + 12, z: M.b.z - 2, a: 0, n: 16, R: 2, ents: [{ s: 2, t: PK.lane / 2 }] });
+    const d = gateDoor(state.parks[1], state.parks[1].ents[0]), p0 = ROAD_WORLD[Math.floor(ROAD_WORLD.length * 0.8)];
+    state.proads = [{ id: 1, kind: 'road', name: 'Summit Road', cost: 0, pts: [[p0.x, p0.z], [-20, 40], [-15, 10], [-12, -30], [0, -50], [d.x, d.z - 3], [d.x, d.z]] }];
+    netChanged(); buildLot(); computeNetwork();
+    return { reached: parkReached(1), fromBase: M.fromBase, hop: L.transfers.includes(M), carUp: [L.carUp, M.carUp], ups: [L.ups, M.ups], ids: [L.id, M.id] };
+  })()`);
+  eq([u.reached, u.fromBase, u.hop, u.carUp], [true, false, true, [undefined, 1]], 'the upper lift loads by the double’s top and tops out at the lot');
+  eq(u.ups, [{ 1: 2 }, { 1: 1 }], 'the double is two rides from the lot, the upper lift one');
+  await h.ev(`openDay()`);
+  const e = await h.ev(`(() => {
+    let n = 0; const lotOf = new Map(), rodeUp = new Set(), ot = thought;
+    thought = (q, m) => { if (/back up to the car/.test(m)) rodeUp.add(q.id); return ot(q, m); };
+    while (state.phase === 'open' && n < 90000) { simStep(1.5); n++; if (n % 4) continue;
+      for (const q of guests) if (!lotOf.has(q.id)) { const c = cars.find((c) => c.id === q.car); if (c) lotOf.set(q.id, stalls[c.stall].lot); } }
+    thought = ot;
+    return { up: [...lotOf].filter(([, l]) => l === 1).length, rodeUp: rodeUp.size, stranded: state.lastReport.bases.stranded, rides: [${u.ids}].map((id) => state.lastReport.liftRides[id] || 0), left: guests.filter((q) => !q.gone && q.st !== 'incar').length };
+  })()`);
+  assert(e.up > 60 && e.rodeUp > e.up * 0.8, `guests parked two lifts up ride back up to their cars (${e.rodeUp} of ${e.up})`);
+  assert(e.rides[1] > 100, `the upper lift is ridden (${e.rides})`);
+  eq([e.stranded, e.left], [0, 0], 'nobody stranded two lifts up, everyone home');
+  eq(h.errors, [], 'no page errors, two lifts up');
 }
