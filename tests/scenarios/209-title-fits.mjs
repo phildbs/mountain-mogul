@@ -4,6 +4,9 @@
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url, { width: 1440, height: 900 });
+  // 4.63.0: a first visit shows the player's guide as a card in the column, not in the footer
+  eq(await g.ev(`[$('title').classList.contains('returning'), $('guideTile').checkVisibility(), !!$('guideTile').closest('.tcards'), $('guideCard').checkVisibility(), $('guideTile').getAttribute('href')]`), [false, true, true, false, 'guide.html'], 'a first visit: the guide is a card, and the footer link waits');
+  { const p = await g.ev(`(() => { const b = $('guideTile').getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight + 1; })()`); assert(p, 'a first visit: the guide card is in view on a desktop'); }
   await g.ev(SETUPS.juniperStarter); await g.ev(`saveNow()`);
   for (let k = 0; k < 3; k++) { // more mountains
     await g.click('[data-slot=new]'); await g.wait(150);
@@ -42,6 +45,7 @@ export default async function ({ browser, url }) {
   assert(order[0] <= order[1] + 1, `a phone: your resort first, then Explore and the leaderboards (${order})`);
   // 4.48.1: no tagline once you have a resort; the guide, What's new and feedback are footer links
   eq(await g.ev(`[$('title').classList.contains('returning'), document.querySelector('.tagline').checkVisibility(), document.querySelectorAll('.tcards > :not([hidden])').length, ['guideCard', 'fbLink'].every((id) => $(id).closest('.tfoot')), !!$('wnCard').closest('.tcards')]`), [true, false, 5, true, true], 'a returning player: no tagline, five cards with What’s new (4.49.1), the guide and feedback in the footer');
+  eq(await g.ev(`[$('guideTile').checkVisibility(), $('guideCard').checkVisibility()]`), [false, true], 'a returning player: the guide card goes, the footer link is back (4.63.0)');
   // 4.53: the season card (76px) under your resort; with the New bar (43px) the title is about 1,110px
   { const h = await g.ev(`$('title').scrollHeight`); assert(h < 1160, `a phone: the title is about one screen and a bit (${h})`); }
   eq(g.errors, [], 'no page errors');

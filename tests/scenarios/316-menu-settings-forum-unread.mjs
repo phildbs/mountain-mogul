@@ -11,9 +11,10 @@ export default async function ({ browser, url }) {
   const shown = () => g.ev(`[...document.querySelectorAll('#menu button, #menu a')].filter((b) => b.offsetParent).map((b) => b.id)`);
   await g.click('#badge');
   const main = await shown();
-  for (const id of ['mGoalsMenu', 'commBtn', 'mBlog', 'mFeedback', 'mSet', 'mTitle']) assert(main.includes(id), `${id} on the main menu (${main})`);
+  for (const id of ['mGoalsMenu', 'commBtn', 'mBlog', 'mFeedback', 'mGuide', 'mSet', 'mTitle']) assert(main.includes(id), `${id} on the main menu (${main})`);
   for (const id of ['mUnits', 'mMusic', 'mGfx', 'mPrivacy', 'mFull']) assert(!main.includes(id), `${id} moved to Settings`);
   assert(main.length <= 14, `the main menu is short: ${main.length} items`);
+  eq(await g.ev(`[$('mGuide').getAttribute('href'), $('mGuide').target]`), ['guide.html', '_blank'], 'the player’s guide opens in a new tab, so the game keeps running (4.63.0)');
   await g.click('#mSet');
   const set = await shown();
   for (const id of ['mSetBack', 'mUnits', 'mTemp', 'mClock', 'mEuro', 'mMusic', 'mGfx', 'mEdges', 'mTips', 'mHint', 'mPrivacy']) assert(set.includes(id), `${id} on the Settings card (${set})`);
