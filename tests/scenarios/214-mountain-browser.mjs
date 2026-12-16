@@ -93,9 +93,17 @@ export default async function ({ browser, url }) {
   await b.page.goto(url + 'stats.html?owner#custom'); await b.page.waitForSelector('#custom table', { timeout: 10000 });
   const st = await b.page.innerText('#custom');
   assert(/shared\s*2/i.test(st) && /Second Bowl[\s\S]*Moss[\s\S]*Rude name[\s\S]*First Peak/.test(st) && (await b.page.innerText('#cBadge')) === '1', `stats: totals, the reported one first with its reason, a badge (${st.slice(0, 400)})`);
+  // Mark reviewed clears the badge and the flag (until another report)
+  await b.click(`[data-cseen="${second}"]`); await b.page.waitForFunction(() => document.getElementById('cBadge').hidden, null, { timeout: 5000 });
+  assert(/reviewed/.test(await b.page.innerText('#custom')) && !(await b.page.$('#custom tr.flag')), 'reviewed: no badge, no flag');
   await b.click(`[data-cremove="${second}"]`); await b.click(`[data-cremove="${second}"]`); await b.wait(500);
   eq(await b.page.evaluate(() => JSON.parse(localStorage.getItem('FAKE_DB')).shared.map((m) => m.name)), ['First Peak'], 'Remove takes it off');
   assert(!/Second Bowl/.test(await b.page.innerText('#custom')), 'and off the list');
+  // the overview names custom mountains instead of one "Custom mountain" bar
+  await b.page.evaluate((x) => { const D = JSON.parse(localStorage.getItem('FAKE_DB')); D.rows.push({ id: 'cm1', owner: 'o1', summary: { mt: x, lifts: 2, name: 'R1' } }, { id: 'cm2', owner: 'o2', summary: { mt: 'c:mhome', lifts: 1, name: 'R2' }, save: { map: { name: 'Back Yard Hill' } } }); localStorage.setItem('FAKE_DB', JSON.stringify(D)); }, first);
+  await b.page.goto(url + 'stats.html?owner'); await b.page.waitForSelector('#mtNames h3', { timeout: 10000, state: 'attached' }); // attached: the page may open on the last tab
+  const mn = await b.page.textContent('#mtNames');
+  assert(/First Peak[\s\S]*shared/.test(mn) && /Back Yard Hill[\s\S]*not shared/.test(mn), `custom mountains by name (${mn})`);
   eq(b.errors, [], 'no errors'); await b.page.close();
   // a Look around link opened on its own goes to the mountain's card, which fetches it
   const e = await openGame(browser, url);

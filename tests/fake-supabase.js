@@ -681,6 +681,13 @@ function query(table) {
         return { data: { totals: { comments: up.length, comments_7d: up.length, writers: new Set(up.map((c) => c.user_id)).size, hidden: (d.comments || []).length - up.length,
           reports: reps.filter((r) => up.some((c) => c.id === r.comment_id)).length, off: (d.commentsOff || []).length, likes_7d: (d.likes || []).length }, comments: list }, error: null };
       }
+      if (fn === 'admin_mountain_names') { // as supabase/mountain-names-admin.sql: custom mountains with a lift, by name
+        const R = d.rows.filter((r) => String((r.summary || {}).mt || '').startsWith('c:') && (r.summary.lifts || 0) > 0), by = {};
+        for (const r of R) by[r.summary.mt] = (by[r.summary.mt] || 0) + 1;
+        const top = Object.entries(by).sort((x, y) => y[1] - x[1]).slice(0, 40).map(([mt, n]) => { const S = (d.shared || []).find((m) => m.id === mt);
+          return { mt, n, shared: !!S, name: S ? S.name : ((R.find((r) => r.summary.mt === mt && r.save && r.save.map) || {}).save || {}).map?.name || null }; });
+        return { data: { total: R.length, kinds: Object.keys(by).length, top }, error: null };
+      }
       if (fn === 'admin_shared_mountains' || fn === 'admin_shared_remove') {
         if (d.noSharedAdmin) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
         if (fn === 'admin_shared_remove') { const n = (d.shared || []).length; d.shared = (d.shared || []).filter((m) => m.id !== args.pid); for (const k of ['sLikes', 'sRatings', 'sReports']) d[k] = (d[k] || []).filter((r) => r.mountain_id !== args.pid); put(d); return { data: d.shared.length < n, error: null }; }
