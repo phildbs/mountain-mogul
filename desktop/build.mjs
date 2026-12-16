@@ -13,7 +13,7 @@ const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ?
 const platform = arg('platform', process.platform), arch = arg('arch', 'x64');
 const STAGE = join(HERE, 'build', 'stage'), OUT = join(HERE, 'build', 'out'), GAME = join(STAGE, 'game');
 
-let html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+let html = readFileSync(join(ROOT, 'index.html'), 'utf8').replace(/\r\n/g, '\n'); // Windows checkouts have CRLF line ends
 const version = (html.match(/\{ v: '(\d+\.\d+\.\d+)'/) || [])[1];
 if (!version) throw new Error('no version in CHANGES');
 const commit = process.env.GITHUB_SHA || execSync('git rev-parse HEAD', { cwd: ROOT }).toString().trim();
