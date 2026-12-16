@@ -7,7 +7,7 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
 ## The project
 - `index.html`: the whole game in one file (about 18,000 lines, three.js, no build step). `CHANGES` near the
   end is the player-facing changelog.
-- `guide.html` (how-to), `stats.html` (owner-only dashboard), `privacy.html`. `blog.html` (Dec 13, 2026) and `roadmap.html` are retired: they only send old links into the game (the Dev blog is a forum category now).
+- `guide.html` (how-to), `updates.html` (every update, built from `CHANGES`), `stats.html` (owner-only dashboard), `privacy.html`. `blog.html` (Dec 13, 2026) and `roadmap.html` are retired: they only send old links into the game (the Dev blog is a forum category now).
 - `supabase/*.sql`: database functions and tables (project `iwhhoneaxmeiktqzwxjs`); the `match*` files are for King of the
   Mountain, retired on Nov 30, 2026 (its tables stay). `tests/`: Playwright scenarios.
 - `STYLE_GUIDE.md`: colours, fonts, icons, 3D art and writing style. `RELEASING.md`: rollback and release details.
@@ -36,6 +36,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
    features, patch for fixes, `small: true` for fix-only releases.
    A big (not `small`) release also gets `sum`: one or two plain sentences for the short What's new, saying what's new
    and where to find it. The full list builds itself from `items`. Scenario 131 fails without it.
+   Then run `node tools/build-updates.mjs`: it rebuilds `updates.html` (every update as a page search engines can read)
+   and its date in `sitemap.xml`. Scenario 321 fails if you forget.
 3. Update `guide.html` if gameplay changes.
 4. Test by size of change, and say which tier you used:
 
