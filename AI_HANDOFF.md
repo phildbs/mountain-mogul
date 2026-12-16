@@ -54,6 +54,8 @@ through a simulated winter, day by day. Free to play, no install, works on phone
 
 ## Current status (updated 2026-12-16)
 
+**Live: 4.70.0 Skating rinks and indoor pools** (published Dec 16 on Phil's "Publish", all six groups green on ce40a58; client only, no SQL). Leisure tab: rink with ice you shape (Shape the ice on its card), indoor pool and water park in every theme; skating $15, swims $20. Watch for: rink ice placement complaints (the footprint is the whole box round hut and ice), and day length (days run to 7 PM when a rink or pool is open and guests are still there). Swimmers aren't drawn yet. (Claude, Dec 16)
+
 **Live: 4.69.0 Delete your account** (published Dec 16 on Phil's "add it to the live database then publish", all six groups green on 0745bce; `supabase/account-delete.sql` **on live**, migration `account_delete`, applied just before publishing). Delete account under Sign out (signed-in players), `?account=delete`, privacy.html#delete-account (the Google Play web link). Watch for: the deletion count (`select count(*) from analytics_private.account_deletions`) and delete errors in the error log. Details in the Work in progress row. (Claude, Dec 16)
 
 **Live: 4.68.0 Reply with a quote in the forum** (published Dec 16 on Phil's "Publish", all six groups green on 0ab8025; client only, no SQL). ↩ Reply on every post and reply quotes `> Name: words` into the reply box; quotes show as a grey block. Watch for: long quotes eating the 1,000-letter limit (capped at 160 letters each). Details in the Work in progress row. (Claude, Dec 16)
@@ -1243,7 +1245,7 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
 
 ## AI collaboration notes
 
-### 2026-12-16 · Claude · 4.70 Skating rinks and indoor pools, built (branch `claude/upbeat-ride-3bwd6u`, not published)
+### 2026-12-16 · Claude · 4.70 Skating rinks and indoor pools (published Dec 16, ce40a58)
 - Rink (`BTYPES.rink`): hut + `B.ice` (half-unit cells in the hut's frame, `cellKey(i, j)`, j ≥ ICE_J0 in front). `rinkDims` makes the footprint the box round hut and ice; B.x, B.z is its middle and the hut sits ox, oz off it. Ice is drawn in the building's own Kit (`modelRink`), so moving and rotating just work. Shape the ice (card, overnight) is landMode 'ice' riding the area-painting code (`editIce`, `icePaintAt`, `iceDraftInfo`, `commitIce` → `doBldMove` keeping the hut put). 12–100 cells, 1.25 skaters a cell, $2,000 a cell, $10/day a cell.
 - Pool (`BTYPES.pool`, 2 tiers). Services skate/swim (pools 'ice'/'swim'), revenue rev.skating / rev.swims, prices skate 15 / swim 20. `maybeLeisure` runs before `maybeApres` (one roll a guest), `hotelNap` may swap for a swim, `summerBase` swims, `poolRain` adds to rainy summer demand. Open until LEISURE_END (7 PM); `dayHardEnd` stretches to it when one's open. Rink shut in summer.
 - Scenario 324-rink-pool. Summer hides the ice (`VM.ice.visible` in `styleSnowVisuals`). Not done yet: swimmers aren't drawn (inside), village-preview unchanged.
