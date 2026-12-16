@@ -47,6 +47,9 @@ export default async function ({ browser, url }) {
   assert(D.pool.visits > 0, `swimmers at the pool (${D.pool.visits})`);
   assert(D.rev.skating > 0 && D.rev.swims > 0, `skating ${D.rev.skating} and swims ${D.rev.swims} counted on their own`);
   eq(D.prices, [15, 20], 'skating $15, swims $20');
+  // the ice melts for the summer: hidden while the season lasts, back with the next winter
+  eq(await g.ev(`VM.ice.visible`), true, 'ice shows in winter');
+  eq(await g.ev(`(() => { state.summer = true; styleSnowVisuals(); const a = VM.ice.visible; state.summer = false; styleSnowVisuals(); return [a, VM.ice.visible]; })()`), [false, true], 'ice hidden in summer, back in winter');
   // the ice survives a save and reload
   const n0 = await g.ev(`world.buildings.find((B) => B.type === 'rink').ice.length`);
   await g.ev(`saveNow()`); await g.page.reload(); await g.reloaded();
