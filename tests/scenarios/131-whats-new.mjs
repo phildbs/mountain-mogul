@@ -7,7 +7,27 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`new Date(wnWeekOf('Nov 1, 2026') * 86400000).toISOString().slice(0, 10)`), '2026-10-26', 'a Sunday belongs to the week starting Monday');
   eq(await g.ev(`wnWeekOf('Oct 26, 2026') === wnWeekOf('Nov 1, 2026') && wnWeekOf('Oct 25, 2026') !== wnWeekOf('Oct 26, 2026')`), true, 'weeks run Monday to Sunday');
 
-  await g.ev(`openWhatsNew()`);
+  // The short view first: the latest big update and up to four more with a summary from the last two weeks, a sentence each.
+  await g.ev(`$('wnCard').click()`);
+  const sh = await g.ev(`(() => { const L = $('wnList'), big = latestBig(), newest = wnDayOf(GENERAL[0].date);
+    const want = GENERAL.filter((c) => c !== big && c.sum && newest - wnDayOf(c.date) < 14).slice(0, 4).map((c) => c.v);
+    return { lead: L.querySelector('.wn-lead').dataset.v, big: big.v, leadText: L.querySelector('.wn-lead p').textContent, bigText: big.sum || big.items[0],
+      tips: [...L.querySelectorAll('.wn-tip')].map((t) => t.dataset.v), want, bullets: L.querySelectorAll('li').length, folds: L.querySelectorAll('details').length,
+      button: L.querySelector('[data-wn=full]').getBoundingClientRect().bottom, long: GENERAL.filter((c) => c.sum).some((c) => c.sum.split(/[.!?](\s|$)/).filter((t) => t.trim()).length > 2) }; })()`);
+  eq([sh.lead, sh.leadText], [sh.big, sh.bigText], 'the short view leads with the latest big update, in a sentence or two');
+  eq(sh.tips, sh.want, 'then up to four more with a summary, newest first');
+  assert(sh.tips.length >= 1, 'at least one more is summarised');
+  eq([sh.bullets, sh.folds], [0, 0], 'no bullet lists or folds in the short view');
+  assert(sh.button <= 844, `the full-list button shows without scrolling on a phone (${Math.round(sh.button)})`);
+  eq(sh.long, false, 'each summary is one or two sentences');
+  // Every big update from 4.64.0 on carries its own summary, so the short view keeps up with each release (Phil, Dec 16).
+  const missing = await g.ev(`GENERAL.filter((c) => !c.small && !newerVer('4.64.0', c.v) && !c.sum).map((c) => c.v)`);
+  eq(missing, [], 'each big update has a sum: one or two sentences for the short What’s new (see Every release in CLAUDE.md)');
+  await g.page.click('[data-wn=full]');
+  assert(await g.ev(`!!$('wnList').querySelector('.wn-older') && !!$('wnList').querySelector('[data-wn=short]')`), 'the button opens the full list, with a way back');
+  await g.page.click('[data-wn=short]');
+  assert(await g.ev(`!!$('wnList').querySelector('[data-wn=full]') && !$('wnList').querySelector('.wn-older')`), 'and back to the summary');
+  await g.ev(`openWhatsNew(true)`);
   const f = await g.ev(`(() => { const L = $('wnList'), lead = L.querySelector('.wn-lead'), rec = L.querySelector('.wn-recent'), old = L.querySelector('.wn-older');
     const newest = wnDayOf(GENERAL[0].date), big = latestBig();
     const want = GENERAL.filter((c) => c !== big && newest - wnDayOf(c.date) < 7);

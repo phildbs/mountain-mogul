@@ -7,7 +7,7 @@ export default async function ({ browser, url }) {
     await g.wait(300);
     const t = await g.ev(`({ card: !!document.getElementById('mpCard'), words: /King of the Mountain(?! retired)(?!, the multiplayer mode, has ended)/.test($('title').innerText) })`);
     eq(t, { card: false, words: false }, `no King of the Mountain on the title screen (${w}×${h})`);
-    await g.ev(`openWhatsNew()`);
+    await g.ev(`openWhatsNew(true)`);
     eq(await g.ev(`[!!$('wnTabs'), /King of the Mountain:/.test($('wnList').innerText)]`), [false, false], 'What’s new has no King of the Mountain tab, nor its old match-only entries');
     await g.ev(`$('whatsNew').hidden = true`);
     eq(await g.ev(`['openMatch', 'openMp', 'matchView', 'matchPlay', 'MATCH_MAPS', 'drawRivals'].filter((k) => new Function("try { return typeof " + k + "; } catch (e) { return 'tdz'; }")() !== 'undefined')`), [], 'its code is gone (4.23.1)');

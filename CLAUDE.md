@@ -34,6 +34,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
 1. Start from current `main`. Claim the branch in the Work in progress table in `AI_HANDOFF.md`.
 2. Add an entry at the top of `CHANGES`: `{ v, date, title, items: [plain sentences for players] }`. Minor version for
    features, patch for fixes, `small: true` for fix-only releases.
+   A big (not `small`) release also gets `sum`: one or two plain sentences for the short What's new, saying what's new
+   and where to find it. The full list builds itself from `items`. Scenario 131 fails without it.
 3. Update `guide.html` if gameplay changes.
 4. Test by size of change, and say which tier you used:
 
