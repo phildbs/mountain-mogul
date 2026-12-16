@@ -55,6 +55,8 @@ export default async function ({ browser, url }) {
   // a visit or a shared mountain's link from here: its document is kept for this tab only, and the page comes back Large
   eq(await b.ev(`keepMapDoc(${JSON.stringify(doc)}, true)`), id, 'a Standard page reads a Large document');
   eq(await b.ev(`[mountainDef('${id}').size, Math.abs(mountainDef('${id}').height(0.4, 0.8) - ${h}) < 1e-3, sizeTag(1).includes('Large')]`), [1, true, true], 'and its card: the same ground, read at its own size, and the tag');
+  // a pond out past a Standard map's edge (High Peaks, Dec 15: its card wouldn't open from the browser)
+  eq(await b.ev(`(() => { const P = []; for (let i = 0; i < 16; i++) P.push(50 * 4096 + (-117 + (i % 4)) + (i >> 2) * 4096); return [validMapDoc({ ...${JSON.stringify(doc)}, ponds: [P] }), validMapDoc({ ...${JSON.stringify(doc)}, ponds: [P], size: undefined })]; })()`), [true, false], 'a Large document’s pond is checked against its own edge');
   // shared: the list and the mountain's page tag it
   await b.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{}'); d.shared = [{ id: '${id}', owner: 'u-other', creator: 'Moss', name: ${JSON.stringify(doc.name)}, doc: ${JSON.stringify(doc)}, vertical: 1900, allow_copy: true, created_at: new Date().toISOString() }]; localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`);
   await b.ev(`openMapBrowser()`);
