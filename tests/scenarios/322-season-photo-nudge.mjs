@@ -3,6 +3,7 @@
 // starts framing; Later closes it for good. It comes on load for an entry already past Year 1, and never when the entry
 // already has a photo or hasn't finished a winter. The purple First Tracks button (overnight, on season entries) opens the
 // season panel with People's Choice first, shows a dot until a photo is in, and never covers the top bar or the side bar.
+// 4.65.1: the button stays during a day, and framing then pauses the day with Now's real light.
 import {openGame,eq,assert} from '../harness.mjs';
 const join=`(() => {activeSlot().season='first-tracks';writeSlots();state.cmp={id:'first-tracks',run:1,hi:1};state.season=1;state.phase='closed';
   for(let k=0;k<NV*NV;k++)NS[k]=50;refreshSnowState(todayWx());})()`;
@@ -41,8 +42,18 @@ export default async function({browser,url}) {
   eq([pnl.season,pnl.pcFirst,pnl.frame],['season',true,true],'C: it opens the season panel, People’s Choice above the score');
   await c.click('#cmpFab');eq(await c.ev(`selected`),null,'C: pressed again, it closes');
   assert(/›/.test(await c.ev(`$('tbSub').querySelector('.tb-cmp').textContent`)),'C: the time bar pill shows it opens something');
-  await c.ev(`(() => {openDay();state.speed=0;refreshTimebar(true);})()`);eq(await c.ev(`$('cmpFab').hidden`),true,'C: hidden while a day runs');
-  await c.ev(`(() => {state.phase='closed';refreshTimebar(true);})()`);eq(await c.ev(`$('cmpFab').hidden`),false,'C: back overnight');
+  // 4.65.1: there during a day too; framing then pauses the day, Now keeps the real light, and the day carries on after
+  await c.ev(`(() => {openDay();state.speed=2;state.time=15.5;refreshTimebar(true);})()`);eq(await c.ev(`$('cmpFab').hidden`),false,'C: there while a day runs');
+  await c.click('#cmpFab');await c.click('[data-action=pcFrame]');
+  const fz=await c.ev(`(() => {const t0=state.time;for(let n=0;n<50;n++)simStep(0.5);return {look:PC.look,lookNow,speed:state.speed,moved:state.time!==t0,now:!!$('pcBar').querySelector('[data-v=now]'),said:/paused/.test($('pcBar').textContent)};})()`);
+  eq([fz.look,fz.lookNow,fz.speed,fz.now,fz.said],['now',null,0,true,true],'C: framing during a day: paused, Now, its real light');
+  await c.click('#pcBar [data-v=dusk]');eq(await c.ev(`lookNow`),'dusk','C: Dusk still there');
+  await c.click('#pcBar [data-v=now]');eq(await c.ev(`lookNow`),null,'C: and back to Now');
+  await c.ev(`(async () => {await pcTake();})()`);
+  eq(await c.ev(`[state.speed,activeSlot().pc&&['day','dusk','night'].includes(activeSlot().pc.look),!!PC]`),[2,true,false],'C: taken: a gallery look, the day running again at its speed');
+  await c.ev(`(() => {delete activeSlot().pc;writeSlots();GAL.photos.delete(activeSlot().id);pcStart();})()`);await c.ev(`pcEnd()`);
+  eq(await c.ev(`state.speed`),2,'C: cancelled: carries on too');
+  await c.ev(`(() => {state.phase='closed';refreshTimebar(true);})()`);eq(await c.ev(`$('cmpFab').hidden`),false,'C: and overnight');
   await c.ev(`(() => {pcStart();})()`);eq(await c.ev(`getComputedStyle($('cmpFab')).display`),'none','C: hidden while framing');
   await c.ev(`pcEnd()`);
   await c.ev(`(async () => {await pcNudge();})()`);eq(await c.ev(`[$('cmpHi').hidden,!!state.cmp.pcAsk]`),[true,false],'C: no winter finished, no card');
@@ -61,6 +72,14 @@ export default async function({browser,url}) {
       for(const id of ['badge','tipsBtn','timebar','manage','cashBox']){const r=$(id).getBoundingClientRect();if(r.height&&f.left<r.right&&r.left<f.right&&f.top<r.bottom&&r.top<f.bottom)hit.push(id);}
       const m=$('manage').getBoundingClientRect();if(m.height&&m.bottom>innerHeight)hit.push('manage off screen');return hit;})()`);
     eq(hit,[],`E: ${w}×${h}, nothing covered`);
+  }
+  await e.ev(`(() => {openDay();state.speed=0;})()`);
+  for(const [w,h] of [[1280,800],[1000,625],[800,600],[390,844],[360,740]]){
+    await e.page.setViewportSize({width:w,height:h});await e.ev(`(() => {refreshTimebar(true);fitTopBar();cmpFabSync();})()`);
+    const hit=await e.ev(`(() => {const f=$('cmpFab').getBoundingClientRect(),hit=[];if(!f.height)return ['hidden'];
+      for(const id of ['badge','tipsBtn','timebar','manage','cashBox','skipCard']){const el=$(id);if(!el)continue;const r=el.getBoundingClientRect();if(r.height&&f.left<r.right&&r.left<f.right&&f.top<r.bottom&&r.top<f.bottom)hit.push(id);}
+      return hit;})()`);
+    eq(hit,[],`E: ${w}×${h} during a day, there and nothing covered`);
   }
   // Parking in Money counts every lot and garage (Phil, Dec 16: a visit said 96 spaces beside a garage)
   const pk=await d.ev(`(() => {buildStarter(true);const one=lotCapacity(),sum=()=>parks().reduce((a,P)=>a+parkSpaces(P),0);state.parks.push({...state.parks[0],id:'g2',name:'Garage',lv:3});
