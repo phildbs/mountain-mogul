@@ -557,6 +557,11 @@ span.bc-like { cursor: default; } span.bc-like:hover { border-color: var(--line)
 .crmodal h4 { margin: 4px 0 0; font: 800 13px var(--ui); letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); }
 .crmodal .cmp-sec .bcards { margin-top: 8px; }
 .cr-ph { font-weight: 700; color: #6a3fb8; }
+.cr-bio { margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(20, 36, 58, 0.05); font-size: 14px; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+.cr-mtns { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.cr-mtn { display: grid; width: 100%; text-align: left; padding: 0 0 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font: inherit; color: var(--ink); cursor: pointer; overflow: hidden; }
+.cr-mtn:hover { border-color: rgba(20, 36, 58, 0.3); }
+.cr-mtn b, .cr-mtn small { padding: 0 10px; } .cr-mtn small { color: var(--ink-2); font-size: 12px; }
 .who-wait { color: inherit; }
 .modal-bg#crisis { z-index: 31; } /* above Your mountains: a player mountain's card opens over the new-mountain list */
 .modal.cmtmodal { width: min(520px, 100%); gap: 12px; }
@@ -31068,9 +31073,10 @@ const creatorShown = () => (CLOUD.guest ? '' : CLOUD.profile ? (CLOUD.profile.pu
 async function loadProfile() {
   CLOUD.profile = null;
   if (!CLOUD.ready || CLOUD.guest || !CLOUD.uid) return;
-  const { data, error } = await CLOUD.sb.from('profiles').select('name, public').eq('id', CLOUD.uid).maybeSingle();
+  let { data, error } = await CLOUD.sb.from('profiles').select('name, public, bio').eq('id', CLOUD.uid).maybeSingle();
+  if (error && error.code === '42703') ({ data, error } = await CLOUD.sb.from('profiles').select('name, public').eq('id', CLOUD.uid).maybeSingle()); // before supabase/profile-bio.sql
   if (error) return;
-  if (data) { CLOUD.profile = { name: data.name, public: data.public }; return; }
+  if (data) { CLOUD.profile = { name: data.name, public: data.public, bio: data.bio || '' }; return; }
   // first time on profiles: carry over a creator name typed on one of this account's resorts
   const old = state.creator || (CLOUD.own || []).map((m) => m.creator).find(Boolean);
   if (old) await saveProfile(old, true);
@@ -31080,7 +31086,7 @@ const nameTaken = (err) => /name_taken|profiles_name_unique/.test((err && err.me
 async function saveProfile(name, pub) {
   const { data, error } = await CLOUD.sb.rpc('set_profile', { pname: name, ppublic: pub });
   if (error) return error;
-  CLOUD.profile = { name: data.name, public: data.public };
+  CLOUD.profile = { ...(CLOUD.profile || {}), name: data.name, public: data.public };
   CLOUD.boardAt = 0; loadBoard(true);
   return null;
 }
@@ -31857,7 +31863,7 @@ async function mbPics(ids, doc) {
     const docs = !paint.length ? [] : doc ? [{ id: ids[0], doc }] : ((await CLOUD.sb.from('shared_mountains').select('id, doc').in('id', paint).then((r) => r, () => ({}))).data || []);
     for (const r of docs) { try { const p = paintedDoc(r.doc, r.id); if (p) MB_PICS.set(r.id, p); } catch (e) { /* no picture */ } }
   }
-  for (const el of document.querySelectorAll('#crisis [data-pic], #pickList [data-pic]')) if (!el.firstChild && MB_PICS.has(el.dataset.pic)) el.innerHTML = `<img src="${MB_PICS.get(el.dataset.pic)}" alt="">`;
+  for (const el of document.querySelectorAll('#crisis [data-pic], #pickList [data-pic], #plBody [data-pic]')) if (!el.firstChild && MB_PICS.has(el.dataset.pic)) el.innerHTML = `<img src="${MB_PICS.get(el.dataset.pic)}" alt="">`;
 }
 /* ---------- Player mountains in the new-mountain list (4.39, Phil, Dec 4): shared mountains go on it by themselves
    once PICKS_MIN other players have built a resort on one, most players first (supabase/shared-mountain-picks.sql).
@@ -32796,7 +32802,7 @@ let cmReturn = null;
    Mountain. It reads that one player when it opens (the boards hold only the newest 500 resorts, and a cached name could
    outlive a private profile), opens over whatever was open, and closing puts you back where you were, drafts and all.
    Only public rows show, your own page too: a private profile shows nothing, and a private resort isn't hinted at. */
-const CR = { id: null, tok: 0, st: 'loading', name: '', rows: [], back: null };
+const CR = { id: null, tok: 0, st: 'loading', name: '', bio: '', rows: [], mtns: [], back: null };
 const crSeason = (r) => r.season && SEASONS[r.season] && seasonPhase(SEASONS[r.season]) !== 'soon';
 // A standings row from the resort itself, for when the standings haven't loaded (or don't have it).
 function crStandRow(r) {
@@ -32824,14 +32830,16 @@ function crHtml() {
   const rows = CR.rows, now = rows.filter((r) => r.season === SEASON_NOW && crSeason(r)), past = rows.filter((r) => r.season && r.season !== SEASON_NOW && crSeason(r)), rest = rows.filter((r) => !r.season);
   const shown = [...now, ...past, ...rest], sum = (k) => shown.reduce((a, r) => a + ((r.summary && r.summary[k]) || 0), 0);
   const best = Math.max(0, ...shown.map((r) => (r.summary && r.summary.bestGuests) || 0)), likes = rest.reduce((a, r) => a + likesOf('resort', r.id), 0);
-  const note = mine ? '<p class="help">This is your page as other players see it. Private resorts aren’t listed.</p>' : '';
+  const note = mine ? `<p class="help">This is your page as other players see it. Private resorts aren’t listed.${CR.bio ? '' : ' Add a few words about yourself under <button class="linkb" data-cr="profile">Your profile</button>.'}</p>` : '';
+  const bio = CR.bio ? `<p class="cr-bio">${esc(CR.bio)}</p>${fBoss() && !mine ? '<button class="linkb" data-cr="clearBio">Take down this About me</button>' : ''}` : '';
+  const mtns = CR.mtns.length ? `<h4>Mountains made (${CR.mtns.length})</h4><ul class="cr-mtns">${CR.mtns.map((m) => `<li><button type="button" class="cr-mtn" data-cr="mtn" data-v="${esc(m.id)}">${mbPicHtml(m.id)}<b>${esc(m.name)}</b><small>${fmtFt(Math.round((m.vertical || 0) / 10) * 10)} vertical · shared ${esc(dateLabelOf(Date.parse(m.created_at)))}</small></button></li>`).join('')}</ul>` : '';
   const S = SEASONS[SEASON_NOW];
   const season = now.length ? `<section class="cmp-sec"><h4><span class="sc-badge cmp">Season</span> ${esc(S.name)} · ${seasonPhase(S) === 'open' ? 'In progress' : seasonPhase(S) === 'voting' ? 'Closed' : 'Results'}</h4>
     <ul class="bcards">${now.map((r) => crCard(r, `<span class="cr-ph">${esc(crSeasonLine(r))}</span>`)).join('')}</ul></section>` : '';
   const others = `<h4>${now.length || past.length ? 'Other resorts' : 'Resorts'} (${rest.length})</h4>${rest.length ? `<ul class="bcards">${rest.sort((a, b) => ((b.summary.bestGuests || 0) - (a.summary.bestGuests || 0))).map((r) => crCard(r)).join('')}</ul>` : '<p class="help">No public resorts yet.</p>'}`;
   const old = past.length ? `<h4>Past seasons</h4><ul class="bcards">${past.map((r) => crCard(r, `<span class="cr-ph">${esc(SEASONS[r.season].name)} · ${esc(crSeasonLine(r))}</span>`)).join('')}</ul>` : '';
   return `<dl class="cr-stats"><div><dt>Resorts</dt><dd>${shown.length}</dd></div><div><dt>Best day</dt><dd>${best.toLocaleString('en-US')}</dd></div><div><dt>Stars</dt><dd>★${sum('stars')}</dd></div><div><dt>Likes</dt><dd>❤${likes}</dd></div></dl>
-    ${note}${season}${others}${old}${kotmRecordHtml(CR.id)}`;
+    ${bio}${note}${season}${others}${mtns}${old}${kotmRecordHtml(CR.id)}`;
 }
 function crRender() {
   if ($('plBox').hidden) return;
@@ -32844,15 +32852,19 @@ async function crLoad() {
   const id = CR.id, tok = ++CR.tok;
   CR.st = 'loading'; crRender();
   const ask = (q) => q.then((r) => r, (e) => ({ error: e }));
-  const [p, ms] = await Promise.all([
-    ask(CLOUD.sb.from('profiles').select('name').eq('id', id).eq('public', true).maybeSingle()), // public only, your own too
+  const prof = (cols) => ask(CLOUD.sb.from('profiles').select(cols).eq('id', id).eq('public', true).maybeSingle()); // public only, your own too
+  let [p, ms, sm] = await Promise.all([prof('name, bio'),
     ask(CLOUD.sb.from('mountains').select('id, owner, summary, season, updated_at').eq('owner', id).eq('public', true).order('updated_at', { ascending: false }).limit(50)),
+    ask(CLOUD.sb.from('shared_mountains').select('id, name, vertical, created_at').eq('owner', id).order('created_at', { ascending: false }).limit(30)), // mountains they shared
   ]);
+  if (p.error && p.error.code === '42703') p = await prof('name'); // before supabase/profile-bio.sql
   if (tok !== CR.tok) return; // another player, or closed
   if (p.error || ms.error) { CR.st = 'err'; crRender(); return; }
   if (!p.data || !p.data.name) { CR.st = 'private'; CR.rows = []; crRender(); return; }
-  CR.name = p.data.name; CR.rows = (ms.data || []).filter((r) => r.summary && r.summary.name && (!r.season || crSeason(r)));
+  CR.name = p.data.name; CR.bio = p.data.bio || ''; CR.rows = (ms.data || []).filter((r) => r.summary && r.summary.name && (!r.season || crSeason(r)));
+  CR.mtns = sm.data || []; // (none if the table isn't there)
   CR.st = 'ok'; crRender();
+  if (CR.mtns.length) mbPics(CR.mtns.map((m) => m.id));
   const ids = CR.rows.filter((r) => !r.season).map((r) => r.id);
   if (ids.length) { // likes for resorts the boards don't hold
     const so = await ask(CLOUD.sb.rpc('social_counts').in('mountain_id', ids));
@@ -32872,7 +32884,7 @@ function openCreator(id, from) {
   if (!id) return;
   if (!CLOUD.ready || !CLOUD.sb) { toast('Player pages need a connection to the server.', true); return; }
   if ($('plBox').hidden) CR.back = from || (document.activeElement !== document.body ? document.activeElement : null);
-  CR.id = id; CR.rows = []; CR.name = '';
+  CR.id = id; CR.rows = []; CR.mtns = []; CR.name = ''; CR.bio = '';
   $('plBox').hidden = false; onTop($('plBox'));
   crLoad();
   loadKotmRecord(id);
@@ -32890,6 +32902,11 @@ $('plBox').addEventListener('click', (e) => {
   const b = e.target.closest('[data-cr], [data-action=visit]'); if (!b || b.disabled) return;
   if (b.dataset.cr === 'retry') crLoad();
   else if (b.dataset.cr === 'profile') { closeCreator(); openCommunity('profile'); }
+  else if (b.dataset.cr === 'mtn') { const v = b.dataset.v; closeCreator(); openSharedMountain(v); } // its own window, under where the card was
+  else if (b.dataset.cr === 'clearBio') { // Phil: take an About me down
+    const id = CR.id; b.disabled = true;
+    CLOUD.sb.rpc('clear_profile_bio', { pid: id }).then(({ error }) => { if (error) { toast('Couldn’t take it down. Try again in a moment.', true); b.disabled = false; return; } toast('About me taken down.'); if (CR.id === id) { CR.bio = ''; crRender(); } }, () => { b.disabled = false; });
+  }
   else if (b.dataset.action === 'visit') crVisit(b.dataset.v);
 });
 // Escape closes the card when it's on top (before the comments' own Escape, which is on the document).
@@ -33065,6 +33082,7 @@ function meHtml() {
   if (CLOUD.guest) return '<p class="help">Creator profiles need an account. Sign in on the title screen with Google or email to put one name on all your resorts and get your own creator page.</p>';
   return `<form class="cm-profile" id="cmMeForm">
       <label>Creator name<input id="cmCreator" maxlength="24" autocomplete="off" placeholder="Your name on the leaderboards"></label>
+      <label>About me <small class="help">(optional, shows on your player card)</small><textarea id="cmBio" maxlength="200" rows="3" placeholder="What you like to build, your favourite mountain…"></textarea></label>
       <label class="pubrow"><input type="checkbox" id="cmProfPublic"><span><b>Public profile</b><small>Let people tap your name to see your public resorts and season entry. Turn this off to show as “A player” on resorts. Your name still appears on posts, comments and mountains you share.</small></span></label>
       <div class="row"><button class="btn" type="submit">Save profile</button>${CLOUD.profile ? '<button class="btn secondary" type="button" data-action="creator" id="cmMyPage">See my page</button>' : ''}</div>
     </form>`;
@@ -33073,6 +33091,7 @@ function fillMe() {
   if (!$('cmCreator')) return;
   $('cmCreator').value = (CLOUD.profile && CLOUD.profile.name) || '';
   $('cmProfPublic').checked = !CLOUD.profile || CLOUD.profile.public;
+  $('cmBio').value = (CLOUD.profile && CLOUD.profile.bio) || '';
 }
 let accountCache = '';
 const OWNER_EMAIL = 'phildbs@gmail.com'; // only shows the Stats links; the stats themselves are checked by the database
@@ -34478,8 +34497,14 @@ $('cmMe').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = $('cmCreator').value.replace(/\s+/g, ' ').trim().slice(0, 24);
   if (!name) { toast('Type a creator name first.', true); return; }
+  const bio = $('cmBio').value.trim(), bioWas = (CLOUD.profile && CLOUD.profile.bio) || '';
   const err = await saveProfile(name, $('cmProfPublic').checked);
   if (err) { toast(/sign_in/.test(err.message) ? 'Sign in to make a creator profile.' : nameTaken(err) ? `Another player is already called ${name}. Pick a different name.` : `Couldn’t save your profile: ${err.message}`, true); return; }
+  if (bio !== bioWas) { // About me (supabase/profile-bio.sql): after the name, as it needs a profile
+    const r = await CLOUD.sb.rpc('set_profile_bio', { pbio: bio }).then((x) => x, (e) => ({ error: e }));
+    if (r.error) { toast(/not_friendly/.test(r.error.message || '') ? 'Your name is saved, but About me has a word the filter doesn’t allow. Try other words.' : r.error.code === 'PGRST202' ? 'Your name is saved. About me isn’t ready yet.' : 'Your name is saved, but About me couldn’t be. Try again in a moment.', true); refreshCommunity(); return; }
+    CLOUD.profile.bio = r.data || '';
+  }
   toast(CLOUD.profile.public ? `Saved. ${CLOUD.profile.name} now shows on all your public resorts.` : 'Saved. Your profile is private.');
   refreshCommunity();
 });
@@ -34599,7 +34624,9 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
-  { v: '4.66.1', date: 'Dec 16, 2026', title: 'More names open player cards', small: true, items: [
+  { v: '4.67.0', date: 'Dec 16, 2026', title: 'About me, and mountains on player cards', sum: 'Write a few words about yourself under Your profile: they show on your player card, along with the mountains you’ve shared.', items: [
+    'About me: write up to 200 letters about yourself under Your profile. It shows on your player card while your profile is public.',
+    'Player cards now list the mountains a player has shared from the mountain editor. Tap one to open it.',
     'The creator’s name on Resort of the day opens their player card. Tap anywhere else on it to visit, as before.',
     'Authors’ names in the forum’s thread list open their player cards too. The rest of the row still opens the thread.',
   ] },

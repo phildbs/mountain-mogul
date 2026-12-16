@@ -883,6 +883,15 @@ function query(table) {
         }
         put(d); return { data: { id: args.pid, creator: n, allow_copy: allow }, error: null };
       }
+      if (fn === 'set_profile_bio' || fn === 'clear_profile_bio') { // supabase/profile-bio.sql; d.noBio: before it
+        if (d.noBio) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
+        if (fn === 'clear_profile_bio') { if (!(d.users[me] || {}).boss) return { data: null, error: { code: '42501', message: 'not_allowed' } }; if ((d.profiles || {})[args.pid]) d.profiles[args.pid].bio = ''; put(d); return { data: null, error: null }; }
+        if (!me || (d.users[me] || {}).anon) return { data: null, error: { code: '42501', message: 'sign_in_needed' } };
+        const p = (d.profiles || {})[me]; if (!p) return { data: null, error: { code: '22023', message: 'name_needed' } };
+        const b = String(args.pbio || '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 200);
+        if (/\bshit\b/i.test(b)) return { data: null, error: { code: '22023', message: 'not_friendly' } };
+        p.bio = b; put(d); return { data: b, error: null };
+      }
       if (fn !== 'set_profile') return { data: null, error: { message: 'no function ' + fn } };
       if (!me || (d.users[me] || {}).anon) return { data: null, error: { code: '42501', message: 'sign_in_needed' } };
       const n = String(args.pname || '').replace(/\s+/g, ' ').trim().slice(0, 24);

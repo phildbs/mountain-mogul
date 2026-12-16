@@ -23,6 +23,12 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`CLOUD.profile`), { name: 'Sam T', public: true }, 'saving the profile');
   const rows = () => g.ev(`JSON.parse(localStorage.getItem('FAKE_DB')).rows.filter((r) => r.owner === 'sam').map((r) => r.summary.creator)`);
   assert((await rows()).length >= 1 && (await rows()).every((c) => c === 'Sam T'), 'the name is on every one of their resorts');
+  // About me: saved with the profile; the word filter can refuse it
+  await g.ev(`(() => { $('cmCreator').value = 'Sam T'; $('cmBio').value = 'Total shit.'; $('cmMeForm').requestSubmit(); })()`); await g.wait(500);
+  assert(/word the filter/.test(await g.ev(`$('toast').textContent`)), 'a rude About me is refused');
+  await g.ev(`(() => { $('cmBio').value = '  I build big bowls.  '; $('cmMeForm').requestSubmit(); })()`); await g.wait(500);
+  eq(await g.ev(`[CLOUD.profile.bio, JSON.parse(localStorage.getItem('FAKE_DB')).profiles.sam.bio]`), ['I build big bowls.', 'I build big bowls.'], 'About me saved');
+  await g.ev(fake(`(d) => { d.shared = [{ id: 'm-sam', owner: 'sam', creator: 'Sam T', name: 'Sam Hills', vertical: 2040, allow_copy: true, created_at: new Date().toISOString(), doc: null }]; }`));
   // their page opens over Your profile, and closing it goes back there
   await g.click('#cmMyPage');
   await until(g, () => /Sam T/.test(document.getElementById('plTitle').textContent) && /Resorts/.test(document.getElementById('plBody').textContent), 'my card');
@@ -60,6 +66,12 @@ export default async function ({ browser, url }) {
       others: [...b.querySelectorAll(':scope > ul.bcards .bcard')].map((x) => x.querySelector('b').textContent), visits: b.querySelectorAll('[data-action=visit].visitb').length,
       resorts: b.querySelector('.cr-stats dd').textContent, text: b.textContent, sec1: b.firstElementChild.className }; })()`);
   eq(card.title, 'Sam T', 'the card is titled with the name');
+  eq(await h.ev(`$('plBody').querySelector('.cr-bio') && $('plBody').querySelector('.cr-bio').textContent`), 'I build big bowls.', 'About me shows on the card');
+  eq(await h.ev(`[...$('plBody').querySelectorAll('.cr-mtn b')].map((b) => b.textContent)`), ['Sam Hills'], 'and the mountains Sam shared');
+  const opened = await h.ev(`(() => { const was = openSharedMountain; let got = null; openSharedMountain = (id) => { got = id; }; $('plBody').querySelector('.cr-mtn').click(); openSharedMountain = was; return got; })()`);
+  eq([opened, await h.ev(`$('plBox').hidden`)], ['m-sam', true], 'a mountain closes the card and opens its own page');
+  await h.click('#cmBoard .who-link[data-who=sam]');
+  await until(h, () => /Birch Entry/.test(document.getElementById('plBody').textContent), 'Sam’s card again');
   eq(card.season, ['Birch Entry'], 'the season entry leads, in its own section');
   assert(/Year 2 of 3 · 1,500 points so far/.test(card.line), 'the entry: its year and points so far: ' + card.line);
   eq(card.others.length, 5, `all five ordinary resorts, with no See all step (${card.others})`);
