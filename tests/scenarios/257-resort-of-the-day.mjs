@@ -15,6 +15,18 @@ export default async function ({ browser, url }) {
   await g.ev(seed()); await g.ev('location.reload()').catch(() => {}); await g.reloaded();
   await until(g, `!$('rotdCard').hidden`);
   assert(/Resort of the day/i.test(await card(g)) && /Big Fit/i.test(await card(g)) && /by Ana/.test(await card(g)), `a player's resort, not only staff picks (${await card(g)})`);
+  // (4.66) the creator's name opens their card; the rest of the card still visits
+  eq(await g.ev(`[$('rotdCard').tagName, !!$('rotdCard').querySelector('.rd-hit'), $('rotdCard').querySelector('.who-link[data-who=o1]') && $('rotdCard').querySelector('.who-link').textContent]`), ['DIV', true, 'Ana'], 'the name is a button of its own');
+  await g.ev(`(() => { window.__visits = []; const was = visitResort; visitResort = (id) => { window.__visits.push(id); }; window.__unvisit = () => { visitResort = was; }; })()`);
+  await g.ev(`$('rotdCard').querySelector('.who-link').click()`);
+  await until(g, `!$('plBox').hidden`);
+  eq(await g.ev(`window.__visits`), [], 'tapping the name opens the card, not a visit');
+  await g.ev(`closeCreator()`);
+  const at = await g.ev(`(() => { $('rotdCard').scrollIntoView({ block: 'center' }); const r = $('rotdCard').querySelector('.rpic').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  await g.page.mouse.click(at[0], at[1]); // on the picture
+  await until(g, `window.__visits.length`);
+  eq(await g.ev(`window.__visits`), ['r0'], 'the rest of the card visits');
+  await g.ev(`window.__unvisit()`);
   const d1 = await g.ev(`JSON.parse(localStorage.getItem('FAKE_DB')).rotd`);
   eq(d1.map((r) => [r.mountain_id, r.skipped]), [['r0', false]], 'picked once, and kept');
 
@@ -25,7 +37,7 @@ export default async function ({ browser, url }) {
   await g.ev(`(async () => { ROTD.at = 0; showTitle(); await loadRotd(); })()`); await g.wait(300);
   assert(/yours!/.test(await card(g)) && /\$500,000 for you when you next play it/.test(await card(g)), `the card says it's yours (${await card(g)})`);
   assert(/Today’s Resort of the day!/.test(await g.ev(`[...document.querySelectorAll('#title .sc-rotd')].map((x) => x.textContent).join(' ')`)), 'and your resort’s card says so');
-  await g.click('#rotdCard'); await g.wait(200);
+  await g.click('#rotdCard .rd-hit'); await g.wait(200);
   eq(await g.ev(`!!visiting`), false, 'tapping it doesn’t try to visit your own');
   await g.click('#startBtn'); await g.wait(600);
   const cash = await g.ev(`state.cash`);

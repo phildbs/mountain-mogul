@@ -52,7 +52,15 @@ export default async function ({ browser, url }) {
   // Feature requests: Top first; vote as a guest
   await g.click(fsel('cat', 'ideas')); await until(g, `FORUM.cat === 'ideas' && FORUM.list`);
   eq([await rows(g), await g.ev(`FORUM.sort`)], [['Freeride bowl', 'Night races'], 'top'], 'feature requests, most wanted first');
-  await g.click(fsel('open', '25')); await until(g, `FORUM.thread && FORUM.replies`);
+  // (4.66) an author's name in the list opens their card, not the thread; the rest of the row opens the thread
+  await until(g, `$('fBody').querySelector('.f-row .who-link[data-who=kim]')`);
+  await g.ev(`$('fBody').querySelector('.f-row .who-link[data-who=kim]').click()`);
+  await until(g, `!$('plBox').hidden && CR.st !== 'loading'`);
+  eq(await g.ev(`[FORUM.view, $('plTitle').textContent]`), ['list', 'Kim'], 'the name opens Kim’s card over the list');
+  await g.ev(`closeCreator()`);
+  const box = await g.ev(`(() => { const r = $('fBody').querySelector('.f-open[data-v="25"]').closest('.f-row').getBoundingClientRect(); return [r.right - 30, r.bottom - 8]; })()`);
+  await g.page.mouse.click(box[0], box[1]); await until(g, `FORUM.thread && FORUM.thread.id === 25 && FORUM.replies`); // a corner of the row, away from the title
+
   let b = await body(g);
   assert(/Freeride bowl.*Phil Developer.*Mark out an ungroomed bowl\. From the old roadmap\./i.test(b) && /1 reply.*Kim.*Yes please!/.test(b), `the thread and its replies (${b})`);
   assert(/Sign in on the title screen to reply/.test(b), 'a guest is told how to reply');
