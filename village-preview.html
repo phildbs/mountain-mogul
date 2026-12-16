@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Village preview: rink and pool</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=Figtree:wght@400;500;600;700&display=swap">
+<style>
+:root { --ink: #1c2430; --ink-2: #4a5566; --line: #d5dce5; --paper: #ffffffee; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #c9d6e2; font: 14px Figtree, system-ui, sans-serif; color: var(--ink); touch-action: none; }
+canvas { display: block; }
+#ui { position: absolute; z-index: 2; top: 10px; left: 10px; right: 10px; max-width: 380px; background: var(--paper); border-radius: 14px; padding: 10px 12px; box-shadow: 0 4px 18px #0002; }
+#ui h1 { font: 800 22px 'Big Shoulders Display', 'Arial Narrow', sans-serif; text-transform: uppercase; margin: 0; flex: 1; }
+.top { display: flex; align-items: center; gap: 8px; }
+#fold { border: 0; background: none; font-size: 18px; padding: 4px 8px; cursor: pointer; color: var(--ink-2); }
+#ui.folded .body { display: none; }
+.lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); margin: 10px 0 4px; }
+select { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: #fff; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 10px; font: 600 12px Figtree, sans-serif; color: var(--ink-2); cursor: pointer; }
+.chips button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.help { margin: 8px 0 0; font-size: 12px; color: var(--ink-2); }
+#tags { position: absolute; inset: 0; pointer-events: none; }
+.tag { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); background: #fffe; border-radius: 8px; padding: 3px 7px; font-size: 11px; font-weight: 600; white-space: nowrap; box-shadow: 0 1px 4px #0002; }
+.tag small { display: block; font-weight: 500; color: var(--ink-2); }
+.tag.miss { background: #fff9; color: var(--ink-2); font-style: italic; }
+#err { position: absolute; bottom: 10px; left: 10px; right: 10px; background: #fee; color: #900; padding: 10px; border-radius: 10px; display: none; white-space: pre-wrap; }
+.legend { font-size: 12px; color: var(--ink-2); margin: 6px 0 0; }
+</style>
+</head><body>
+<div id="ui">
+  <div class="top"><h1>Rink and pool</h1><button id="fold" aria-label="Fold the panel">–</button></div>
+  <div class="body">
+    <div class="lbl">Show</div>
+    <div class="chips" id="rows"></div>
+    <div class="lbl">Themes side by side</div>
+    <div class="chips" id="themes"></div>
+    <div class="lbl">Light</div>
+    <div class="chips"><button id="day" aria-pressed="true">Day</button><button id="eve" aria-pressed="false">Evening</button><button id="still" aria-pressed="false">Pause skaters</button></div>
+    <p class="legend">Planned buildings, not in the game yet. Ice comes in any shape: a rectangle, an oval, or painted freehand.</p>
+    <p class="help">Drag to turn · pinch or scroll to zoom · two fingers or right-drag to move · tap a building to fly to it.</p>
+  </div>
+</div>
+<div id="tags"></div>
+<div id="err"></div>
+<script src="vendor/three.min.js"></script>
+<script>
+// A preview of the planned ice rink and indoor pool. The models come straight from index.html (the slice from BTYPES
+// to the theme list, as building-preview.html reads it), so this shows what the game will draw. Nothing saves or goes online.
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+const $ = (id) => document.getElementById(id);
+const fail = (e) => { $('err').style.display = 'block'; $('err').textContent = 'Could not load the buildings: ' + (e && e.message || e); };
+
+fetch('index.html').then((r) => r.text()).then((src) => {
+  const a = src.indexOf('const BTYPES = {'), b0 = src.indexOf('function setBTheme('), b = src.indexOf('\n', b0);
+  if (a < 0 || b0 < 0) throw new Error('index.html has changed shape: BTYPES or setBTheme is missing');
+  const STEEL = new THREE.MeshLambertMaterial({ color: 0x6b7380 });
+  const extra = [];
+  const grab = (n) => {
+    let i = src.indexOf(`\nfunction ${n}(`);
+    if (i >= 0) return src.slice(i, src.indexOf('\n}\n', i) + 3);
+    i = src.search(new RegExp(`\\n(const|let) ${n} = `));
+    if (i >= 0) return src.slice(i, src.indexOf(';\n', i) + 2);
+  };
+  for (let tries = 0; ; tries++) {
+    try {
+      const G = new Function('THREE', 'renderer', 'STEEL', 'DEV', 'SUMMER_ON', 'GROOM_ON', extra.join('') + src.slice(a, b) + '\nreturn { THEMES, BM, VILLAGE };')(THREE, renderer, STEEL, false, true, true);
+      if (!G.VILLAGE) throw new Error('index.html has no rink and pool models on this version');
+      return start(G);
+    } catch (e) {
+      const m = e instanceof ReferenceError && /^(\w+) is not defined/.exec(e.message), more = m && tries < 20 && grab(m[1]);
+      if (!more) throw e;
+      extra.push(more);
+    }
+  }
+}).catch(fail);
+
+function start({ THEMES, BM, VILLAGE: V }) {
+  const WIN_ON = 0xffcf7a, WIN_DAY = 0x93b3cc;
+  const q = new URLSearchParams(location.search);
+  // A freehand patch, as a player might paint it with the brush: squares half a unit wide.
+  const blob = new Set(); for (let i = -7; i <= 7; i++) for (let j = -4; j <= 4; j++) { const x = i / 7, z = j / 4; if (x * x + z * z * (1.1 + 0.5 * Math.sin(i * 0.7)) < 1 && !(i > 2 && j < -1)) blob.add(`${i},${j}`); }
+  for (let i = 5; i <= 9; i++) for (let j = 1; j <= 3; j++) blob.add(`${i},${j}`); // a little bay off one end
+  const ICE = {
+    rect: { label: 'Rectangle · default', loops: [V.rinkLoop(5.0, 2.6)], w: 5.0, d: 2.6, n: 45 },
+    pond: { label: 'Pond rink · smallest', loops: [V.rinkLoop(2.4, 1.4)], w: 2.4, d: 1.4, n: 20 },
+    oval: { label: 'Oval', loops: [V.rinkLoop(5.0, 3.0, true)], w: 5.0, d: 3.0, n: 45 },
+    free: { label: 'Painted freehand', loops: V.cellLoops(blob, 0.5), w: 8.6, d: 4.6, n: 50 },
+    big: { label: 'Hockey size · largest', loops: [V.rinkLoop(7.0, 3.5)], w: 7.0, d: 3.5, n: 120 },
+  };
+  const ROWS = [
+    { k: 'rink', label: 'Skate rink', themed: true },
+    { k: 'shapes', label: 'Ice shapes', themed: false },
+    { k: 'pool', label: 'Indoor pool', themed: true },
+    { k: 'park', label: 'Water park', themed: true },
+  ];
+  let rowsOn = (q.get('r') || 'rink,shapes,pool,park').split(',').filter((k) => ROWS.some((R) => R.k === k));
+  let shown = (q.get('t') || Object.keys(THEMES).join(',')).split(',').filter((k) => THEMES[k]);
+  if (!shown.length) shown = ['classic'];
+  if (!rowsOn.length) rowsOn = ['rink'];
+  let paused = false;
+
+  const scene = new THREE.Scene();
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x7d8ca0, 0.7); scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffffff, 0.8); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); scene.add(sun); scene.add(sun.target);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), new THREE.MeshLambertMaterial({ color: 0xf2f5fa }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 1000);
+  const view = { yaw: 0.45, pitch: 0.6, dist: 30, target: new THREE.Vector3(), goal: null };
+  let root = new THREE.Group(), tags = [], skaters = [];
+  scene.add(root);
+
+  $('rows').innerHTML = ROWS.map((R) => `<button data-k="${R.k}" aria-pressed="${rowsOn.includes(R.k)}">${R.label}</button>`).join('');
+  $('rows').onclick = (e) => {
+    const k = e.target.dataset && e.target.dataset.k; if (!k) return;
+    rowsOn = rowsOn.includes(k) ? (rowsOn.length > 1 ? rowsOn.filter((x) => x !== k) : rowsOn) : ROWS.map((R) => R.k).filter((x) => rowsOn.includes(x) || x === k);
+    [...$('rows').children].forEach((b) => b.setAttribute('aria-pressed', rowsOn.includes(b.dataset.k))); build(true);
+  };
+  const drawThemes = () => { $('themes').innerHTML = Object.entries(THEMES).map(([k, T]) => `<button data-k="${k}" aria-pressed="${shown.includes(k)}" title="${T.note}">${T.label}</button>`).join(''); };
+  $('themes').onclick = (e) => {
+    const k = e.target.dataset && e.target.dataset.k; if (!k) return;
+    shown = shown.includes(k) ? (shown.length > 1 ? shown.filter((x) => x !== k) : shown) : Object.keys(THEMES).filter((x) => shown.includes(x) || x === k);
+    drawThemes(); build(true);
+  };
+  const light = (on) => {
+    $('day').setAttribute('aria-pressed', !on); $('eve').setAttribute('aria-pressed', on);
+    BM.glow.color.setHex(on ? WIN_ON : WIN_DAY);
+    scene.background = new THREE.Color(on ? 0x34406a : 0xc9d6e2);
+    hemi.intensity = on ? 0.5 : 0.7; hemi.color.setHex(on ? 0x9fb0d8 : 0xffffff); sun.intensity = on ? 0.12 : 0.8;
+  };
+  $('day').onclick = () => light(false); $('eve').onclick = () => light(true);
+  $('still').onclick = () => { paused = !paused; $('still').setAttribute('aria-pressed', paused); };
+  $('fold').onclick = () => { const f = $('ui').classList.toggle('folded'); $('fold').textContent = f ? '+' : '–'; };
+
+  // Skaters: guest-sized figures going round inside the boards, beginners slow and near the rail.
+  const COATS = [0xd94f2a, 0x2a6fd9, 0xe0a21b, 0x2f9e6a, 0x8a4fd1, 0x24272e, 0xe86a9a, 0x1f9c8f];
+  const SKIN = new THREE.MeshLambertMaterial({ color: 0xe8b894 }), LEGS = new THREE.MeshLambertMaterial({ color: 0x2b2f3a });
+  const coatMats = COATS.map((c) => new THREE.MeshLambertMaterial({ color: c }));
+  const legG = new THREE.CylinderGeometry(0.03, 0.03, 0.17, 6).translate(0, 0.085, 0), bodyG = new THREE.CylinderGeometry(0.06, 0.07, 0.19, 8).translate(0, 0.26, 0);
+  const headG = new THREE.SphereGeometry(0.045, 8, 6).translate(0, 0.395, 0), hatG = new THREE.SphereGeometry(0.047, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.405, 0);
+  function figure(i) {
+    const g = new THREE.Group(), coat = coatMats[i % coatMats.length];
+    for (const s of [-1, 1]) { const l = new THREE.Mesh(legG, LEGS); l.position.x = s * 0.035; l.castShadow = true; g.add(l); }
+    for (const [geo, m] of [[bodyG, coat], [headG, SKIN], [hatG, coatMats[(i + 3) % coatMats.length]]]) { const o = new THREE.Mesh(geo, m); o.castShadow = true; g.add(o); }
+    return g;
+  }
+  function addSkaters(I, x0, z0) {
+    const outer = I.loops.reduce((a, b) => (b.length > a.length ? b : a)), cx = outer.reduce((s, p) => s + p[0], 0) / outer.length, cz = outer.reduce((s, p) => s + p[1], 0) / outer.length;
+    const n = Math.min(26, Math.round(I.n * 0.4));
+    for (let i = 0; i < n; i++) {
+      const lane = 0.55 + (i % 4) * 0.1 + Math.random() * 0.04, beginner = i % 5 === 0;
+      const f = beginner ? 0.86 : lane, path = outer.map(([x, z]) => [cx + (x - cx) * f, cz + (z - cz) * f]);
+      if (!path.every(([x, z]) => V.inLoop(outer, x, z))) continue;
+      const L = []; let tot = 0; path.forEach((p, j) => { const q = path[(j + 1) % path.length]; L.push(tot); tot += Math.hypot(q[0] - p[0], q[1] - p[1]); });
+      const g = figure(i); root.add(g);
+      skaters.push({ g, path, L, tot, s: Math.random() * tot, v: beginner ? 0.25 : 0.55 + Math.random() * 0.35, x0, z0, ph: Math.random() * 6, beginner });
+    }
+  }
+  function moveSkaters(dt) {
+    for (const S of skaters) {
+      if (!paused) S.s = (S.s + S.v * dt) % S.tot;
+      let j = 0; while (j < S.L.length - 1 && S.L[j + 1] <= S.s) j++;
+      const p = S.path[j], q = S.path[(j + 1) % S.path.length], seg = Math.max(1e-6, (j + 1 < S.L.length ? S.L[j + 1] : S.tot) - S.L[j]), t = (S.s - S.L[j]) / seg;
+      const t2 = performance.now() / 1000 * (S.beginner ? 2 : 3.2) + S.ph;
+      S.g.position.set(S.x0 + p[0] + (q[0] - p[0]) * t, 0.04 + (S.beginner ? Math.abs(Math.sin(t2)) * 0.01 : 0), S.z0 + p[1] + (q[1] - p[1]) * t);
+      S.g.rotation.y = Math.atan2(q[0] - p[0], q[1] - p[1]);
+      S.g.rotation.z = S.beginner ? Math.sin(t2) * 0.12 : Math.sin(t2) * 0.06 - 0.08; // a push and glide; beginners wobble
+    }
+  }
+
+  // One piece of the grid: what it is, its size and how to make it.
+  function pieces() {
+    const out = [];
+    for (const R of ROWS) {
+      if (!rowsOn.includes(R.k)) continue;
+      if (R.k === 'rink') for (const t of shown) out.push({ row: R.k, theme: t, label: 'Skate rink', sub: THEMES[t].label, ice: ICE.rect, w: 5.4, d: ICE.rect.d + 2.4 });
+      if (R.k === 'shapes') for (const s of ['pond', 'oval', 'free', 'big']) out.push({ row: R.k, theme: shown[0], label: ICE[s].label, sub: `About ${ICE[s].n} skaters · ${THEMES[shown[0]].label} hut`, ice: ICE[s], w: ICE[s].w + 0.4, d: ICE[s].d + 2.4 });
+      if (R.k === 'pool') for (const t of shown) out.push({ row: R.k, theme: t, label: 'Indoor pool', sub: THEMES[t].label, tier: 0, w: 4.6, d: 3.6 });
+      if (R.k === 'park') for (const t of shown) out.push({ row: R.k, theme: t, label: 'Water park', sub: THEMES[t].label, tier: 1, w: 6.6, d: 5.0 });
+    }
+    return out;
+  }
+  function placePiece(P, x, z) {
+    let top;
+    if (P.ice) {
+      const hz = z - P.d / 2 + 0.8, iz = hz + 1.25 + P.ice.d / 2; // the hut at the back, facing the ice and its gate
+      const hut = V.modelSkateHut(P.theme).build(); hut.position.set(x + 0.4, 0, hz); root.add(hut);
+      const ice = V.modelIce(P.ice.loops, { gate: { x: 0.4, z: -P.ice.d / 2 } }).build(); ice.position.set(x, 0, iz); root.add(ice);
+      for (const g of [ice, hut]) g.traverse((o) => { if (o.isMesh) o.userData.at = { x, z, w: P.w, d: P.d }; });
+      addSkaters(P.ice, x, iz);
+      top = 1.4;
+    } else {
+      const g = V.modelPool(P.tier, P.theme).build(); g.position.set(x, 0, z); root.add(g);
+      g.traverse((o) => { if (o.isMesh) o.userData.at = { x, z, w: P.w, d: P.d }; });
+      top = new THREE.Box3().setFromObject(g).max.y + 0.3;
+    }
+    const el = document.createElement('div'); el.className = 'tag'; el.innerHTML = `${P.label}<small>${P.sub}</small>`;
+    $('tags').appendChild(el); tags.push({ el, p: new THREE.Vector3(x, top, P.ice ? z - P.d / 2 + 0.8 : z) });
+  }
+
+  const bounds = (bs) => {
+    const lo = new THREE.Vector3(Infinity, 0, Infinity), hi = new THREE.Vector3(-Infinity, 3, -Infinity);
+    for (const b of bs) { lo.x = Math.min(lo.x, b.x - b.w / 2); hi.x = Math.max(hi.x, b.x + b.w / 2); lo.z = Math.min(lo.z, b.z - b.d / 2); hi.z = Math.max(hi.z, b.z + b.d / 2); }
+    return { lo, hi, mid: lo.clone().add(hi).multiplyScalar(0.5).setY(0.8), size: Math.max(hi.x - lo.x, hi.z - lo.z) };
+  };
+  function frameOn(B) {
+    const corners = []; for (const x of [B.lo.x, B.hi.x]) for (const y of [0, 2]) for (const z of [B.lo.z, B.hi.z]) corners.push(new THREE.Vector3(x, y, z));
+    const fits = (d) => { place(B.mid, d); return corners.every((c) => { const p = c.clone().project(cam); return Math.abs(p.x) < 0.92 && p.y < 0.9 && p.y > -0.92; }); };
+    let a = 3, b = 400; for (let i = 0; i < 30; i++) { const m = (a + b) / 2; if (fits(m)) b = m; else a = m; }
+    place(view.target, view.dist);
+    view.goal = { target: B.mid, dist: b };
+  }
+  function place(t, d) {
+    const cp = Math.cos(view.pitch);
+    cam.position.set(t.x + Math.sin(view.yaw) * cp * d, t.y + Math.sin(view.pitch) * d, t.z + Math.cos(view.yaw) * cp * d);
+    cam.lookAt(t);
+    const below = $('ui').getBoundingClientRect().bottom, sh = innerWidth < 700 ? -below / 2 : 0;
+    if (sh !== cam.view?.offsetY) cam.setViewOffset(innerWidth, innerHeight, 0, sh, innerWidth, innerHeight);
+    cam.updateMatrixWorld();
+  }
+  // Rows of pieces; on a tall screen (a phone) each row is a column, so the themes stack.
+  function build(fly) {
+    scene.remove(root); root.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    root = new THREE.Group(); scene.add(root); skaters = [];
+    $('tags').innerHTML = ''; tags = [];
+    const list = pieces(), tall = innerWidth < innerHeight, boxes = [];
+    let run = 0;
+    for (const row of rowsOn) {
+      const P = list.filter((p) => p.row === row); if (!P.length) continue;
+      const span = Math.max(...P.map((p) => (tall ? p.w : p.d))) + 3;
+      let along = 0; const total = P.reduce((s, p) => s + (tall ? p.d : p.w) + 1.2, 0);
+      for (const p of P) {
+        const size = (tall ? p.d : p.w) + 1.2, c = -total / 2 + along + size / 2; along += size;
+        const x = tall ? run + span / 2 : c, z = tall ? c : run + span / 2;
+        placePiece(p, x, z); boxes.push({ x, z, w: p.w, d: p.d, row });
+      }
+      run += span;
+    }
+    const all = bounds(boxes);
+    sun.target.position.copy(all.mid); sun.position.set(all.mid.x - 20, 40, all.mid.z + 25);
+    const sc = sun.shadow.camera, half = all.size / 2 + 6; sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.far = 200; sc.updateProjectionMatrix();
+    if (fly) { view.yaw = tall ? 0.15 : 0.2; frameOn(bounds(boxes.filter((b) => b.row === rowsOn[0]))); }
+    const u = new URL(location.href); u.searchParams.set('r', rowsOn.join(',')); u.searchParams.set('t', shown.join(',')); history.replaceState(null, '', u);
+  }
+
+  const pts = new Map(); let last = null, moved = 0;
+  const cv = renderer.domElement;
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button }); last = null; moved = 0; view.goal = null; });
+  const panBy = (dx, dy) => { const s = view.dist * 0.0016; view.target.x -= (dx * Math.cos(view.yaw) + dy * Math.sin(view.yaw)) * s; view.target.z -= (-dx * Math.sin(view.yaw) + dy * Math.cos(view.yaw)) * s; };
+  cv.addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; moved += Math.abs(dx) + Math.abs(dy); p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 1) { if (p.b === 2 || e.shiftKey) panBy(dx, dy); else { view.yaw -= dx * 0.006; view.pitch = Math.min(1.45, Math.max(0.08, view.pitch + dy * 0.005)); } }
+    else if (pts.size === 2) {
+      const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      if (last) { view.dist = Math.min(300, Math.max(2, view.dist * last.d / d)); panBy(mx - last.mx, my - last.my); }
+      last = { d, mx, my };
+    }
+  });
+  const up = (e) => { const p = pts.get(e.pointerId); pts.delete(e.pointerId); last = null; if (p && moved < 6 && pts.size === 0) focusAt(e.clientX, e.clientY); };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', (e) => { pts.delete(e.pointerId); last = null; });
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); view.goal = null; view.dist = Math.min(300, Math.max(2, view.dist * Math.exp(e.deltaY * 0.0012))); }, { passive: false });
+  const ray = new THREE.Raycaster();
+  function focusAt(x, y) {
+    ray.setFromCamera({ x: x / innerWidth * 2 - 1, y: -(y / innerHeight) * 2 + 1 }, cam);
+    const hit = ray.intersectObjects(root.children, true).find((h) => h.object.userData.at);
+    if (hit) { const a = hit.object.userData.at; frameOn(bounds([{ ...a, w: a.w + 0.5, d: a.d + 0.5 }])); }
+  }
+  let wasTall = innerWidth < innerHeight;
+  addEventListener('resize', () => {
+    renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.clearViewOffset(); cam.updateProjectionMatrix();
+    if ((innerWidth < innerHeight) !== wasTall) { wasTall = !wasTall; build(true); }
+  });
+  const v = new THREE.Vector3(); let prev = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
+    if (view.goal) {
+      view.target.lerp(view.goal.target, 0.12); view.dist += (view.goal.dist - view.dist) * 0.12;
+      if (view.target.distanceTo(view.goal.target) < 0.01 && Math.abs(view.dist - view.goal.dist) < 0.01) view.goal = null;
+    }
+    moveSkaters(dt);
+    place(view.target, view.dist);
+    renderer.render(scene, cam);
+    for (const T of tags) {
+      v.copy(T.p).project(cam);
+      const on = v.z < 1 && cam.position.distanceTo(T.p) < 60;
+      T.el.style.display = on ? '' : 'none';
+      if (on) T.el.style.transform = `translate(${(v.x + 1) / 2 * innerWidth}px, ${(1 - v.y) / 2 * innerHeight}px) translate(-50%, -100%)`;
+    }
+    requestAnimationFrame(frame);
+  }
+  drawThemes(); light(q.get('eve') === '1'); build(true);
+  view.target.copy(view.goal.target); view.dist = view.goal.dist; view.goal = null;
+  window.viewer = { build, light, frameOn, bounds, view, get skaters() { return skaters.length; }, get rows() { return root.children.length; } }; // for checks
+  requestAnimationFrame(frame);
+}
+</script>
+</body></html>

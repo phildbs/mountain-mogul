@@ -1243,8 +1243,8 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
 
 ## AI collaboration notes
 
-### 2026-12-16 · Claude · Ice rink and indoor pool plan (branch `claude/upbeat-ride-3bwd6u`, plan only, no game change)
-From Ryan d's forum post "New Lodging" and GPT's Village life brief. Phil: no caves. Claude advised skipping apartments (condo tiers cover them) and staff housing (invisible payroll number). `RINK_POOL_PLAN.md` scopes 4.70 Ice rink (dragged to any size like a parking lot, rolling entry, an extra "stayed to skate" roll for families only when a rink exists) and 4.71 Indoor pool (fixed size, all year, bad-weather swims instead of leaving early). Waiting on Phil's answers to the four questions at its end.
+### 2026-12-16 · Claude · Ice rink and indoor pool plan, and model preview (branch `claude/upbeat-ride-3bwd6u`, no gameplay change)
+From Ryan d's forum post "New Lodging" and GPT's Village life brief. Phil: no caves. Claude advised skipping apartments (condo tiers cover them) and staff housing (invisible payroll number). `RINK_POOL_PLAN.md` scopes one release, 4.70: an ice rink (themed skate hut plus ice painted freehand or dragged as a rectangle or oval; rolling entry; an extra "stayed to skate" roll only when a rink exists) and an indoor pool in two sizes, Indoor pool and Indoor water park (bad-weather swims instead of leaving early, a small summer rain-day draw, Phil said yes). Skating $15 and swims $20, editable. Models are in `index.html` just above `THEMES` (`VILLAGE`: `modelSkateHut`, `modelIce`, `modelPool`, `cellLoops`), in all four themes, used by nothing in the game yet; `village-preview.html` shows them. Scenarios 82 and 83 pass. Next: Phil's go-ahead to build.
 
 ### 2026-12-14 · Claude · 4.49.0 Roads that join up (branch `claude/vibrant-darwin-3z2yxy`, published Dec 14 on Phil's "publish what you did so far when green"; GitHub run green on a8cd3b7)
 

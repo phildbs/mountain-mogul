@@ -21027,6 +21027,189 @@ MODELS.zip = modelZip;
    Some buildings come in more than one look. The theme is chosen in the build menu and kept with each
    building; a type without that theme's model falls back to the classic one. Look only: size, seats,
    doors and prices are the same in every theme. */
+/* ---------- Village (planned, not in the game yet): the ice rink and the indoor pool ----------
+   Models only, for village-preview.html. Nothing in the game uses them until the rink and pool are built.
+   The rink is a themed skate hut beside a sheet of ice of any shape: a rectangle, an oval, or painted freehand. */
+const ICE_TEX = (() => { // faint skate marks, in world units
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  g.fillStyle = '#eef7fb'; g.fillRect(0, 0, 256, 256);
+  let s = 7; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  g.lineWidth = 1.2;
+  for (let i = 0; i < 60; i++) {
+    g.strokeStyle = `rgba(150,180,200,${0.15 + r() * 0.2})`; g.beginPath();
+    const x = r() * 256, y = r() * 256, rad = 40 + r() * 120, a = r() * 6.28; g.arc(x, y, rad, a, a + 0.3 + r() * 0.6); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.35, 0.35); return t;
+})();
+const VM = {
+  ice: new THREE.MeshLambertMaterial({ map: ICE_TEX, color: 0xc9e6f4 }),
+  board: new THREE.MeshLambertMaterial({ color: 0xf7f7f4 }),
+  water: new THREE.MeshLambertMaterial({ color: 0x3fb6cf, emissive: 0x0b3a46 }),
+  glass: new THREE.MeshLambertMaterial({ color: 0x5aa9bd, emissive: 0x0a3540 }), // pool glass: turquoise from the water inside
+  sky: new THREE.MeshLambertMaterial({ color: 0x4f97aa, emissive: 0x062630 }), // skylights see the sky as much as the water
+};
+// The outline of a painted patch of squares (each `cs` wide), as closed loops smoothed into curves.
+function cellLoops(cells, cs = 0.5, smooth = 3) {
+  const has = (i, j) => cells.has(`${i},${j}`), out = new Map();
+  for (const key of cells) {
+    const [i, j] = key.split(',').map(Number);
+    const E = [[[i, j], [i + 1, j], !has(i, j - 1)], [[i + 1, j], [i + 1, j + 1], !has(i + 1, j)], [[i + 1, j + 1], [i, j + 1], !has(i, j + 1)], [[i, j + 1], [i, j], !has(i - 1, j)]];
+    for (const [a, b, edge] of E) if (edge) { const k = a.join(','); if (!out.has(k)) out.set(k, []); out.get(k).push(b); }
+  }
+  const loops = [];
+  while (out.size) {
+    const start = out.keys().next().value, loop = []; let at = start;
+    for (let n = 0; n < 1e5; n++) {
+      const list = out.get(at); if (!list) break;
+      const nx = list.pop(); if (!list.length) out.delete(at);
+      loop.push(at.split(',').map((v) => v * cs)); at = nx.join(',');
+      if (at === start) break;
+    }
+    // Even points a quarter-square apart, then each eased towards its neighbours: stair steps become curves.
+    let P = [];
+    loop.forEach((p, i) => { const q = loop[(i + 1) % loop.length], n = 4; for (let t = 0; t < n; t++) P.push([p[0] + (q[0] - p[0]) * t / n, p[1] + (q[1] - p[1]) * t / n]); });
+    for (let s = 0; s < smooth * 3; s++) P = P.map((p, i) => { const a = P[(i - 1 + P.length) % P.length], b = P[(i + 1) % P.length]; return [(a[0] + p[0] * 2 + b[0]) / 4, (a[1] + p[1] * 2 + b[1]) / 4]; });
+    P = P.filter((p, i) => i % 2 === 0);
+    if (P.length > 2) loops.push(P);
+  }
+  return loops;
+}
+const loopArea = (P) => P.reduce((a, p, i) => { const q = P[(i + 1) % P.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
+const inLoop = (P, x, z) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, zi] = P[i], [xj, zj] = P[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; };
+// The default shapes: a rink with rounded corners, or an oval.
+function rinkLoop(w, d, oval) {
+  const P = [], n = 64;
+  if (oval) { for (let i = 0; i < n; i++) { const a = -i / n * Math.PI * 2; P.push([Math.cos(a) * w / 2, Math.sin(a) * d / 2]); } return P; }
+  const r = Math.min(w, d) * 0.28, cx = w / 2 - r, cz = d / 2 - r;
+  for (const [sx, sz, a0] of [[1, 1, 0], [-1, 1, Math.PI / 2], [-1, -1, Math.PI], [1, -1, Math.PI * 1.5]])
+    for (let i = 0; i <= 8; i++) { const a = a0 + i / 8 * Math.PI / 2; P.push([sx * cx + Math.cos(a) * r, sz * cz + Math.sin(a) * r]); }
+  return P.reverse();
+}
+// A sheet of ice inside low boards, with lamps round it and a gap for the gate (the edge nearest `gate`).
+function modelIce(loops, { gate = null, accent = 0x2f6fa8, lamps = true } = {}) {
+  const k = new Kit(), outer = loops.reduce((a, b) => (Math.abs(loopArea(b)) > Math.abs(loopArea(a)) ? b : a));
+  const shape = new THREE.Shape(outer.map(([x, z]) => new THREE.Vector2(x, -z)));
+  for (const L of loops) if (L !== outer) shape.holes.push(new THREE.Path(L.map(([x, z]) => new THREE.Vector2(x, -z))));
+  k.add(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), VM.ice, 0, 0.035, 0);
+  let gi = -1;
+  if (gate) { let bd = Infinity; outer.forEach(([x, z], i) => { const d = Math.hypot(x - gate.x, z - gate.z); if (d < bd) { bd = d; gi = i; } }); }
+  const cap = accentMat(accent);
+  for (const L of loops) {
+    let run = 0;
+    L.forEach((p, i) => {
+      const q = L[(i + 1) % L.length], dx = q[0] - p[0], dz = q[1] - p[1], len = Math.hypot(dx, dz), mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2;
+      if (L === outer && gi >= 0 && Math.hypot(mx - outer[gi][0], mz - outer[gi][1]) < 0.32) return; // the gate
+      const ry = Math.atan2(-dz, dx);
+      k.add(bx(len + 0.02, 0.16, 0.05), VM.board, mx, 0.08, mz, 0, ry);
+      k.add(bx(len + 0.02, 0.025, 0.07), cap, mx, 0.17, mz, 0, ry);
+      run += len;
+      if (lamps && L === outer && run > 2.2) { // a lamp post just outside the boards
+        run = 0; let nx = -dz / len, nz = dx / len; if (inLoop(outer, mx + nx * 0.2, mz + nz * 0.2)) { nx = -nx; nz = -nz; }
+        const lx = mx + nx * 0.2, lz = mz + nz * 0.2;
+        k.add(new THREE.CylinderGeometry(0.025, 0.035, 0.95, 6), BM.dark, lx, 0.475, lz);
+        k.add(bx(0.1, 0.03, 0.1), BM.dark, lx, 0.95, lz); k.add(bx(0.08, 0.1, 0.08), BM.glow, lx, 1.01, lz);
+      }
+    });
+  }
+  return k;
+}
+// The skate hut: skates handed out at a hatch, benches to lace up, a sign the rink can see.
+function modelSkateHut(theme = 'classic') {
+  const k = new Kit(), S = BIG_SHELL[theme], acc = accentMat(0x2f6fa8);
+  S.hall(k, { w: 2.2, d: 1.3, h: 0.62, rise: 0.5, z: -0.25, chimney: 1, paint: 0x577b8e, gableFront: theme === 'retro' });
+  door(k, -0.55, 0.41, 0.44, 0.3, BM.dark);
+  k.add(bx(0.7, 0.3, 0.05), BM.dark, 0.4, 0.42, 0.41); k.add(bx(0.62, 0.24, 0.06), BM.glow, 0.4, 0.42, 0.415); // the hatch
+  k.add(bx(0.8, 0.05, 0.18), S.trim(), 0.4, 0.27, 0.5); k.add(bx(0.9, 0.05, 0.4), acc, 0.4, 0.62, 0.55, -0.35);
+  sign(k, 'rink', 0, theme === 'modern' ? 1.05 : 0.95, 0.42, 0.85, 'SKATES', 0x2f6fa8);
+  S.deck(k, 0, 0.75, 2.4, 0.7);
+  for (const x of [-0.8, 0.95]) { k.add(bx(0.5, 0.04, 0.14), BM.wood, x, 0.2, 0.95); for (const s of [-1, 1]) k.add(bx(0.04, 0.16, 0.12), BM.dark, x + s * 0.2, 0.1, 0.95); } // benches
+  k.push(-0.15, 0, 0.55); // a rack of skates
+  k.add(bx(0.5, 0.03, 0.03), BM.dark, 0, 0.36, 0); for (const s of [-1, 1]) k.add(bx(0.03, 0.36, 0.03), BM.dark, s * 0.24, 0.18, 0);
+  for (let i = 0; i < 6; i++) { const m = i % 3 ? BM.white : BM.dark; k.add(bx(0.035, 0.07, 0.09), m, -0.19 + i * 0.075, 0.3, 0.02); k.add(bx(0.005, 0.012, 0.1), BM.steel, -0.19 + i * 0.075, 0.26, 0.02); }
+  k.pop();
+  return k;
+}
+// The pool's own look in each theme: its walls, the frames of its glass and its roof.
+const POOL_WALL = { classic: () => BM.log, modern: () => MODERN_METAL, scandi: () => accentMat(0x577b8e), retro: () => accentMat(RETRO.teal) };
+const POOL_ROOF = { classic: () => BM.roof, modern: () => MODERN_METAL, scandi: () => accentMat(0x394449), retro: () => RETRO_ROOF };
+function triPrism(run, rise, thick) { // a right triangle across z (run) and y (rise), upright at z = 0, `thick` along x
+  const s = new THREE.Shape(); s.moveTo(0, 0); s.lineTo(run, 0); s.lineTo(0, rise); s.lineTo(0, 0);
+  return new THREE.ExtrudeGeometry(s, { depth: thick, bevelEnabled: false }).rotateY(-Math.PI / 2).translate(thick / 2, 0, 0);
+}
+// A pool hall: a wall of glass on the front, tall windows down the sides and a sawtooth roof of snowy slopes, each
+// with a strip of skylight, so the water's colour shows from the street and from above.
+function poolHall(k, theme, { x = 0, z = 0, w, d, h, teeth, rise = 0.4 }) {
+  const wall = POOL_WALL[theme](), trim = BIG_SHELL[theme].trim(), roof = POOL_ROOF[theme]();
+  k.push(x, 0, z);
+  k.add(bx(w + 0.04, 0.12, d + 0.04), BM.stone, 0, 0.06, 0);
+  k.add(bx(w, h, d), wall, 0, h / 2, 0);
+  const n = Math.max(3, Math.round(w / 0.55)), pane = w / n, gh = h - 0.3;
+  for (let i = 0; i < n; i++) k.add(bx(pane - 0.07, gh, 0.03), VM.glass, -w / 2 + pane * (i + 0.5), 0.15 + gh / 2, d / 2 + 0.012);
+  for (let i = 0; i <= n; i++) k.add(bx(0.06, h, 0.05), trim, -w / 2 + pane * i, h / 2, d / 2 + 0.02);
+  k.add(bx(w + 0.06, 0.07, 0.06), trim, 0, h - 0.03, d / 2 + 0.02);
+  const m = Math.max(2, Math.round(d / 0.6)), bay = d / m;
+  for (const s of [-1, 1]) for (let i = 0; i < m; i++) {
+    k.add(bx(0.04, gh * 0.75, bay * 0.55 + 0.05), trim, s * (w / 2 + 0.01), 0.2 + gh * 0.4, -d / 2 + bay * (i + 0.5));
+    k.add(bx(0.04, gh * 0.75 - 0.05, bay * 0.55), VM.glass, s * (w / 2 + 0.02), 0.2 + gh * 0.4, -d / 2 + bay * (i + 0.5));
+  }
+  const td = d / teeth, ang = Math.atan2(rise, td), len = Math.hypot(td, rise), ny = Math.cos(ang), nz = Math.sin(ang);
+  for (let i = 0; i < teeth; i++) {
+    const za = -d / 2 + i * td, cz = za + td / 2, cy = h + rise / 2; // high at the back (za), low at the front
+    k.add(bx(w + 0.12, 0.05, len + 0.04), roof, 0, cy, cz, ang);
+    k.add(bx(w + 0.04, 0.035, len - 0.06), BM.snow, 0, cy + ny * 0.04, cz + nz * 0.04, ang);
+    k.add(bx(w - 0.4, 0.03, len * 0.42), VM.sky, 0, cy + ny * 0.065, cz + nz * 0.065 - 0.02, ang); // the skylight
+    k.add(bx(w, rise, 0.03), VM.glass, 0, h + rise / 2, za + 0.01); // north light, facing back
+    for (const s of [-1, 1]) k.add(triPrism(td, rise, 0.05), wall, s * (w / 2 + 0.02), h, za);
+  }
+  k.pop();
+}
+// Towels drying on a rail by the door.
+function towelRail(k, x, z, n = 5) {
+  k.add(bx(n * 0.12 + 0.06, 0.025, 0.025), BM.dark, x, 0.4, z); for (const s of [-1, 1]) k.add(bx(0.025, 0.4, 0.025), BM.dark, x + s * (n * 0.06 + 0.03), 0.2, z);
+  const cols = [0xd94f2a, 0xf2f2f2, 0x2a6fd9, 0xe0a21b, 0x2f9e6a];
+  for (let i = 0; i < n; i++) k.add(bx(0.09, 0.2, 0.012), accentMat(cols[i % cols.length]), x - n * 0.06 + 0.06 + i * 0.12, 0.3, z + 0.02);
+}
+// Indoor pool (tier 0) and water park (tier 1). Their entrance wing wears the theme; the glass hall shows the water.
+function modelPool(tier = 0, theme = 'classic') {
+  const k = new Kit(), S = BIG_SHELL[theme], acc = accentMat(0x2a8fbf);
+  if (!tier) {
+    poolHall(k, theme, { z: -0.45, w: 4.2, d: 2.3, h: 0.9, teeth: 3 });
+    S.hall(k, { w: 1.7, d: 1.0, h: 0.6, rise: 0.45, x: -1.1, z: 1.15, paint: 0x577b8e, gableFront: theme !== 'modern' && theme !== 'scandi' });
+    door(k, -1.1, 1.66, 0.44, 0.34, BM.dark);
+    sign(k, 'pool', -1.1, theme === 'modern' ? 0.98 : 0.92, 1.67, 0.8, 'POOL', 0x2a8fbf);
+    // a hot tub out on the deck, steaming in the snow
+    S.deck(k, 1.15, 1.35, 2.0, 1.1, false);
+    k.add(new THREE.CylinderGeometry(0.42, 0.42, 0.2, 20), BIG_SHELL[theme].trim(), 1.15, 0.2, 1.35);
+    k.add(new THREE.CylinderGeometry(0.36, 0.36, 0.02, 20), VM.water, 1.15, 0.3, 1.35);
+    for (const [sx, sz] of [[0.95, 1.2], [1.3, 1.45], [1.15, 1.25]]) k.add(new THREE.SphereGeometry(0.09, 8, 6), BM.snow, sx, 0.42 + sz * 0.05, sz);
+    towelRail(k, -0.1, 1.55);
+    skiRack(k, -2.0, 1.55, 6);
+  } else {
+    poolHall(k, theme, { z: -0.6, w: 5.6, d: 3.2, h: 1.15, teeth: 4, rise: 0.5 });
+    S.hall(k, { w: 2.2, d: 1.1, h: 0.7, rise: 0.55, x: -1.4, z: 1.55, chimney: 0, paint: 0x577b8e, gableFront: theme !== 'modern' && theme !== 'scandi' });
+    door(k, -1.4, 2.11, 0.46, 0.4, BM.dark);
+    sign(k, 'pool', -1.4, theme === 'modern' ? 1.12 : 1.05, 2.12, 1.15, 'WATER PARK', 0xe0702a);
+    towelRail(k, -0.1, 2.0, 6);
+    // the slide tower and three tube slides that loop outside and dive back in
+    const tw = POOL_WALL[theme](), tx = 2.5, tz = 1.3;
+    k.add(bx(0.7, 2.1, 0.7), tw, tx, 1.05, tz); k.add(bx(0.8, 0.06, 0.8), S.trim(), tx, 2.12, tz);
+    k.add(bx(0.66, 0.06, 0.66), BM.snow, tx, 2.17, tz);
+    k.add(bx(0.5, 0.3, 0.02), BM.glow, tx, 1.85, tz + 0.36);
+    const SL = theme === 'retro' ? [RETRO.orange, RETRO.mustard, RETRO.teal] : [0xe0a21b, 0xd94f2a, 0x2a8fbf];
+    SL.forEach((col, s) => {
+      const y0 = 1.95 - s * 0.28, turns = 1.4 - s * 0.25, rad = 0.75 + s * 0.28, pts = [];
+      for (let i = 0; i <= 40; i++) { const t = i / 40, a = 0.6 + s * 1.2 + t * turns * Math.PI * 2; pts.push(new THREE.Vector3(tx + Math.cos(a) * rad * (0.6 + t * 0.4), y0 - t * (y0 - 0.45), tz + Math.sin(a) * rad * (0.6 + t * 0.4))); }
+      pts.push(new THREE.Vector3(1.9, 0.35, 0.95)); // back in through the glass
+      k.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 80, 0.09, 8, false), accentMat(col), 0, 0, 0);
+      for (let i = 4; i < 40; i += 9) { const p = pts[i]; k.add(bx(0.04, p.y, 0.04), BM.steel, p.x, p.y / 2, p.z); }
+    });
+    // a splash pool outside for summer, under snow in winter
+    S.deck(k, 0.75, 2.15, 1.6, 0.9, false);
+    k.add(bx(1.2, 0.08, 0.55), VM.water, 0.75, 0.1, 2.15);
+  }
+  return k;
+}
+const VILLAGE = { modelIce, modelSkateHut, modelPool, cellLoops, rinkLoop, inLoop };
 const THEMES = {
   classic: { label: 'Classic', note: 'Log lodges and chalets', models: MODELS },
   modern: { label: 'Modern', note: 'Flat roofs, big glass, dark metal', models: MODELS_MODERN },

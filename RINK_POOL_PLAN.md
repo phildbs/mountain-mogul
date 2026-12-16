@@ -8,38 +8,48 @@ resort before release.
 Phil's call: no caves. Claude's advice, which Phil asked for: skip apartments (chalets, duplexes and townhomes already
 cover them) and staff housing (a number in the bills that nobody sees). Build the rink, then the pool.
 
-**Two releases:** 4.70 Ice rink, then 4.71 Indoor pool. Each one stands alone.
+**Phil's answers (Dec 16):** sizes from pond to hockey are right. The ice is **free shape**, with ready-made rectangles
+and ovals too. Yes to the pool's rain-day draw in summer. Skating $15 and swims $20 to start, **editable** like every
+other price. **One release** for both (4.70). **Two pools:** an Indoor pool and an Indoor water park. The skate hut,
+pool and water park all come in every theme (Classic, Modern, Scandinavian, Retro).
+
+**Preview of the models:** `village-preview.html` (the models live in `index.html` beside the theme list, used by
+nothing in the game yet). It shows the four themes side by side, the ice shapes, day and evening, and skaters going
+round.
+
+**One release:** 4.70 Village: ice rink and indoor pool. Each building still works without the other.
 
 ---
 
-## 1. Ice rink (4.70)
+## 1. Ice rink
 
 ### What the player sees
 An outdoor rink at the base with low white boards, warm lamps and a small skate hut. From about 2:30 pm, guests walk
 over, rent skates at the hut and skate laps: beginners hug the rail and confident skaters cut round the middle.
 Afterwards they walk back to their car or hotel. Tap a skater to follow them.
 
-### Drawn to any size (Phil's ask)
-The rink is **dragged out like a parking lot**, not dropped as a fixed box. `lotFromDrag` already does this for lots:
-drag from one corner to the other, and it lines up with the nearest road and snaps to whole steps.
+### Any shape: painted freehand, or a ready-made rectangle or oval (Phil's ask)
+The rink is two parts: a **skate hut** placed like any building, and a **sheet of ice** beside it.
 
-- **Drag a rectangle** on base ground. It snaps to 0.5-square steps and gets rounded corners, so it reads as a rink.
-  The long side follows the drag. Lining up with the nearest road or building is optional.
-- **Size limits** *(first guess)*: from 2.4 × 1.4 squares (a pond rink, about 20 skaters) to 7 × 3.5 (a big rink,
-  about 120 skaters, about the size of a hockey rink).
-- **The live preview** while dragging shows capacity, price and grading, using the same green/red ghost as lots:
-  "**About 45 skaters at once** · $96,000 · $4,200 grading".
-- **The skate hut** sits outside the boards on one long side, and its door is where guests come in. It starts on the
-  side nearest the lift plaza or lodges. Tap the hut in the preview, or use a Flip button on touch, to put it on the
-  other side.
-- **Resize later**, overnight only: drag a corner handle on the selected rink, the same way lot handles work. Growing it
-  costs the difference plus grading. Shrinking it gives nothing back, which keeps the rules simple.
-- **Ground:** the ice must be flat. It gets one pad levelled with `levelRect`, and the grading cost shows in the
-  preview, like any building. On steep ground the preview turns red: "Too steep for flat ice here."
-- **Cost scales with area** *(first guess)*: $30k + $8k per square of ice, and upkeep of $150 + $40 per square a day.
-  So a small rink is about $57k with about $285/day upkeep, and the largest is about $226k with about $1,130/day.
-- **Saved as:** `B.w`, `B.d` (ice size) and `B.hut` (0 or 1, which side). `bspec` reads the size from `B` for rinks
-  only, so every other building is untouched. Older saves have no rinks, so they need no defaults.
+- **Paint the ice** with a brush, the way a learning area is painted, on a finer grid (half-square cells) so curves
+  look smooth. The outline is rounded off and drawn with low boards. Three brush sizes. Undo works.
+- **Or pick a shape:** Rectangle or Oval. Drag from one corner to the other, like a parking lot (`lotFromDrag`).
+  It snaps to half squares and takes rounded corners. A shape can be painted onto afterwards to change it.
+- **Size limits:** from about 2.4 × 1.4 squares (a pond rink, about 20 skaters) to about 7 × 3.5 (hockey size,
+  about 120 skaters), counted as area: **5 skaters per square of ice** *(first guess)*. One piece of ice per rink;
+  it must touch the hut's gate side.
+- **The live preview** while painting or dragging shows capacity, price and grading, with the same green/red ghost as
+  lots: "**About 45 skaters at once** · $96,000 · $4,200 grading".
+- **The skate hut** comes in every theme, like other buildings. Its door faces the ice, with a gap in the boards (the
+  gate) nearest its door. It's placed first; the ice is painted next to it straight after.
+- **Change it later,** overnight only: paint more or erase. More ice costs its price and grading. Less ice gives
+  nothing back, which keeps it simple.
+- **Ground:** the ice must be flat. Each painted patch is levelled once (`levelRect` over its box), and the grading cost
+  shows as you paint. Too steep turns red: "Too steep for flat ice here."
+- **Cost by area** *(first guess)*: the hut $30k, then $8k per square of ice; upkeep $150 + $40 per square a day.
+  A pond rink is about $57k and $285/day; hockey size about $226k and $1,130/day.
+- **Saved as:** the hut is a building (`type: 'rink'`); its ice is `B.ice`, a list of painted cells (like an area's
+  cells), with the smoothed outline worked out on load. Older saves have no rinks, so they need no defaults.
 
 ### When it's open
 - **Winter only.** In summer it's shut at closed upkeep (30%), like the pavilion in winter. A summer use (decking,
@@ -72,8 +82,9 @@ Instead:
 3. **Hotel guests** skate, then walk back to their hotel instead of their car. The existing return trip covers this.
 
 ### Price
-One resort-wide price, **Skating (skates included)**, under Business › Prices and on the rink's card. *First guess:*
-$15. Uses `svcPrice('skate')`, with `state.prices.skate` defaulting to 15 for older saves.
+One resort-wide price, **Skating (skates included)**, editable under Business › Prices and with − and + on the rink's
+card, like every other price. Starts at $15 (range $5 to $60). Uses `svcPrice('skate')`, with `state.prices.skate`
+defaulting to 15 for older saves.
 
 ### Rink card
 ```
@@ -83,7 +94,7 @@ In line                               4 · ~3 min
 Skating (skates included)          [−] $15 [+]
 Today              54 skaters · 17 stayed to skate
 Yesterday               $810 in · $520 costs · +$290
-[ Resize ] (overnight)          [ Flip the hut ]
+[ Change the ice ] (overnight)
 ```
 "Stayed to skate" means guests who were going home and stayed because of the rink. The après page of the day report
 lists the rink with the other venues (`today.apres.byB`), plus one new line: "17 guests stayed to skate".
@@ -94,17 +105,18 @@ lists the rink with the other venues (`today.apres.byB`), plus one new line: "17
 - **Skating:** a guest on the ice follows a rounded loop just inside the boards. The loop is set back further from the
   rail for better skaters. They glide with a slight sway, with no new character model.
 - **Closed:** gate shut and lamps off.
-- **Ice marks:** a faint scuffed texture that builds up as the day goes on.
+- **Ice marks:** a faint scuffed texture (in the preview); later it could build up as the day goes on.
 - Night lighting comes from the existing glow-light system.
 
-### Not in 4.70
-Fixed sessions, hockey or lantern nights, summer use, a second gate, joint passes, and a warm drink after skating.
+### Not in this release
+Fixed sessions, hockey or lantern nights, summer use, a second gate, joint passes, a warm drink after skating, and
+holes in the ice (an island in the middle is painted as solid ice).
 
 ### Tests (new scenarios plus the existing ones)
 - **New "ice-rink":**
-  - Drag out a small and a large rink, and check capacity, cost and grading.
-  - Steep ground is refused.
-  - Resize overnight, and the hut flips.
+  - Paint a freehand rink, and drag out a rectangle and an oval: check capacity, cost and grading.
+  - Steep ground is refused, and ice must touch the hut.
+  - Paint more and erase overnight; the price can be changed on the card and under Prices.
   - Families stay to skate and the count shows on the card.
   - The rink is full, guests queue, and places open as skaters leave.
   - It shuts at 7 pm with a late last call, and an hour after the lifts with après off.
@@ -122,15 +134,21 @@ Fixed sessions, hockey or lantern nights, summer use, a second gate, joint passe
 
 ---
 
-## 2. Indoor pool (4.71)
+## 2. Indoor pool and water park
 
 ### What the player sees
-A building with a blue glass sawtooth roof. In the day the glass glows turquoise, there are wet footprints at the door,
-and towels show on a rack when it's busy. It's a **fixed-size building**: one size to start, with Small/Large tiers
-later if it earns them.
+A glass pool hall behind a themed entrance: a wall of turquoise glass on the front, a sawtooth roof of snowy slopes
+with skylight strips, and towels drying by the door. Two sizes, chosen in the build menu like lodges:
 
-- *First guess:* $240k to build, 40 swimmers, $1,000 a day upkeep (heating included).
+| Size | Look | Swimmers | Build *(first guess)* | Upkeep a day |
+|---|---|---:|---:|---:|
+| Indoor pool | Glass hall, outdoor hot tub on the deck | 40 | $240k | $1,000 |
+| Indoor water park | Bigger hall, slide tower with three tube slides, a splash pool outside | 110 | $650k | $2,600 |
+
+- Every theme: the entrance wing, wall colour, window frames and roof follow Classic, Modern, Scandinavian or Retro
+  (Retro gets an A-frame entrance and orange, mustard and teal slides).
 - Placed like any base building, with the usual pad, rotation and grading.
+- The water park pulls a bit harder: families and kids score it higher, and it adds more to the rain-day draw.
 
 ### When it's open
 - **All year.** It's the one building that changes how a bad day plays in both seasons.
@@ -148,20 +166,21 @@ It doesn't invent extra guests. It gives guests who are already here something b
   - Sightseers back from the ride, and bikers after their last lap, are offered a swim before they go home.
   - It never interrupts a ride, a concert or a booked event.
 - **One big activity a day:** a guest who skated doesn't also swim, and the other way round.
-- **Phil's call: a small rain-day draw in summer.** Rain cuts summer guests to half today (`WX.rain.demand = 0.5`). An
-  open pool could soften that to about 0.6, the way a zip line adds 8% to summer demand. That *does* bring a few
-  more people on wet days, which GPT's brief warned against. Claude thinks it's fair, since a real resort pool is a
-  rainy-day draw, but it's off by default in this plan until Phil says yes.
+- **A rain-day draw in summer (Phil: yes).** Rain cuts summer guests to half today (`WX.rain.demand = 0.5`). An open
+  pool softens that to about 0.6, a water park to about 0.65 *(first guess)*, the way a zip line adds 8% to summer
+  demand. Only on wet days, and only while the pool is open.
 
 ### Price and card
-- **Swim pass:** one resort-wide price. *First guess:* $20.
+- **Swim pass:** one resort-wide price, editable under Business › Prices and on the card. Starts at $20 (range $5
+  to $80); the water park charges the same pass.
 - **Card:** swimmers now, line, price, today's swims, "swam instead of leaving early", and yesterday's in, costs and
   net.
-- **Break-even:** with these numbers it needs about 70 swims a day before the crew and upkeep are covered.
+- **Break-even:** with these numbers the pool needs about 80 swims a day and the water park about 160 before the
+  crew and upkeep are covered.
   - The card shows yesterday's result so players can judge it.
   - The pool can be closed for the season like other buildings, at 30% upkeep.
 
-### Not in 4.71
+### Not in this release
 Hotel swim packages, a smaller hotel bathhouse, a spa or hot tubs, a pool and rink joint pass, and evening swims past
 7 pm.
 
@@ -185,14 +204,9 @@ Hotel swim packages, a smaller hotel bathhouse, a spa or hot tubs, a pool and ri
 
 ---
 
-## Questions for Phil
-1. **Rink size range:** pond rink (about 20) up to hockey size (about 120). Is that the right spread, or should it be
-   bigger or smaller?
-2. **Free-form shapes:** should the rink only be rectangle or oval, or paintable in any shape like a learning area?
-   Claude recommends a dragged rectangle: it's clearer on a phone, simpler for skaters' laps, and the same gesture
-   as parking.
-3. **Pool rain draw in summer:** yes or no? (See above.)
-4. **Prices:** skating $15, swim $20. Do those sound right?
+## Still open
+- Water park numbers (110 swimmers, $650k) are first guesses; they get tuned in a test resort.
+- Whether the slides should be a different colour set per theme beyond Retro.
 
 ## Previews when built
 - **Rink:** a starter resort in winter, with buttons to jump to 2:30 pm and to follow a family to the rink. Could be a
