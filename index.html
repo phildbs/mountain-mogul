@@ -724,6 +724,14 @@ button.f-react:hover { border-color: var(--ink-2); }
 .cm-more summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
 .cm-email input { flex: 1; min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; font: 500 15px var(--ui); color: var(--ink); background: #fff; }
 .cm-email .btn { flex: none; }
+.cm-email.cm-col { flex-direction: column; } .cm-email.cm-col input { flex: none; }
+.cm-tabs { display: flex; gap: 4px; margin-top: 8px; padding: 3px; border-radius: 10px; background: rgba(20, 36, 58, 0.06); }
+.cm-tabs button { flex: 1; min-height: 36px; border: 0; border-radius: 8px; background: none; font: 600 13.5px var(--ui); color: var(--ink-2); cursor: pointer; }
+.cm-tabs button[aria-pressed=true] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(20, 36, 58, 0.15); }
+.cm-pend { border-left: 3px solid var(--accent); padding-left: 10px; display: grid; gap: 6px; }
+.cm-pw { display: grid; gap: 8px; }
+.acct-links { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.acct-links .link { font-size: 12.5px; min-height: 32px; } .acct-links .acct-del { margin: 0 0 0 auto; }
 .cm-profile .pubrow { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
 .cm-profile .pubrow input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
 .cm-profile .pubrow > span { display: block; flex: 1; min-width: 0; }
@@ -32742,6 +32750,8 @@ function setSession(session) {
   if (changed) { refState = { available: false, friends: [], claimed: 0, qualified: 0 }; refPhoto = ''; $('referralBox').hidden = true; }
   CLOUD.guest = !u || !!u.is_anonymous || (!CLOUD.email && !ids.length);
   CLOUD.viaGoogle = !!(u && (u.identities || []).some((i) => i.provider === 'google'));
+  CLOUD.pendingEmail = (CLOUD.guest && u && u.new_email) || ''; // signed up by email, activation link not opened yet
+  if (changed) { CLOUD.pwForm = false; CLOUD.recovery = false; }
   return changed;
 }
 // After signing in (or starting up): mountains made on this device before it went online
@@ -32780,6 +32790,8 @@ async function initCloud() {
   try {
     const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
     CLOUD.sb = sb;
+    // Which email link brought us here (the client reads and clears the address while it starts)
+    const linkType = (location.hash.match(/[#&]type=([a-z_]+)/) || [])[1] || '';
     let { data: { session } } = await sb.auth.getSession();
     if (!session) {
       const r = await sb.auth.signInAnonymously();
@@ -32791,6 +32803,8 @@ async function initCloud() {
     await acceptReferralLink();
     sendSource();
     readAuthReturn();
+    if (linkType === 'recovery' && !CLOUD.guest) { CLOUD.recovery = true; CLOUD.authMsg = ''; }
+    else if ((linkType === 'email_change' || linkType === 'signup') && !CLOUD.guest) CLOUD.authMsg = `Your account is active. Sign in with ${CLOUD.email} and your password on any device.`;
     CLOUD.status = 'live';
     CLOUD.ready = true;
     flushErrors();
@@ -32800,6 +32814,7 @@ async function initCloud() {
       if (!s) return;
       const switched = setSession(s);
       if (ev === 'SIGNED_IN' || ev === 'USER_UPDATED') CLOUD.authMsg = '';
+      if (ev === 'PASSWORD_RECOVERY') CLOUD.recovery = true;
       if (switched) { CLOUD.sentJson = ''; CLOUD.offered = false; acceptReferralLink().then(loadReferralStatus).then(loadMine).then(loadProfile).then(settleAccount).then(() => { offerCloudSave(); refreshCommunity(); }); }
       else { CLOUD.sentJson = ''; loadReferralStatus(); loadProfile().then(() => { scheduleCloud(); refreshCommunity(); }); } // e.g. a guest just linked Google: list their resort
     });
@@ -32828,21 +32843,113 @@ function offerCloudSave() {
   toast('This mountain has a newer save in your account. Go back to the title screen to load it.');
 }
 
-/* ---------- Account: guest by default, Google to keep it ---------- */
-// New accounts by email stopped in 4.21.2: confirmation emails to mistyped and school addresses bounced, and
-// Supabase warned it would stop the project's emails. Accounts already saved with email still get sign-in links.
+/* ---------- Account: guest by default, Google or email to keep it ---------- */
+// Email sign-ups came back in 4.71 (they stopped in 4.21.2, when confirmation emails to mistyped and school addresses
+// bounced off Supabase's own sender). Emails now go through the project's own sender (custom SMTP in Supabase Auth).
+// A guest adds an email and a password to the account they already have, so the resort stays theirs; the account is
+// kept once they open the activation link. Typos and school addresses are caught before anything is sent.
 const redirectUrl = () => location.origin + location.pathname;
-async function emailLink() {
-  const email = $('cmEmail').value.trim();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { CLOUD.authMsg = 'Enter a valid email address.'; refreshCommunity(); return; }
-  CLOUD.authMsg = 'Sending…'; refreshCommunity();
-  const sb = CLOUD.sb;
-  const r = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirectUrl(), shouldCreateUser: false } });
-  CLOUD.authMsg = r.error
-    ? (r.error.status === 429 ? 'Too many emails were sent recently. Try again in a little while.'
-      : /signup|not found|not allowed/i.test(r.error.message) ? 'No resort is saved with that email. Use Continue with Google to keep your resort.' : r.error.message)
-    : `Check ${email} for a sign-in link. Open it on this device.`;
-  refreshCommunity();
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
+const MAIL_DOMAINS = ['gmail.com', 'googlemail.com', 'hotmail.com', 'outlook.com', 'live.com', 'msn.com', 'yahoo.com', 'icloud.com', 'me.com', 'aol.com',
+  'proton.me', 'protonmail.com', 'gmx.com', 'gmx.de', 'gmx.net', 'web.de', 'mail.com', 'hotmail.co.uk', 'yahoo.co.uk', 'btinternet.com', 'outlook.de', 'hotmail.de', 'yahoo.de', 't-online.de'];
+function editDist(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0]; d[0] = i;
+    for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+  }
+  return d[b.length];
+}
+// Before an email goes out: '' if it looks fine, else what to say (a likely typo, a made-up or school address).
+function emailWorry(email) {
+  const dom = email.split('@')[1].toLowerCase();
+  if (/^(example|test|email|mail|abc|asdf)\.(com|org|net)$/.test(dom) && dom !== 'mail.com') return { msg: `${dom} isn’t a real mailbox. Use an email you can open.`, stop: true };
+  if (!MAIL_DOMAINS.includes(dom)) {
+    const near = MAIL_DOMAINS.find((d) => editDist(dom, d) <= 2 && Math.abs(dom.length - d.length) <= 2);
+    if (near) return { msg: `Did you mean ${email.split('@')[0]}@${near}?`, fix: `${email.split('@')[0]}@${near}` };
+  }
+  if (/(^|\.)(edu|k12|sch|school|schools|ac)\.|\.edu$|k12|school|schule|college|academy/i.test(dom)) return { msg: 'School email often blocks emails from games, so the activation link may never arrive. Use a personal email if you can, or press the button again to use this one.' };
+  return null;
+}
+const authErr = (e) => {
+  const m = String((e && e.message) || ''), c = (e && e.code) || '';
+  if (e && e.status === 429 || /rate limit|only request this after/i.test(m)) return 'Too many emails were sent recently. Try again in a few minutes.';
+  if (c === 'email_exists' || /already (been )?registered|already exists/i.test(m)) return 'That email already has an account. Sign in with it instead, or use Forgot your password.';
+  if (c === 'weak_password' || /password/i.test(m) && /weak|short|least|pwned|leaked|guess/i.test(m)) return 'That password is too easy to guess. Use at least 8 letters, numbers or symbols that aren’t a common word.';
+  if (c === 'same_password') return 'That’s already your password.';
+  if (/invalid login credentials/i.test(m)) return 'That email and password don’t match. Check them, or use Forgot your password.';
+  if (/email not confirmed/i.test(m)) return 'Open the activation link we emailed you first.';
+  if (/fetch|network/i.test(m)) return 'Couldn’t reach the server. Check your connection and try again.';
+  return m || 'Something went wrong. Try again.';
+};
+const acctVal = (id) => ($(id) ? $(id).value.trim() : '');
+function acctSay(msg) { CLOUD.authMsg = msg; accountCache = ''; refreshCommunity(); }
+// New account: the guest's own account gets the email and password. Supabase emails an activation link; until it's
+// opened the email waits as new_email and the account stays a guest.
+async function emailSignUp() {
+  const email = acctVal('cmEmail'), pw = $('cmPw') ? $('cmPw').value : '';
+  if (!EMAIL_RE.test(email)) return acctSay('Enter your email address.');
+  if (pw.length < 8) return acctSay('Choose a password of at least 8 letters, numbers or symbols.');
+  const w = emailWorry(email);
+  if (w && (w.stop || CLOUD.okEmail !== email)) { CLOUD.okEmail = w.stop ? '' : email; CLOUD.emailFix = w.fix || ''; return acctSay(w.msg); }
+  CLOUD.emailFix = '';
+  if (visiting) returnHome();
+  saveNow();
+  acctSay('Sending…');
+  const r = await CLOUD.sb.auth.updateUser({ email, password: pw }, { emailRedirectTo: redirectUrl() });
+  if (r.error) return acctSay(authErr(r.error));
+  CLOUD.pendingEmail = email; CLOUD.okEmail = '';
+  acctSay('');
+}
+// Send the activation link again (Supabase allows one a minute).
+async function resendActivation() {
+  if (!CLOUD.pendingEmail) return;
+  acctSay('Sending…');
+  const r = await CLOUD.sb.auth.resend({ type: 'email_change', email: CLOUD.pendingEmail, options: { emailRedirectTo: redirectUrl() } });
+  acctSay(r.error ? authErr(r.error) : `Sent again to ${CLOUD.pendingEmail}. Check your spam folder too.`);
+}
+// Opened the link on another device (or another tab)? Ask the server whether this account is active now; also when you
+// come back to this tab.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.pendingEmail) checkActivated(); });
+async function checkActivated() {
+  if (!CLOUD.sb || !CLOUD.pendingEmail) return;
+  const r = await CLOUD.sb.auth.refreshSession();
+  const s = r && r.data && r.data.session;
+  if (s) setSession(s);
+  if (!CLOUD.guest) { toast(`Your account is active. Sign in with ${CLOUD.email} on any device.`); loadProfile().then(() => { scheduleCloud(); refreshCommunity(); }); }
+  accountCache = ''; refreshCommunity();
+}
+async function emailSignIn() {
+  const email = acctVal('cmEmail'), pw = $('cmPw') ? $('cmPw').value : '';
+  if (!EMAIL_RE.test(email)) return acctSay('Enter your email address.');
+  if (!pw) return acctSay('Enter your password. No password yet? Use Forgot your password.');
+  if (visiting) returnHome();
+  saveNow();
+  acctSay('Signing in…');
+  const r = await CLOUD.sb.auth.signInWithPassword({ email, password: pw });
+  if (r.error) return acctSay(authErr(r.error));
+  acctSay('');
+  toast(`Signed in as ${email}`);
+}
+// Forgot your password (or never had one, like accounts saved with email before 4.71): a link that signs you in and
+// asks for a new one. Supabase sends nothing to an address without an account, so this can't bounce off a typo.
+async function forgotPassword() {
+  const email = acctVal('cmEmail');
+  if (!EMAIL_RE.test(email)) return acctSay('Type your email above, then press Forgot your password.');
+  acctSay('Sending…');
+  const r = await CLOUD.sb.auth.resetPasswordForEmail(email, { redirectTo: redirectUrl() });
+  acctSay(r.error ? authErr(r.error) : `If ${email} has an account, a link to choose a new password is on its way. Open it on this device.`);
+}
+// Signed in (with Google too): set or change the password, so you can sign in where Google is blocked.
+async function savePassword() {
+  const pw = $('cmNewPw') ? $('cmNewPw').value : '';
+  if (pw.length < 8) return acctSay('Choose a password of at least 8 letters, numbers or symbols.');
+  acctSay('Saving…');
+  const r = await CLOUD.sb.auth.updateUser({ password: pw });
+  if (r.error) return acctSay(authErr(r.error));
+  CLOUD.pwForm = false; CLOUD.recovery = false;
+  acctSay('');
+  toast(`Password saved. Sign in with ${CLOUD.email} and your password on any device.`);
 }
 // Google: a guest links Google to the account they already have, so the resort stays put.
 // Signing in instead switches this device to an existing account.
@@ -32998,22 +33105,39 @@ function profBtnInner() {
 }
 function accountHtml() {
   if (CLOUD.status !== 'live') return '';
+  const pwField = (id, ac, ph) => `<input id="${id}" type="password" autocomplete="${ac}" minlength="8" placeholder="${ph}" aria-label="${ph}">`;
   if (!CLOUD.guest) {
     if (CLOUD.confirmDel) return delAccountHtml();
+    if (CLOUD.recovery || CLOUD.pwForm) return `<div class="cm-pw"><p class="help">${CLOUD.recovery ? `Choose a new password for <b>${esc(CLOUD.email)}</b>.` : `${CLOUD.viaGoogle ? 'A password lets you sign in where Google is blocked, like at school. ' : ''}Sign in with <b>${esc(CLOUD.email)}</b> and this password on any device.`}</p>
+      <div class="cm-email">${pwField('cmNewPw', 'new-password', 'New password, 8+ characters')}</div>
+      <div class="row"><button class="btn secondary" type="button" id="cmPwNo">${CLOUD.recovery ? 'Not now' : 'Cancel'}</button><button class="btn" type="button" id="cmPwSave">Save password</button></div></div>`;
     if (CLOUD.confirmOut) return `<p class="help">Sign out of <b>${esc(CLOUD.email)}</b>? Your mountains stay saved in your account, and this device starts fresh as a guest.${CLOUD.error ? ` <b>Your resort’s last online save didn’t go through</b> (${esc(CLOUD.error)}), so it will stay in this browser until you sign in here again.` : ''}</p>
       <div class="row"><button class="btn secondary" type="button" id="cmOutNo">Cancel</button><button class="btn" type="button" id="cmOutYes">Sign out</button></div>`;
     return `<div class="acct-in"><p class="help">Signed in${CLOUD.viaGoogle ? ' with Google' : ''} as <b>${esc(CLOUD.email)}</b>. Your mountains follow you to any device.</p>
       <div class="row"><button class="btn acct-prof" type="button" id="cmProfileOpen">${profBtnInner()}</button><button class="btn secondary" type="button" id="cmSignOut">Sign out</button></div>
-      <button class="link acct-del" type="button" id="cmDelAcct">Delete account</button></div>`;
+      <div class="acct-links"><button class="link" type="button" id="cmPwOpen">${CLOUD.viaGoogle ? 'Sign in without Google: set a password' : 'Change password'}</button><button class="link acct-del" type="button" id="cmDelAcct">Delete account</button></div></div>`;
   }
   return `<p class="help">Playing as a guest. Sign in to keep your resort safe and play it on any device.</p>
     <div id="gBtnHost" class="gbtn-host"></div>
     <button class="btn gbtn" type="button" id="cmGoogle">${GOOGLE_G}<span>Continue with Google</span></button>
     ${CLOUD.offerGoogleSignIn ? '<button class="btn secondary" type="button" id="cmGoogleSignIn">Switch to that Google account’s resort</button>' : ''}
-    <details class="cm-more"><summary>Saved your resort with email before?</summary>
-      <div class="cm-email"><input id="cmEmail" type="email" autocomplete="email" placeholder="you@example.com" aria-label="Email"><button class="btn secondary" type="button" id="cmSignIn">Email me a link</button></div>
-      <p class="help">New accounts sign in with Google. Email is only for resorts already saved with it.</p>
-    </details>`;
+    ${emailBoxHtml(pwField)}`;
+}
+// Email and password, under Google: make an account (activated from an email) or sign in to one.
+function emailBoxHtml(pwField) {
+  if (CLOUD.pendingEmail) return `<div class="cm-pend"><p class="help"><b>Almost done!</b> Open the link we emailed to <b>${esc(CLOUD.pendingEmail)}</b> to activate your account. Your resort comes with it. Then sign in with your email and password on any device.</p>
+    <p class="help">No email? Check your spam folder, or send it again.</p>
+    <div class="row"><button class="btn secondary" type="button" id="cmResend">Send again</button><button class="btn secondary" type="button" id="cmChecked">I’ve opened it</button><button class="link" type="button" id="cmOtherEmail">Use a different email</button></div></div>`;
+  const m = CLOUD.emailMode === 'in' ? 'in' : 'new';
+  return `<details class="cm-more"${CLOUD.emailOpen ? ' open' : ''}><summary>No Google? Use email and a password</summary>
+    <div class="cm-tabs" role="group" aria-label="Email account"><button type="button" id="cmModeNew" aria-pressed="${m === 'new'}">New account</button><button type="button" id="cmModeIn" aria-pressed="${m === 'in'}">Sign in</button></div>
+    <div class="cm-email cm-col"><input id="cmEmail" type="email" autocomplete="email" placeholder="you@example.com" aria-label="Email">
+      ${pwField('cmPw', m === 'new' ? 'new-password' : 'current-password', m === 'new' ? 'Choose a password, 8+ characters' : 'Password')}
+      ${CLOUD.emailFix ? `<button class="btn secondary" type="button" id="cmUseFix">Use ${esc(CLOUD.emailFix)}</button>` : ''}
+      <button class="btn" type="button" id="${m === 'new' ? 'cmSignUp' : 'cmSignIn'}">${m === 'new' ? 'Make my account' : 'Sign in'}</button></div>
+    ${m === 'new' ? '<p class="help">We’ll email you a link to activate your account, and your resort comes with you.</p>'
+      : '<p class="help"><button class="link" type="button" id="cmForgot">Forgot your password?</button> Saved your resort with email before but never set a password? Use this too.</p>'}
+  </details>`;
 }
 
 /* ---------- Leaderboard markup, shared by the title screen and the in-game sheet ---------- */
@@ -33620,14 +33744,13 @@ function refreshCommunity() {
   // The account card lives on the title screen.
   const acct = accountHtml() + (CLOUD.authMsg ? `<p class="help"><b>${esc(CLOUD.authMsg)}</b></p>` : '');
   if (acct !== accountCache) {
-    const typed = $('cmEmail') ? $('cmEmail').value : '';
+    const typed = [...$('titleAcct').querySelectorAll('input[id]')].map((i) => [i.id, i.value]);
     const more = document.querySelector('.cm-more');
-    const wasOpen = !!(more && more.open);
+    if (more) CLOUD.emailOpen = more.open;
     $('titleAcct').innerHTML = acct; accountCache = acct;
     $('titleAcct').hidden = !acct;
     mountGoogleButton();
-    if ($('cmEmail')) $('cmEmail').value = typed;
-    if (wasOpen && document.querySelector('.cm-more')) document.querySelector('.cm-more').open = true;
+    for (const [id, v] of typed) if ($(id) && v) $(id).value = v;
   }
   if ($('community').hidden) return;
   $('cmStatus').textContent = cloudNote();
@@ -33706,7 +33829,17 @@ $('titleAcct').addEventListener('click', (e) => {
   if (bid === 'cmGoogle') return googleAuth('link');
   if (bid === 'cmGoogleSignIn') { CLOUD.offerGoogleSignIn = false; return googleAuth('signin'); }
   if (bid === 'cmProfileOpen') return openCommunity('profile');
-  if (id === 'cmSignIn') emailLink();
+  if (bid === 'cmSignUp') emailSignUp();
+  else if (bid === 'cmSignIn') emailSignIn();
+  else if (bid === 'cmForgot') forgotPassword();
+  else if (bid === 'cmModeNew' || bid === 'cmModeIn') { CLOUD.emailMode = bid === 'cmModeIn' ? 'in' : 'new'; CLOUD.emailFix = ''; acctSay(''); }
+  else if (bid === 'cmUseFix') { $('cmEmail').value = CLOUD.emailFix; CLOUD.emailFix = ''; CLOUD.okEmail = ''; emailSignUp(); }
+  else if (bid === 'cmResend') resendActivation();
+  else if (bid === 'cmChecked') checkActivated();
+  else if (bid === 'cmOtherEmail') { CLOUD.pendingEmail = ''; CLOUD.emailOpen = true; CLOUD.emailMode = 'new'; acctSay(''); }
+  else if (bid === 'cmPwOpen') { CLOUD.pwForm = true; acctSay(''); }
+  else if (bid === 'cmPwNo') { CLOUD.pwForm = false; CLOUD.recovery = false; acctSay(''); }
+  else if (bid === 'cmPwSave') savePassword();
   else if (id === 'cmSignOut') { CLOUD.confirmOut = true; refreshCommunity(); }
   else if (id === 'cmOutNo') { CLOUD.confirmOut = false; refreshCommunity(); }
   else if (id === 'cmOutYes') { CLOUD.confirmOut = false; signOut(); }
@@ -35158,6 +35291,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.71.0', date: 'Dec 16, 2026', title: 'Sign up with email', sum: 'No Google? Make an account with your email and a password, from No Google? on the title screen’s account card. Google players can set a password too, for places where Google is blocked.', items: [
+    'Make an account with your email and a password: open No Google? Use email and a password on the title screen’s account card. We email you a link to activate it, and the resort you’re playing comes with you.',
+    'Then sign in with your email and password on any device, like a school computer where Google sign-in is blocked.',
+    'Signed in with Google? Choose Sign in without Google: set a password on the account card, and you can sign in with your email and that password too.',
+    'Forgot your password? A link by email lets you choose a new one. It also works for resorts saved with email before, which never had a password.',
+    'Typos like gmial.com are spotted before anything is sent, and the game warns that school email often blocks the activation email.',
+  ] },
   { v: '4.70.0', date: 'Dec 16, 2026', title: 'Skating rinks and indoor pools', sum: 'Build a skating rink and shape its ice however you like, or an indoor pool or water park. Both are on the new Leisure tab in the build menu.', items: [
     'The new Leisure tab in the build menu has a skating rink, an indoor pool and an indoor water park, in every building theme.',
     'A rink is a skate hut with a sheet of ice in front of it. Pick Shape the ice on its card overnight to paint the ice any shape, or drag out a rectangle or an oval. More ice means more skaters, from a small pond to a hockey-sized rink.',

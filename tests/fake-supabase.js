@@ -345,6 +345,9 @@ function query(table) {
       onAuthStateChange: (f) => { listeners.push(f); return { data: { subscription: { unsubscribe() {} } } }; },
       linkIdentity: async () => ({ error: { message: 'no' } }), signInWithIdToken: async () => ({ error: { message: 'no' } }),
       signInWithOAuth: async () => ({ error: { message: 'no' } }), updateUser: async () => ({ error: null }), signInWithOtp: async () => ({ error: null }),
+      resend: async () => ({ error: null }), resetPasswordForEmail: async () => ({ data: {}, error: null }),
+      signInWithPassword: async () => ({ data: {}, error: { status: 400, message: 'Invalid login credentials' } }),
+      refreshSession: async () => ({ data: { session: sess() }, error: null }),
     },
     from: (table) => query(table),
     // set_profile: signed-in players only; the name goes on all their resorts (blank while private)
