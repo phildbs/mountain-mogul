@@ -1,7 +1,8 @@
 // First Tracks, People's Choice nudge (4.65.0, Phil Dec 16: 69 entries and no photos): once Year 1 is in, going into
 // summer opens a short "Show off" card with what People's Choice is and how to take a photo, once per entry. Frame a photo
 // starts framing; Later closes it for good. It comes on load for an entry already past Year 1, and never when the entry
-// already has a photo or hasn't finished a winter.
+// already has a photo or hasn't finished a winter. The purple First Tracks button (overnight, on season entries) opens the
+// season panel with People's Choice first, shows a dot until a photo is in, and never covers the top bar or the side bar.
 import {openGame,eq,assert} from '../harness.mjs';
 const join=`(() => {activeSlot().season='first-tracks';writeSlots();state.cmp={id:'first-tracks',run:1,hi:1};state.season=1;state.phase='closed';
   for(let k=0;k<NV*NV;k++)NS[k]=50;refreshSnowState(todayWx());})()`;
@@ -32,12 +33,35 @@ export default async function({browser,url}) {
   await b.ev(`pcEnd()`);
   // C: a photo already taken, or no winter finished: no card
   const c=await openGame(browser,url,{mountain:'birch'});await c.click('#startBtn');await c.ev(`buildStarter(true)`);await c.ev(join);
+  // the purple First Tracks button from day one: a dot without a photo, the season panel with People's Choice first
+  await c.ev(`refreshTimebar(true)`);
+  eq(await c.ev(`[$('cmpFab').hidden,$('cmpFab').querySelector('.dot').hidden]`),[false,false],'C: the First Tracks button, with a dot');
+  await c.click('#cmpFab');
+  const pnl=await c.ev(`(() => {const t=$('sheet').innerHTML;return {season:selected&&selected.obj,pcFirst:t.indexOf('People’s Choice')<t.indexOf('cmp-score'),frame:!!$('sheet').querySelector('[data-action=pcFrame]')};})()`);
+  eq([pnl.season,pnl.pcFirst,pnl.frame],['season',true,true],'C: it opens the season panel, People’s Choice above the score');
+  await c.click('#cmpFab');eq(await c.ev(`selected`),null,'C: pressed again, it closes');
+  assert(/›/.test(await c.ev(`$('tbSub').querySelector('.tb-cmp').textContent`)),'C: the time bar pill shows it opens something');
+  await c.ev(`(() => {openDay();state.speed=0;refreshTimebar(true);})()`);eq(await c.ev(`$('cmpFab').hidden`),true,'C: hidden while a day runs');
+  await c.ev(`(() => {state.phase='closed';refreshTimebar(true);})()`);eq(await c.ev(`$('cmpFab').hidden`),false,'C: back overnight');
+  await c.ev(`(() => {pcStart();})()`);eq(await c.ev(`getComputedStyle($('cmpFab')).display`),'none','C: hidden while framing');
+  await c.ev(`pcEnd()`);
   await c.ev(`(async () => {await pcNudge();})()`);eq(await c.ev(`[$('cmpHi').hidden,!!state.cmp.pcAsk]`),[true,false],'C: no winter finished, no card');
   await c.ev(`(() => {activeSlot().pc={photo:'data:image/jpeg;base64,/9j/AAAA',note:'',look:'day',at:Date.now(),sent:false};writeSlots();state.cmp.years=[{y:1,score:5,profit:5000,sat:60,guests:10,days:3}];})()`);
   await c.ev(`(async () => {await pcNudge();})()`);eq(await c.ev(`[$('cmpHi').hidden,!!state.cmp.pcAsk]`),[true,false],'C: a photo already, no card');
+  await c.ev(`cmpFabSync()`);eq(await c.ev(`$('cmpFab').querySelector('.dot').hidden`),true,'C: a photo in, no dot');
   // D: an ordinary resort never sees it
   const d=await openGame(browser,url,{mountain:'birch'});await d.click('#startBtn');
   await d.ev(`(async () => {await pcNudge();})()`);eq(await d.ev(`$('cmpHi').hidden`),true,'D: ordinary resort, no card');
-  for(const [n,g] of Object.entries({a,b,c,d}))eq(g.errors,[],`no errors (${n})`);
-  return 'card after Year 1 and on load, once, not with a photo';
+  await d.ev(`refreshTimebar(true)`);eq(await d.ev(`$('cmpFab').hidden`),true,'D: ordinary resort, no First Tracks button');
+  // E: the button never covers the time bar, the name or the side bar, from phones to big screens
+  const e=await openGame(browser,url,{mountain:'birch'});await e.click('#startBtn');await e.ev(`buildStarter(true)`);await e.ev(join);
+  for(const [w,h] of [[1920,1080],[1280,800],[1280,560],[1000,625],[800,600],[390,844],[360,740]]){
+    await e.page.setViewportSize({width:w,height:h});await e.ev(`(() => {refreshTimebar(true);fitTopBar();cmpFabSync();})()`);
+    const hit=await e.ev(`(() => {const f=$('cmpFab').getBoundingClientRect(),hit=[];
+      for(const id of ['badge','tipsBtn','timebar','manage','cashBox']){const r=$(id).getBoundingClientRect();if(r.height&&f.left<r.right&&r.left<f.right&&f.top<r.bottom&&r.top<f.bottom)hit.push(id);}
+      const m=$('manage').getBoundingClientRect();if(m.height&&m.bottom>innerHeight)hit.push('manage off screen');return hit;})()`);
+    eq(hit,[],`E: ${w}×${h}, nothing covered`);
+  }
+  for(const [n,g] of Object.entries({a,b,c,d,e}))eq(g.errors,[],`no errors (${n})`);
+  return 'card after Year 1 and on load, once, not with a photo; First Tracks button with its dot, clear at 7 sizes';
 }
