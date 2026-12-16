@@ -17220,6 +17220,9 @@ const lmCtx = lmCanvas.getContext('2d');
 const lightTex = new THREE.CanvasTexture(lmCanvas);
 lightTex.flipY = false; // canvas rows run with world z
 const MM_LIGHT = { map: { value: lightTex }, night: { value: 0 }, box: { value: new THREE.Vector4(-LM_X, -LM_Z, 2 * LM_X, 2 * LM_Z) } };
+// The map holds half the light; this doubles it and eases the brightest spots (many lamps together) towards a
+// ceiling instead of clipping, scaling all three colours alike so a crowd of warm lights stays warm, not white.
+const MM_GLOW = 'vec3 mmGlow(vec3 t) { vec3 l = t * 2.0; float m = max(max(l.r, l.g), max(l.b, 0.001)); float e = max(m - 0.5, 0.0); return l * (min(m, 0.5) + e * 0.3 / (0.3 + e)) / m; }\n';
 // Buildings (`low`) take it only near the ground: decks and the foot of the walls, not the roofs.
 function nightLit(mat, low) {
   if (mat.userData.mmLit) return;
@@ -17236,8 +17239,8 @@ function nightLit(mat, low) {
     mw = instanceMatrix * mw;
   #endif
     vMmW = (modelMatrix * mw).xyz; }`);
-    sh.fragmentShader = 'varying vec3 vMmW;\nvarying float vMmH;\nuniform sampler2D mmLightMap;\nuniform float mmNight;\nuniform vec4 mmBox;\n' + sh.fragmentShader.replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
-      `outgoingLight += (diffuseColor.rgb * 0.7 + 0.12) * texture2D(mmLightMap, (vMmW.xz - mmBox.xy) / mmBox.zw).rgb * mmNight * 1.5 * step(abs((vMmW.x - mmBox.x) / mmBox.z - 0.5), 0.5) * step(abs((vMmW.z - mmBox.y) / mmBox.w - 0.5), 0.5)${low ? ' * (1.0 - smoothstep(0.25, 0.95, vMmH))' : ''}; // dark wood catches some warm light too
+    sh.fragmentShader = 'varying vec3 vMmW;\nvarying float vMmH;\nuniform sampler2D mmLightMap;\nuniform float mmNight;\nuniform vec4 mmBox;\n' + MM_GLOW + sh.fragmentShader.replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
+      `outgoingLight += (diffuseColor.rgb * 0.7 + 0.12) * mmGlow(texture2D(mmLightMap, (vMmW.xz - mmBox.xy) / mmBox.zw).rgb) * mmNight * 1.5 * step(abs((vMmW.x - mmBox.x) / mmBox.z - 0.5), 0.5) * step(abs((vMmW.z - mmBox.y) / mmBox.w - 0.5), 0.5)${low ? ' * (1.0 - smoothstep(0.25, 0.95, vMmH))' : ''}; // dark wood catches some warm light too
 gl_FragColor = vec4( outgoingLight, diffuseColor.a );`);
   };
   mat.defaultAttributeValues = Object.assign({}, mat.defaultAttributeValues, { mmb: [0] }); // 0 for everything not batched
@@ -17257,6 +17260,7 @@ function drawLightMap() {
   c.globalCompositeOperation = 'lighter';
   const spot = (x, z, r, rgb, a) => {
     const px = (x + LM_X) * k, pz = (z + LM_Z) * k, pr = r * k, g = c.createRadialGradient(px, pz, 0, px, pz, pr);
+    a *= 0.5; // stored at half strength: several lights together add up instead of clipping to white (the shader doubles it)
     g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(0.45, `rgba(${rgb},${a * 0.55})`); g.addColorStop(1, `rgba(${rgb},0)`);
     c.fillStyle = g; c.fillRect(px - pr, pz - pr, pr * 2, pr * 2);
   };
@@ -18781,12 +18785,15 @@ function drawTrailMap(force) {
   c.strokeStyle = '#5b3a24'; c.lineWidth = 4; c.strokeRect(2, 2, W - 4, H - 4);
   TMAP.tex.needsUpdate = true;
 }
+const FLAME = { out: new THREE.MeshBasicMaterial({ color: 0xff7a1c }), in: new THREE.MeshBasicMaterial({ color: 0xffd257 }) };
+FLAME.out.userData.noShadow = FLAME.in.userData.noShadow = true;
 function modelFirepit(tier, b) {
   const k = new Kit(), y = 0; // without the stone base, the ring of stones sits right on the snow
   k.add(new THREE.CylinderGeometry(0.42, 0.48, 0.16, 12), BM.stone, 0, 0.08, 0);
   k.add(new THREE.CylinderGeometry(0.3, 0.3, 0.05, 10), BM.dark, 0, 0.17, 0);
   for (let i = 0; i < 3; i++) k.add(bx(0.06, 0.06, 0.42), BM.wood, 0, 0.21 + y, 0, 0, i * Math.PI / 3, 0); // logs
-  k.add(new THREE.ConeGeometry(0.16, 0.34, 7), BM.glow, 0, 0.36 + y, 0); // the flames
+  // the flames: their own colours, not BM.glow, which every building turns into window glass (blue-grey) by day
+  k.add(new THREE.ConeGeometry(0.17, 0.36, 7), FLAME.out, 0, 0.37 + y, 0); k.add(new THREE.ConeGeometry(0.1, 0.26, 6), FLAME.in, 0.02, 0.34 + y, 0.03);
   // log benches in a ring, with seats facing the fire
   for (let i = 0; i < 7; i++) {
     const a = i / 7 * Math.PI * 2, r = 0.95;
@@ -34432,6 +34439,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.65.3', date: 'Dec 16, 2026', title: 'Orange fire pits and warmer night lights', small: true, items: [
+    'Fire pit flames are orange again by day. They had been showing the blue-grey of a window catching the sky.',
+    'Where lots of lights share one spot after dark, the snow now glows warm instead of washing out to white, so you can still see what is there.',
+  ] },
   { v: '4.65.2', date: 'Dec 16, 2026', title: 'Sharper shadows up close', small: true, items: [
     'When you zoom in, shadows are now sharp and start right at the foot of lamp posts, signs, trees and buildings, so nothing looks like it is floating.',
   ] },
