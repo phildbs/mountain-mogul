@@ -61,6 +61,14 @@ begin
     raise exception 'season_entry' using hint = 'A resort can''t join or leave a season.';
   end if;
   if new.season is null then return new; end if;
+  -- set_profile puts the player's name (blank when private) on every resort, entries too, so a new name or going
+  -- private worked only while the season was open (review, Dec 16). That one change is let through at any time: nothing
+  -- else differs, and the name is the one on the profile now. (supabase/profile-season-lock.sql applies just this.)
+  if tg_op = 'UPDATE' and (to_jsonb(new) - 'summary') = (to_jsonb(old) - 'summary')
+     and (new.summary - 'creator') = (old.summary - 'creator')
+     and coalesce(new.summary ->> 'creator', '') = coalesce((select case when p.public then p.name else '' end from public.profiles p where p.id = new.owner), '') then
+    return new;
+  end if;
   select * into s from public.seasons where id = new.season;
   if not found or now() < s.opens_at then raise exception 'season_closed' using hint = 'This season isn''t open.'; end if;
   if now() >= s.locks_at then raise exception 'season_locked' using hint = 'This season has closed.'; end if;

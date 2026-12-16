@@ -88,6 +88,19 @@ export default async function ({ browser, url }) {
   await g.page.fill('#fBody textarea[data-f=reply]', 'Worked for me.');
   await g.click(fsel('send')); await until(g, `FORUM.replies && FORUM.replies.length === 1`);
   assert(/1 reply.*Sam Started it.*Worked for me\./i.test(await body(g)), 'a reply, marked as from the thread’s starter');
+  // a reply can show one of your resorts too (4.66, Phil: "allow replies to embed their resort")
+  await g.page.fill('#fBody textarea[data-f=reply]', 'Here is mine.');
+  await g.page.selectOption('#fBody [data-f=rresort]', 'r-sam');
+  await g.click(fsel('send')); await until(g, `FORUM.replies && FORUM.replies.length === 2`);
+  assert(/Here is mine\. Resort Sam Peak Visit/i.test(await body(g)), 'the reply shows the resort, with Visit');
+  eq(await g.ev(`[$('fBody').querySelector('[data-f=rresort]').value, $('fBody').querySelectorAll('.cmt-list .f-resort [data-f=visit][data-v="r-sam"]').length]`), ['', 1], 'the choice goes back to None; one Visit in the replies');
+  // before supabase/forum-reply-resort.sql is run: the reply still goes, without the resort, and says so
+  await g.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.noReplyResort = true; localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`);
+  await g.page.fill('#fBody textarea[data-f=reply]', 'And again.');
+  await g.page.selectOption('#fBody [data-f=rresort]', 'r-sam');
+  await g.click(fsel('send')); await until(g, `FORUM.replies && FORUM.replies.length === 3`);
+  { const tt = await toastText(g); assert(/without the resort/.test(tt), 'it says the resort was left out: ' + tt + ' ' + JSON.stringify(await g.ev(`FORUM.replies.map((r) => [r.body, r.resort])`))); }
+  await g.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); delete d.noReplyResort; localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`);
   await g.click(fsel('back')); await until(g, `FORUM.view === 'list' && FORUM.list`);
   eq((await rows(g))[0], 'Two chairs side by side', 'the new thread is first in Tips');
   await g.click(fsel('new')); await g.page.fill('#fBody [data-f=ntitle]', 'Another one'); await g.page.fill('#fBody [data-f=nbody]', 'x');

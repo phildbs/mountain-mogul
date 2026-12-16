@@ -322,7 +322,9 @@ function query(table) {
       if (q.op === 'delete') { const ids = new Set(rows.filter((r) => r.owner === me).map((r) => r.id)); d.rows = d.rows.filter((r) => !ids.has(r.id)); put(d); return { data: null, error: null }; }
       const cols = q.cols.split(',').map((c) => c.trim());
       const inSave = (c) => /^\w+:save->>\w+$/.test(c) && c.split(/:|->>/); // alias:save->>field, like the real one
-      for (const c of cols) if (c !== '*' && !inSave(c) && !['id', 'owner', 'summary', 'public', 'updated_at', 'save', 'photo'].includes(c)) return { data: null, error: { code: '42703', message: 'column mountains.' + c + ' does not exist' } };
+      for (const [c, up] of q.ord.slice().reverse()) rows = rows.slice().sort((x, y) => (x[c] === y[c] ? 0 : (x[c] < y[c] ? -1 : 1) * (up ? 1 : -1))); // order and limit, like the real one
+      if (q.lim) rows = rows.slice(0, q.lim);
+      for (const c of cols) if (c !== '*' && !inSave(c) && !['id', 'owner', 'summary', 'public', 'updated_at', 'save', 'photo', 'season'].includes(c)) return { data: null, error: { code: '42703', message: 'column mountains.' + c + ' does not exist' } };
       const data = rows.map((r) => Object.fromEntries(cols.map((c) => { const j = inSave(c); return j ? [j[0], r.save?.[j[2]] ?? null] : [c, r[c] ?? (c === 'photo' ? null : undefined)]; })));
       return { data: q.single ? data[0] || null : data, error: null };
     };
@@ -582,7 +584,11 @@ function query(table) {
           if (th.locked && !boss) return no('42501', 'locked');
           const b = tidy(args.pbody, 1000); if (!b) return no('22023', 'empty');
           if (!boss && /\bshit\b/i.test(b)) return no('22023', 'not_friendly');
-          const row = { id: F.replies.reduce((a, x) => Math.max(a, x.id), 0) + 1, thread_id: th.id, user_id: me, name: who, dev: boss, body: b, hidden: false, created_at: now };
+          let rs = null; // a resort to show (supabase/forum-reply-resort.sql): public and your own; d.noReplyResort: before that file
+          if ('presort' in args && d.noReplyResort) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.forum_reply(pbody, presort, pthread)' } };
+          if (args.presort) { rs = d.rows.find((r) => r.id === args.presort && r.public && r.owner === me); if (!rs) return no('22023', 'not_found'); }
+          const row = { id: F.replies.reduce((a, x) => Math.max(a, x.id), 0) + 1, thread_id: th.id, user_id: me, name: who, dev: boss, body: b, hidden: false, created_at: now,
+            resort: rs ? rs.id : null, resort_name: rs ? (rs.summary || {}).name || 'A resort' : null, resort_mt: rs ? (rs.summary || {}).mt || null : null };
           F.replies.push(row); th.replies++; th.last_at = now; put(d); return { data: row.id, error: null };
         }
         if (fn === 'forum_vote') {
