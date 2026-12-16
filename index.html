@@ -708,6 +708,9 @@ button.f-react:hover { border-color: var(--ink-2); }
 .acct-in p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .acct-in .btn { flex: none; }
 .acct-in { flex-wrap: wrap; } .acct-in .row { width: 100%; align-items: stretch; }
+.acct-del { display: block; margin: 6px 0 -4px auto; font-size: 12.5px; min-height: 32px; }
+.acct-gone { border-left: 3px solid var(--steep); padding-left: 10px; } .acct-gone ul { margin: 6px 0; padding-left: 18px; }
+.btn.acct-kill { background: var(--steep); box-shadow: none; }
 .acct-prof { flex: 1 1 auto !important; display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 14px 8px 8px; min-width: 0; }
 .acct-prof .cr-av { width: 34px; height: 34px; font-size: 16px; background: #fff; color: var(--accent); }
 .acct-prof .ap-txt { display: grid; min-width: 0; line-height: 1.2; } .acct-prof small { font-weight: 500; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -31793,6 +31796,20 @@ const LINK_FORUM = (() => {
   q.delete('forum'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
   return /^[a-z]{1,12}$/.test(v) ? v : '';
 })();
+// ?account=delete (the link on privacy.html#delete-account) opens Delete account on the title's account card.
+const LINK_DELETE = (() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get('account') !== 'delete') return false;
+  q.delete('account'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+  return true;
+})();
+function askDeleteFromLink() {
+  if (!LINK_DELETE) return;
+  if (CLOUD.guest) CLOUD.authMsg = 'To delete an account, sign in with it first (Continue with Google), then choose Delete account here.';
+  else CLOUD.confirmDel = true;
+  refreshCommunity();
+  setTimeout(() => { const a = $('titleAcct'); if (a && !a.hidden) a.scrollIntoView({ block: 'center' }); }, 300);
+}
 async function fetchSummary(id) {
   let { data, error } = await CLOUD.sb.from('mountains').select('id, owner, summary').eq('id', id).maybeSingle();
   if (!error && !data) data = await adminMountain(id);
@@ -32324,6 +32341,7 @@ async function initCloud() {
     CLOUD.status = 'live';
     CLOUD.ready = true;
     flushErrors();
+    askDeleteFromLink();
     // A sign-in link opened on this device swaps in that account.
     sb.auth.onAuthStateChange((ev, s) => {
       if (!s) return;
@@ -32424,6 +32442,48 @@ async function signOut() {
   fillProfile();
   refreshCommunity();
 }
+/* Delete account (4.69.0; Google Play asks for it in the game and on a web page, privacy.html#delete-account). One call
+   to delete_my_account (supabase/account-delete.sql) removes the login and everything online that's tied to it; then
+   this device's copies of the account's mountains go too, and the game starts fresh as a guest. */
+function delAccountHtml() {
+  const n = (CLOUD.own || []).length;
+  return `<div class="acct-gone"><p class="help"><b>Delete ${esc(CLOUD.email || 'your account')} for good?</b> This can’t be undone. It removes:</p>
+    <ul class="help"><li>${n ? `your ${n === 1 ? 'mountain' : `${n} mountains`} saved online, and ${n === 1 ? 'its copy' : 'their copies'} on this device` : 'any mountains saved online, and their copies on this device'}</li>
+    <li>your player profile, forum posts, comments and shared mountains</li><li>your season entry, photos, likes and votes</li></ul>
+    <p class="help">Feedback you’ve sent stays, with no account attached. Want to keep a resort? Save it to a file first (⋯ on its card).</p>
+    <div class="row"><button class="btn secondary" type="button" id="cmDelNo">Cancel</button><button class="btn acct-kill" type="button" id="cmDelYes"${CLOUD.deleting ? ' disabled' : ''}>${CLOUD.deleting ? 'Deleting…' : 'Delete my account'}</button></div></div>`;
+}
+async function deleteAccount() {
+  if (!CLOUD.sb || CLOUD.guest || CLOUD.deleting) return;
+  CLOUD.deleting = true; accountCache = ''; refreshCommunity();
+  const { data, error } = await CLOUD.sb.rpc('delete_my_account');
+  CLOUD.deleting = false;
+  if (error) {
+    const m = String(error.message || ''), when = /season_locked/.test(m) && new Date(error.hint || '');
+    CLOUD.authMsg = /season_locked/.test(m) ? `Your season entry is being judged, so it stays until the results are out${when && !isNaN(when) ? ` on ${when.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}` : ''}. Try again then.`
+      : /owner_account/.test(m) ? 'The developer’s account can’t be deleted here.'
+      : 'Couldn’t delete your account. Check your connection and try again.';
+    accountCache = ''; refreshCommunity(); return;
+  }
+  const uid = CLOUD.uid;
+  CLOUD.confirmDel = false; CLOUD.own = []; CLOUD.sentJson = ''; CLOUD.error = '';
+  CLOUD.mountains = (CLOUD.mountains || []).filter((m) => m.owner !== uid);
+  await CLOUD.sb.auth.signOut({ scope: 'local' }); // the login is gone on the server already
+  if (practice) leaveTutorial();
+  // this account's mountains on this device go too; another account's stay
+  const keep = slots.list.filter((s) => s.owner && s.owner !== uid);
+  try { for (const s of slots.list) if (!keep.includes(s)) localStorage.removeItem(slotKey(s.id)); } catch (e) { /* ignore */ }
+  slots = { active: null, list: keep }; writeSlots();
+  applySave(null);
+  if (state.started) afterLoad(); else refreshTitle();
+  const r = await CLOUD.sb.auth.signInAnonymously();
+  setSession(r.data && r.data.session);
+  CLOUD.own = [];
+  CLOUD.authMsg = data && data.deleted === false ? 'That account was already deleted.' : 'Your account and everything saved with it online are deleted. You’re playing as a new guest.';
+  refreshTitle();
+  fillProfile();
+  refreshCommunity();
+}
 /* Google's own sign-in button. It runs on this page, so Google names this site
    (not the database address) and nobody leaves the game to sign in. The client
    ID is public by design; the secret stays in Supabase. Without an ID the game
@@ -32486,10 +32546,12 @@ function profBtnInner() {
 function accountHtml() {
   if (CLOUD.status !== 'live') return '';
   if (!CLOUD.guest) {
+    if (CLOUD.confirmDel) return delAccountHtml();
     if (CLOUD.confirmOut) return `<p class="help">Sign out of <b>${esc(CLOUD.email)}</b>? Your mountains stay saved in your account, and this device starts fresh as a guest.${CLOUD.error ? ` <b>Your resort’s last online save didn’t go through</b> (${esc(CLOUD.error)}), so it will stay in this browser until you sign in here again.` : ''}</p>
       <div class="row"><button class="btn secondary" type="button" id="cmOutNo">Cancel</button><button class="btn" type="button" id="cmOutYes">Sign out</button></div>`;
     return `<div class="acct-in"><p class="help">Signed in${CLOUD.viaGoogle ? ' with Google' : ''} as <b>${esc(CLOUD.email)}</b>. Your mountains follow you to any device.</p>
-      <div class="row"><button class="btn acct-prof" type="button" id="cmProfileOpen">${profBtnInner()}</button><button class="btn secondary" type="button" id="cmSignOut">Sign out</button></div></div>`;
+      <div class="row"><button class="btn acct-prof" type="button" id="cmProfileOpen">${profBtnInner()}</button><button class="btn secondary" type="button" id="cmSignOut">Sign out</button></div>
+      <button class="link acct-del" type="button" id="cmDelAcct">Delete account</button></div>`;
   }
   return `<p class="help">Playing as a guest. Sign in to keep your resort safe and play it on any device.</p>
     <div id="gBtnHost" class="gbtn-host"></div>
@@ -33195,6 +33257,9 @@ $('titleAcct').addEventListener('click', (e) => {
   else if (id === 'cmSignOut') { CLOUD.confirmOut = true; refreshCommunity(); }
   else if (id === 'cmOutNo') { CLOUD.confirmOut = false; refreshCommunity(); }
   else if (id === 'cmOutYes') { CLOUD.confirmOut = false; signOut(); }
+  else if (bid === 'cmDelAcct') { CLOUD.confirmDel = true; CLOUD.authMsg = ''; refreshCommunity(); }
+  else if (bid === 'cmDelNo') { CLOUD.confirmDel = false; refreshCommunity(); }
+  else if (bid === 'cmDelYes') deleteAccount();
 });
 function closeCommunity() { $('community').hidden = true; }
 $('cmClose').onclick = closeCommunity;
@@ -34640,6 +34705,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.69.0', date: 'Dec 16, 2026', title: 'Delete your account', sum: 'Signed in? You can now delete your account and everything saved with it online, from Delete account under Sign out on the title screen.', items: [
+    'Delete account is under Sign out on the title screen. It tells you what goes before you confirm.',
+    'Deleting removes your sign-in, player profile, online resorts and their copies on this device, forum posts, comments, shared mountains, season entries, likes and votes. Feedback you sent stays, with no account attached.',
+    'While a season’s entries are being judged, a player with an entry can delete their account once the results are out. The game says when.',
+    'The privacy page has a Delete your account section with a link that takes you straight there.'] },
   { v: '4.68.0', date: 'Dec 16, 2026', title: 'Reply with a quote in the forum', sum: 'Tap ↩ Reply under any forum post or reply to quote it in your answer, so everyone can see what you’re replying to.', items: [
     'Every forum post and reply has a ↩ Reply button. It puts the person’s name and the start of what they wrote at the top of your reply, and you write your answer below it.',
     'Quotes show as a grey block with the name in bold. You can quote more than one post in the same reply.'] },

@@ -388,6 +388,16 @@ function query(table) {
           return { data: { mountain: row.id, credit: r.balances[row.id], paid: true }, error: null };
         }
       }
+      // delete_my_account, as supabase/account-delete.sql: signed-in players only; refused while an entry is being judged
+      if (fn === 'delete_my_account') {
+        const err = (m, hint) => ({ data: null, error: { code: 'P0001', message: m, hint } });
+        if (!me || (d.users[me] || {}).anon) return err('sign_in_needed');
+        if (d.rows.some((r) => r.owner === me && r.season && seasonAt(d, r.season) === 'voting')) return err('season_locked', '2027-01-01T00:00:00Z');
+        if (!d.users[me]) return { data: { deleted: false }, error: null };
+        const n = d.rows.filter((r) => r.owner === me).length;
+        d.rows = d.rows.filter((r) => r.owner !== me); delete d.users[me]; (d.deleted || (d.deleted = [])).push(me); put(d);
+        return { data: { deleted: true, resorts: n }, error: null };
+      }
       // record_source: one row per account, kept from the first call (the real one also skips old accounts)
       if (fn === 'record_source') {
         if (!me) return { data: null, error: { code: '42501', message: 'not signed in' } };
