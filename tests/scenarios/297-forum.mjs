@@ -64,6 +64,7 @@ export default async function ({ browser, url }) {
   let b = await body(g);
   assert(/Freeride bowl.*Phil Developer.*Mark out an ungroomed bowl\. From the old roadmap\./i.test(b) && /1 reply.*Kim.*Yes please!/.test(b), `the thread and its replies (${b})`);
   assert(/Sign in on the title screen to reply/.test(b), 'a guest is told how to reply');
+  assert(!(await g.ev(`!!$('fBody').querySelector('[data-f=quote]')`)), 'no Reply buttons for a guest');
   await g.click(fsel('vote')); await until(g, `FORUM.votes.has(25)`);
   eq(await g.ev(`$('fBody').querySelector('[data-f=vote]').textContent`), '👍 I’d use this · 68', 'a guest votes');
   await g.click(fsel('vote')); await until(g, `!FORUM.votes.has(25)`);
@@ -109,6 +110,24 @@ export default async function ({ browser, url }) {
   await g.click(fsel('send')); await until(g, `FORUM.replies && FORUM.replies.length === 3`);
   { const tt = await toastText(g); assert(/without the resort/.test(tt), 'it says the resort was left out: ' + tt + ' ' + JSON.stringify(await g.ev(`FORUM.replies.map((r) => [r.body, r.resort])`))); }
   await g.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); delete d.noReplyResort; localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`);
+  // Reply quotes (Phil, Dec 16: "a quote reply or reply feature for the forum"): a reply's Reply button puts "> Name: words"
+  // in the box after what's written, the post's too; posted, a quote shows as a grey block with the name in bold
+  await g.page.fill('#fBody textarea[data-f=reply]', 'Agreed.');
+  const rid = (t) => g.ev(`FORUM.replies.find((r) => r.body === ${JSON.stringify(t)}).id`);
+  await g.click(`#fBody .cmt-list [data-f=quote][data-id="${await rid('Worked for me.')}"]`);
+  eq(await g.ev(`[$('fBody').querySelector('textarea[data-f=reply]').value, FORUM.draft === $('fBody').querySelector('textarea[data-f=reply]').value, document.activeElement.dataset.f]`),
+    ['Agreed.\n\n> Sam: Worked for me.\n\n', true, 'reply'], 'Reply adds a quote after the words already there, and focuses the box');
+  await g.page.fill('#fBody textarea[data-f=reply]', '');
+  await g.click('#fBody .f-acts [data-f=quote][data-id="0"]');
+  await g.page.keyboard.type('Yes, it halves them.');
+  await g.click(fsel('send')); await until(g, `FORUM.replies && FORUM.replies.length === 4`);
+  eq((await db(g)).forum.replies.at(-1).body, '> Sam: Build a second chair next to the first. Lines halve.\n\nYes, it halves them.', 'the post quoted, then the answer');
+  eq(await g.ev(`(() => { const li = [...$('fBody').querySelectorAll('.cmt-list > li')].at(-1), q = li.querySelector('blockquote.f-quote'); return [q && q.querySelector('b').textContent, q && q.textContent, li.querySelector('p').textContent]; })()`),
+    ['Sam:', 'Sam: Build a second chair next to the first. Lines halve.', 'Yes, it halves them.'], 'the quote shows as a block, the answer below it');
+  // quoting a reply that quotes leaves the older quote out
+  await g.click(`#fBody .cmt-list [data-f=quote][data-id="${await g.ev('FORUM.replies.at(-1).id')}"]`);
+  eq(await g.ev(`$('fBody').querySelector('textarea[data-f=reply]').value`), '> Sam: Yes, it halves them.\n\n', 'only the newest words are quoted');
+  await g.page.fill('#fBody textarea[data-f=reply]', ''); await g.ev(`FORUM.draft = ''`);
   await g.click(fsel('back')); await until(g, `FORUM.view === 'list' && FORUM.list`);
   eq((await rows(g))[0], 'Two chairs side by side', 'the new thread is first in Tips');
   await g.click(fsel('new')); await g.page.fill('#fBody [data-f=ntitle]', 'Another one'); await g.page.fill('#fBody [data-f=nbody]', 'x');
@@ -161,7 +180,7 @@ export default async function ({ browser, url }) {
   await g.ev(`__fakeSwitch('user-A', 'a@example.com')`); await g.ev('location.reload()').catch(() => {}); await g.reloaded();
   await until(g, `CLOUD.ready && CLOUD.profile`);
   await g.ev(`openForum({ thread: '26' })`); await until(g, `FORUM.thread && FORUM.thread.id === 26`);
-  assert(/This thread is locked/.test(await body(g)) && !(await g.ev(`!!$('fBody').querySelector('textarea')`)), 'locked: no reply box');
+  assert(/This thread is locked/.test(await body(g)) && !(await g.ev(`!!$('fBody').querySelector('textarea')`)) && !(await g.ev(`!!$('fBody').querySelector('[data-f=quote]')`)), 'locked: no reply box or Reply buttons');
   assert(!(await g.ev(`!!$('fBody').querySelector('.f-mod')`)), 'no owner tools for players');
 
   // on a phone: the whole screen, nothing wider than it
