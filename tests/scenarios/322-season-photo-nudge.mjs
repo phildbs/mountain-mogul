@@ -62,6 +62,10 @@ export default async function({browser,url}) {
       const m=$('manage').getBoundingClientRect();if(m.height&&m.bottom>innerHeight)hit.push('manage off screen');return hit;})()`);
     eq(hit,[],`E: ${w}×${h}, nothing covered`);
   }
+  // Parking in Money counts every lot and garage (Phil, Dec 16: a visit said 96 spaces beside a garage)
+  const pk=await d.ev(`(() => {buildStarter(true);const one=lotCapacity(),sum=()=>parks().reduce((a,P)=>a+parkSpaces(P),0);state.parks.push({...state.parks[0],id:'g2',name:'Garage',lv:3});
+    const two=lotCapacity(),ok=two===sum()&&two>one;const txt=moreHub()+(()=>{visiting={name:'X'};try{return visitResortSheet();}finally{visiting=null;}})();state.parks.pop();return {one,two,ok,shown:txt.includes(two.toLocaleString('en-US')+' spaces')&&txt.includes('Lots '+two.toLocaleString('en-US'))};})()`);
+  eq([pk.ok,pk.shown],[true,true],`D: parking ${pk.one} → ${pk.two} with a garage, shown in Money`);
   for(const [n,g] of Object.entries({a,b,c,d,e}))eq(g.errors,[],`no errors (${n})`);
   return 'card after Year 1 and on load, once, not with a photo; First Tracks button with its dot, clear at 7 sizes';
 }
