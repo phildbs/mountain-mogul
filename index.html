@@ -5259,6 +5259,7 @@ function endStroke() {
   stroke.active = false;
   if (!stroke.cost && !paintingArea()) dropUndo();
   if (paintingArea()) {
+    stroke.iceFrom = null;
     if (stroke.areaWhy && !(areaDraft && areaDraft.erase) && (state.landMode !== 'hub' || !stroke.areaChanged)) toast(`Some ground was left out: ${stroke.areaWhy}.`);
     stroke.areaWhy = ''; stroke.last = null;
     renderSheet();
@@ -5362,10 +5363,10 @@ function setTool(tool) {
   state.tool = tool;
   if (tool !== 'explore' && typeof setBuildTray === 'function') setBuildTray(true);
   draft.kind = tool === 'trail' || tool === 'lift' || tool === 'bld' || tool === 'shape' ? tool : null;
-  $('tBld').setAttribute('aria-pressed', tool === 'bld');
+  $('tBld').setAttribute('aria-pressed', tool === 'bld' || (tool === 'clear' && state.landMode === 'ice'));
   $('tRoads').setAttribute('aria-pressed', tool === 'roads');
   $('tExplore').setAttribute('aria-pressed', tool === 'explore');
-  const painting = tool === 'clear' && paintingArea() && state.landMode !== 'pond';
+  const painting = tool === 'clear' && paintingArea() && state.landMode !== 'pond' && state.landMode !== 'ice';
   $('tTrail').setAttribute('aria-pressed', tool === 'trail' || tool === 'shape' || tool === 'tpark' || painting);
   $('tLift').setAttribute('aria-pressed', tool === 'lift');
   $('tClear').setAttribute('aria-pressed', tool === 'clear' && !painting);
@@ -5512,7 +5513,7 @@ function processHover() {
   const p = pickTerrain(hover.x, hover.y);
   hover.doze = state.tool === 'clear' && state.landMode === 'doze' ? dozeTarget(hover.x, hover.y) : null;
   if (hover.doze) placeBrush(hover.doze, hover.doze.r, true);
-  else if (state.tool === 'clear' && state.landMode !== 'doze' && p) placeBrush(p, state.brushR, inProperty(p.x, p.z));
+  else if (state.tool === 'clear' && state.landMode !== 'doze' && p) placeBrush(p, state.landMode === 'ice' ? iceBrushR() : state.brushR, inProperty(p.x, p.z));
   else if (EDITOR && ED.paint && p) placeBrush(p, edDrawing() ? 1.6 : ED.tool === 'pond' ? edPondR() : ED.tool === 'land' ? LSQ / 2 : ED.r, true);
   else brushMesh.visible = false;
   if (draft.kind === 'bld') hoverGhost(p);
@@ -7476,7 +7477,7 @@ function gladeCellProblem(x, z, blocks) {
   if (sampleGrid(CREEKD, x + HALF, z + HALF) < 1.4) return 'in the creek';
   return '';
 }
-const paintingArea = () => ['area', 'glade', 'hub', 'pond'].includes(state.landMode);
+const paintingArea = () => ['area', 'glade', 'hub', 'pond', 'ice'].includes(state.landMode);
 // A flat grid of cells draped on the ground, lit like the snow; the outer cells take the edge colour.
 function cellsGeo(cells, lift, edgeCol) {
   const pos = [], uv = [], col = [], idx = [];
@@ -7613,6 +7614,7 @@ function areaCoverLook(a) {
 let areaDraft = null, areaDraftMesh = null;
 const AREA_DRAFT_MAT = new THREE.MeshBasicMaterial({ color: 0x3d8bfd, transparent: true, opacity: 0.38, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
 function areaPaintAt(p, draw = true) {
+  if (state.landMode === 'ice') { icePaintAt(p); if (draw) drawAreaDraft(); return; }
   // Start on an existing guest area to extend it, rather than rejecting every overlapping cell.
   const hit = state.landMode === 'hub' && (!areaDraft || (!areaDraft.cells.size && areaDraft.editId == null)) && hubAt(p);
   if (hit) { areaDraft = { cells: new Set(hit.cells), erase: false, editId: hit.id, blocks: hubBlocks(hit), history: [[...hit.cells]] }; hit.mesh.visible = false; }
@@ -7630,6 +7632,7 @@ function areaPaintAt(p, draw = true) {
 }
 function drawAreaDraft() {
   if (areaDraftMesh) { scene.remove(areaDraftMesh); areaDraftMesh.traverse((o) => o.geometry && o.geometry.dispose()); areaDraftMesh = null; }
+  if (state.landMode === 'ice') return drawIceDraft();
   if (!areaDraft || !areaDraft.cells.size) return;
   areaDraftMesh = state.landMode === 'hub' ? new THREE.LineSegments(cellsEdgeGeo(areaDraft.cells), HUB_DRAFT_MAT) : new THREE.Mesh(cellsGeo(areaDraft.cells, 0.16, null), AREA_DRAFT_MAT);
   // Steep ground (slow to walk up) shows amber; leveling it is optional.
@@ -7639,6 +7642,13 @@ function drawAreaDraft() {
   scene.add(areaDraftMesh);
 }
 function clearAreaDraft() {
+  if (areaDraft && areaDraft.ice != null) { // a rink's ice: show the rink as it was
+    const B = iceRink(); areaDraft = null;
+    if (B && B.group) B.group.visible = true;
+    if (state.landMode === 'ice') state.landMode = 'trees';
+    drawAreaDraft();
+    return;
+  }
   const edit = areaDraft && areaDraft.editId != null ? areaById(areaDraft.editId) : null;
   areaDraft = null;
   if (edit) { edit.mesh.visible = true; styleArea(edit); }
@@ -7663,6 +7673,7 @@ function plantedOn(cells, set) {
   for (const B of world.buildings) if (clearable(B)) { const bb = boxOf(B, 0.5); for (let z = Math.floor(bb.z0); z <= Math.ceil(bb.z1); z++) for (let x = Math.floor(bb.x0); x <= Math.ceil(bb.x1); x++) if (on.has(cellKey(x, z))) set.add(-B.id); }
 }
 function areaDraftInfo() {
+  if (state.landMode === 'ice') return iceDraftInfo();
   if (!areaDraft || !areaDraft.cells.size) return null;
   if (state.landMode === 'glade') return gladeDraftInfo();
   if (state.landMode === 'hub') return hubDraftInfo();
@@ -7686,6 +7697,7 @@ function commitArea() {
   if (info.hub) return commitHub(info);
   if (info.glade) return commitGlade(info);
   if (info.pond) return commitPond(info);
+  if (info.ice) return commitIce(info);
   pushUndo(info.old ? 'editing a learning area' : 'building a learning area');
   clearTreeSet(info.treeSet);
   state.cash -= info.cost;
@@ -7707,6 +7719,109 @@ function commitArea() {
   computeNetwork(); syncLabels(); updateCash(true); scheduleSave();
   toast(`Built ${a.name} · −${money(info.cost)}. Add a magic carpet or T-bar with both stations in it.`);
   renderSheet();
+}
+
+/* Shaping a rink's ice (4.70), from its card, overnight: paint or erase with the brush, or drag out a rectangle or an
+   oval in front of the hut. The draft is kept in the hut's frame (see rinkDims), and the hut stays where it is. */
+const iceBrushR = () => clamp(state.brushR * 0.35, 0.5, 2.5);
+const iceRink = () => areaDraft && areaDraft.ice != null ? world.buildings.find((B) => B.id === areaDraft.ice && B.type === 'rink') : null;
+const iceSpotOk = (i, j) => j >= ICE_J0 && j < ICE_DEEP && Math.abs(i + 0.5) <= ICE_REACH;
+function editIce(B) {
+  if (!B || B.type !== 'rink' || visiting || !shut()) return;
+  clearAreaDraft();
+  state.landMode = 'ice';
+  setTool('clear');
+  areaDraft = { cells: new Set(B.ice || RINK_ICE0), erase: false, ice: B.id, shape: 'brush', H: hutAt(B), history: [] };
+  B.group.visible = false;
+  drawAreaDraft();
+  $('sizes').hidden = false; syncSizes();
+  renderSheet();
+}
+function icePaintAt(p) {
+  const D = areaDraft, B = iceRink();
+  if (!B) return;
+  const q = toHut(B, D.H, p), c = D.cells;
+  if (D.shape !== 'brush' && !D.erase) { // a rectangle or an oval, from where the drag started: it replaces the ice
+    const a = stroke.iceFrom || (stroke.iceFrom = q);
+    const i0 = Math.floor(Math.min(a.x, q.x) * 2), i1 = Math.floor(Math.max(a.x, q.x) * 2), j0 = Math.floor(Math.min(a.z, q.z) * 2), j1 = Math.floor(Math.max(a.z, q.z) * 2);
+    const cx = (i0 + i1 + 1) / 2, cz = (j0 + j1 + 1) / 2, rx = (i1 - i0 + 1) / 2, rz = (j1 - j0 + 1) / 2;
+    c.clear();
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      if (D.shape === 'oval' && ((i + 0.5 - cx) / rx) ** 2 + ((j + 0.5 - cz) / rz) ** 2 > 1) continue;
+      if (iceSpotOk(i, j)) c.add(cellKey(i, j)); else stroke.areaWhy = 'the ice goes in front of the skate hut, within reach of it';
+    }
+    stroke.areaChanged = true;
+    return;
+  }
+  const r = iceBrushR();
+  for (let j = Math.floor((q.z - r) * 2); j <= Math.ceil((q.z + r) * 2); j++) for (let i = Math.floor((q.x - r) * 2); i <= Math.ceil((q.x + r) * 2); i++) {
+    if (((i + 0.5) / 2 - q.x) ** 2 + ((j + 0.5) / 2 - q.z) ** 2 > r * r) continue;
+    const k = cellKey(i, j);
+    if (D.erase) { if (c.delete(k)) stroke.areaChanged = true; continue; }
+    if (!iceSpotOk(i, j)) { stroke.areaWhy = 'the ice goes in front of the skate hut, within reach of it'; continue; }
+    if (!c.has(k)) { c.add(k); stroke.areaChanged = true; }
+  }
+}
+// One piece of ice (it can have holes): skaters go round it all.
+function oneIcePiece(cells) {
+  if (!cells.size) return true;
+  const first = cells.values().next().value, seen = new Set([first]), todo = [first];
+  while (todo.length) { const k = todo.pop(); for (const d of HUB_STEPS) if (cells.has(k + d) && !seen.has(k + d)) { seen.add(k + d); todo.push(k + d); } }
+  return seen.size === cells.size;
+}
+function iceDraftInfo() {
+  const D = areaDraft, B = iceRink();
+  if (!B) return null;
+  const cells = [...D.cells].sort((a, b) => a - b), n = cells.length, Dm = rinkDims(cells);
+  const C = toWorld({ x: D.H.x, z: D.H.z, rot: B.rot }, -Dm.ox, -Dm.oz); // the new footprint's middle, the hut staying put
+  const v = validateBuilding('rink', 0, C.x, C.z, B.rot, B.id, cells), problems = v.problems.slice();
+  if (n < ICE_MIN_CELLS) problems.unshift(`Paint more ice: a rink needs at least ${ICE_MIN_CELLS} squares.`);
+  if (n > ICE_MAX_CELLS) problems.unshift(`That’s more ice than one rink can keep: ${ICE_MAX_CELLS} squares at most.`);
+  if (n && !cells.some((k) => keyZ(k) <= ICE_J0 + 1 && Math.abs(keyX(k) + 0.5) <= 3)) problems.push('Keep the ice right in front of the skate hut, where skaters come out.');
+  if (!oneIcePiece(D.cells)) problems.push('Keep the ice in one piece.');
+  const old = new Set(B.ice || []), added = cells.filter((k) => !old.has(k)).length, removed = (B.ice || []).filter((k) => !D.cells.has(k)).length;
+  const padY = B.padY != null ? B.padY : padHeight(v.bb), grading = levelRect(v.bb, padY, 2.5, true).cost, prep = added * ICE_CELL_COST;
+  return { ice: true, B, cells, n, x: C.x, z: C.z, rot: B.rot, bb: v.bb, padY, treeSet: v.treeSet, problems, added, removed, prep, grading, lotWarn: v.lotWarn,
+    skaters: n >= ICE_MIN_CELLS ? Math.round(n * ICE_SKATERS) : 0, cost: prep + v.treeSet.size * TREE_COST + grading };
+}
+function drawIceDraft() {
+  const B = iceRink(), info = B && iceDraftInfo();
+  if (!info) return;
+  const g = buildingVisual({ type: 'rink', tier: 0, x: info.x, z: info.z, rot: B.rot, style: B.style, padY: info.padY, ice: info.cells }, true).group;
+  g.traverse((o) => { o.castShadow = false; });
+  areaDraftMesh = g;
+  // the footprint, red while something's wrong
+  const bb = info.bb, y = (info.padY != null ? info.padY : footprintStats(bb).hmax) * VEX + 0.06, R = bb.r || { cx: (bb.x0 + bb.x1) / 2, cz: (bb.z0 + bb.z1) / 2, a: 0, hw: (bb.x1 - bb.x0) / 2, hd: (bb.z1 - bb.z0) / 2 };
+  const c = Math.cos(R.a), sn = Math.sin(R.a), corner = (u, v) => new THREE.Vector3(R.cx + u * R.hw * c - v * R.hd * sn, y, R.cz + u * R.hw * sn + v * R.hd * c);
+  const ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]), new THREE.LineBasicMaterial({ color: info.problems.length ? 0xd2453a : 0x2f6fd8 }));
+  const wrap = new THREE.Group(); wrap.add(g, ring); areaDraftMesh = wrap;
+  scene.add(wrap);
+}
+function commitIce(info) {
+  const B = info.B;
+  if (info.added || info.removed) {
+    pushUndo(`shaping the ice at ${B.name}`);
+    B.ice = info.cells; B.spent = (B.spent || 0) + info.cost;
+    doBldMove(B, info, info.x, info.z, B.rot);
+    scheduleSave();
+    toast(`Reshaped the ice at ${B.name}: ${info.skaters} skaters${info.cost ? ` · −${money(info.cost)}` : ''}`);
+  }
+  clearAreaDraft();
+  setTool('explore'); select({ kind: 'bld', obj: B }); renderSheet();
+}
+function iceSheet() {
+  const D = areaDraft, B = iceRink(), info = iceDraftInfo();
+  if (!B || !info) return `<div class="sheet-title"><h3>Shape the ice</h3><button class="x" data-action="exitTool" aria-label="Close">✕</button></div>`;
+  const shape = D.erase ? 'erase' : D.shape, short = info.cost > state.cash;
+  return `<div class="sheet-title"><h3>Shape the ice · ${esc(B.name)}</h3><button class="x" data-action="exitTool" aria-label="Close" title="Close (Esc)">✕</button></div>
+    <p class="help">Paint ice in front of the skate hut, or drag out a rectangle or an oval. About 5 skaters fit on every 4 squares. A square costs ${money(ICE_CELL_COST)} to make, plus ${money(ICE_CELL_UPKEEP)} a day to keep. Taking ice away has no fee or refund.</p>
+    <div class="seg" role="group" aria-label="Ice brush">${[['brush', 'Paint'], ['rect', 'Rectangle'], ['oval', 'Oval'], ['erase', 'Erase']].map(([k, l]) => `<button data-action="iceShape" data-v="${k}" aria-pressed="${shape === k}">${l}</button>`).join('')}</div>
+    <dl class="kv"><div><dt>Ice</dt><dd>${info.n} squares · ${info.skaters ? `${info.skaters} skaters` : 'too small'}</dd></div><div><dt>Upkeep</dt><dd>${money(BTYPES.rink.upkeep + ICE_CELL_UPKEEP * info.n)}/day</dd></div></dl>
+    ${problemsHtml(info.problems)}${lotWarnHtml(info.lotWarn)}
+    <div class="costs"><span>New ice (${info.added} squares)</span><span>${money(info.prep)}</span><span>Clearing ${info.treeSet.size.toLocaleString('en-US')} trees</span><span>${money(info.treeSet.size * TREE_COST)}</span>${info.grading ? `<span>Leveling</span><span>${money(info.grading)}</span>` : ''}</div>
+    <div class="row"><button class="btn secondary" data-action="hubUndo" ${D.history && D.history.length ? '' : 'disabled'}>Undo</button><button class="btn secondary" data-action="areaClear">Cancel</button></div>
+    <button class="btn wide" data-action="areaBuild" ${info.problems.length || short ? 'disabled' : ''}>${short ? `Need ${money(info.cost - state.cash)} more` : `Apply changes${info.cost ? ` · ${money(info.cost)}` : ''}`}</button>
+    <p class="help">Choose a brush size in the toolbar. Middle-drag, Space-drag or two fingers move the map.</p>`;
 }
 
 /* Guest areas: one connected patch, with its exits and walking routes cached when the network changes. */
@@ -9313,7 +9428,7 @@ function liftMidSection(L) {
 const moveFee = (B) => Math.max(500, Math.round((B.spent || BTYPES[B.type].cost) * 0.2 / 100) * 100);
 function evalBuilding(type, x, z, rot, allowPlans, selfPlan, mover, tier = 0, turnOnly = false) {
   if (mover) tier = mover.tier;
-  const v = validateBuilding(type, tier, x, z, rot, mover ? mover.id : undefined);
+  const v = validateBuilding(type, tier, x, z, rot, mover ? mover.id : undefined, mover && mover.ice);
   v.padY = turnOnly && mover && mover.padY != null ? mover.padY : padHeight(v.bb);
   if (BTYPES[type].noPad) v.padY = null; // trees and seats sit on the ground as it is
   v.grading = BTYPES[type].noPad ? 0 : levelRect(v.bb, v.padY, 2.5, true).cost;
@@ -9338,6 +9453,7 @@ function commitBuilding(info, type, x, z, rot, style) {
   const tier = info.tier || 0;
   state.cash -= info.cost;
   const b = bldShell({ id: world.nextId++, type, tier, x, z, rot, spent: info.cost, yday: null, padY: info.padY, style: styleOf(type, style) });
+  if (type === 'rink') b.ice = RINK_ICE0.slice(); // the starting sheet, shaped later from its card
   b.name = nextBuildingName(type, x, z, undefined, type === 'truck' ? hue : undefined);
   if (hue) b.hue = hue;
   if (info.pts) b.pts = info.pts;
@@ -10561,6 +10677,8 @@ function sheetAct(b) {
   else if (a === 'levelBefore') { levelCompare(b.dataset.v === '1'); renderSheet(); }
   else if (a === 'landMode' && b.dataset.v === 'pond') { levelKeep(true); openPondTool(); }
   else if (a === 'landMode') { levelKeep(true); state.landMode = b.dataset.v; clearAreaDraft(); $('sizes').hidden = b.dataset.v === 'doze'; syncSizes(); renderSheet(); hover.dirty = true; }
+  else if (a === 'iceShape' && areaDraft && areaDraft.ice != null) { areaDraft.erase = b.dataset.v === 'erase'; if (!areaDraft.erase) areaDraft.shape = b.dataset.v; renderSheet(); }
+  else if (a === 'editIce' && selected && selected.kind === 'bld') editIce(selected.obj);
   else if (a === 'areaErase') { if (!areaDraft) areaDraft = { cells: new Set(), erase: false }; areaDraft.erase = b.dataset.v === '1'; renderSheet(); }
   else if (a === 'editArea' && selected && selected.kind === 'area') editArea(selected.obj);
   else if (a === 'areaClear') {
@@ -11473,7 +11591,7 @@ function serializeWorld() {
     nextId: world.nextId,
     trails: realTrails().map((t) => ({ id: t.id, name: t.name, pts: t.pts, width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn == null ? undefined : t.gn, bumps: t.bumps ? Math.round(t.bumps * 100) / 100 : undefined, machine: t.machine, sm: t.sm, lit: t.lit, litCost: t.litCost, icy: t.icy, sinceSnow: t.sinceSnow, ws: t.ws || undefined, snowClosed: t.snowClosed || undefined, mate: t.mate || undefined, part: t.part || undefined, feats: t.feats && t.feats.length ? t.feats.map((f) => ({ id: f.id, type: f.type, at: f.at, off: f.off, rm: f.rm || undefined })) : undefined })),
     lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, learn: L.learn || undefined, lane: L.lane || undefined, lessons: L.lessons || undefined })),
-    buildings: world.buildings.filter((B) => !B.temp).map((B) => ({ ...bldCore(B), bare: B.bare || undefined, hue: B.hue || undefined, pts: B.pts || undefined, cats: B.cats || undefined, free: B.free || undefined, patrollers: B.type === 'patrol' ? patrolSize(B) : undefined, style: B.style || undefined, sold: B.sold || undefined, sales: B.sales || undefined, road: B.road || undefined, keep: B.keep || undefined, wear: B.wear ? Math.round(B.wear * 1000) / 1000 : undefined, crewOff: B.crewOff || undefined, instr: B.type === 'school' && Number.isFinite(B.instr) ? B.instr : undefined })),
+    buildings: world.buildings.filter((B) => !B.temp).map((B) => ({ ...bldCore(B), bare: B.bare || undefined, hue: B.hue || undefined, pts: B.pts || undefined, cats: B.cats || undefined, free: B.free || undefined, patrollers: B.type === 'patrol' ? patrolSize(B) : undefined, ice: B.ice || undefined, style: B.style || undefined, sold: B.sold || undefined, sales: B.sales || undefined, road: B.road || undefined, keep: B.keep || undefined, wear: B.wear ? Math.round(B.wear * 1000) / 1000 : undefined, crewOff: B.crewOff || undefined, instr: B.type === 'school' && Number.isFinite(B.instr) ? B.instr : undefined })),
     areas: world.areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind, cells: a.cells, cost: a.cost, sm: a.sm, fenced: a.fenced || undefined, noFence: a.noFence && a.noFence.length ? a.noFence : undefined, thin: a.thin, trees0: a.trees0, signs: a.signs, closed: a.closed || undefined, snowClosed: a.snowClosed || undefined, lessons: a.lessons || undefined })),
     ponds: world.ponds.length ? world.ponds.map((P) => ({ id: P.id, name: P.name, cells: P.cells, cost: P.cost, water: P.water, orig: P.orig, pump: P.pump, free: P.free || undefined })) : undefined,
     noGuns: world.noGuns && world.noGuns.length ? world.noGuns : undefined,
@@ -11562,7 +11680,7 @@ const SUMMER_STOPS = [
 ];
 const SUMMER_EARLY_FALL = { name: 'Early fall', pull: 0.75 }; // the quiet weeks after Labor Day (a full summer only)
 const SUMMER_COND = 2.5; // a condensed summer plays 18 of the busy days: each stands in for this many
-const SUMMER_SHUT = ['rental', 'tuning', 'school', 'kids', 'patrol', 'clinic', 'garage']; // nothing for them to do until the snow is back (hotels and condos stay open)
+const SUMMER_SHUT = ['rental', 'tuning', 'school', 'kids', 'patrol', 'clinic', 'garage', 'rink']; // nothing for them to do until the snow is back (hotels and condos stay open)
 const WINTER_SHUT = ['pavilion', 'zip', 'bike']; // summer only
 // Shut for the whole season right now (a summer pavilion in winter, rentals in summer): its last day stays its last open day.
 const offSeason = (B) => (state.summer && SUMMER_ON ? SUMMER_SHUT : WINTER_SHUT).includes(B.type);
@@ -14092,7 +14210,7 @@ function newToday() {
     refunds: 0, refunded: 0, pmDone: false,
     day: state.day, guests: 0, turnedAway: 0, peak: 0,
     meals: { onTime: 0, delayed: 0, missed: 0 },
-    rev: { tickets: 0, food: 0, dining: 0, rentals: 0, retail: 0, lessons: 0, parking: 0, passes: 0, apres: 0, night: 0, lodging: 0, condo: 0, restrooms: 0 },
+    rev: { tickets: 0, food: 0, dining: 0, rentals: 0, retail: 0, lessons: 0, parking: 0, passes: 0, apres: 0, night: 0, lodging: 0, condo: 0, restrooms: 0, skating: 0, swims: 0 }, leis: { skate: 0, swim: 0, storm: 0, nap: 0, summer: 0 },
     apres: { guests: 0, rev: 0, cogs: 0, byB: {}, peak: 0 },
     night: { guests: 0, stayed: 0, lifts: 0, runs: {} }, passGuests: 0, exp: { lifts: 0, grooming: 0, staff: 0, upkeep: 0, cogs: 0 },
     injuries: 0, helped: 0, unhelped: 0, rescues: [], patched: 0, campers: 0, leftLines: 0, leftHours: 0, firsts: 0, learners: 0, sightseers: 0, respSum: 0, busGuests: 0, offUsed: 0, offCars: 0, offPeak: 0, offFull: 0, parkRiders: 0, parkWait: 0, parkWaitN: 0, showGuests: 0, lunchPeak: { n: 0, t: 0 },
@@ -15128,7 +15246,7 @@ function baseDecision(g, skipHub = false) {
   if (g.leaving) {
     if (!hadRun(g)) refundGuest(g, today.closed ? 'I never made it onto a lift. Getting a refund.' : null);
     if (lunchOnWayOut(g)) return;
-    if (maybeApres(g)) return; return goCar(g);
+    if (maybeLeisure(g) || maybeApres(g)) return; return goCar(g);
   }
   if (g.hotel && g.fat > g.stam * 0.6 && napOk(g) && Math.random() < 0.2) { goNap(g, 'Getting tired. A rest in the room, then back out.'); return goCar(g); }
   if (maybeVisit(g, g, 14, true, { k: 'base' })) return;
@@ -16023,7 +16141,7 @@ function bldOpenNow(B) {
   const m = bldMode(B);
   if (m === 'closed') return false;
   if (state.phase === 'open' && state.time >= closeTime() + 15)
-    return isStation(B) /* buses run until everyone has gone home */ || (apresOn() && apresOpen(B) && state.time < apresEnd()) || (!!nightEnd() && state.time < nightEnd() + 15 && NIGHT_OPEN.includes(B.type));
+    return isStation(B) /* buses run until everyone has gone home */ || (LEISURE.includes(B.type) && state.time < LEISURE_END) || (apresOn() && apresOpen(B) && state.time < apresEnd()) || (!!nightEnd() && state.time < nightEnd() + 15 && NIGHT_OPEN.includes(B.type));
   return m !== 'lunch' || (state.time >= LUNCH_OPEN && state.time < LUNCH_CLOSE);
 }
 // A snapshot of today's plan, so changes you make during the day apply from tomorrow.
@@ -16699,7 +16817,7 @@ function showOver(g) {
   today.showGuests = (today.showGuests || 0) + AGENT;
   thought(g, Math.random() < 0.5 ? 'The torchlight parade was amazing!' : 'Fireworks over the mountain. What a way to end the day!');
   if (Math.random() < 0.45) g.apres = true;
-  if (!maybeApres(g)) goCar(g);
+  if (!maybeLeisure(g) && !maybeApres(g)) goCar(g);
 }
 
 // Race weekend: gates down the hardest open run, racers one after another, a crowd at the finish.
@@ -17561,11 +17679,21 @@ function drawRacks(show) {
   rackSkiMesh.instanceMatrix.needsUpdate = true; rackSkiMesh.instanceColor.needsUpdate = true;
 }
 
+// Skaters go round the rink's ice, each in their own lane, anticlockwise.
+function skatePos(g) {
+  const B = bldById(g.bid), L = B && B.iceLoops && B.iceLoops.reduce((a, c) => (!a || c.length > a.length ? c : a), null);
+  if (!L || L.length < 3) return null;
+  let cx = 0, cz = 0; for (const p of L) { cx += p.x; cz += p.z; } cx /= L.length; cz /= L.length;
+  const n = L.length, f = ((state.time * 1.5 + g.ph * n) % n + n) % n, i = Math.floor(f), t = f - i, a = L[i], b = L[(i + 1) % n];
+  const lane = 0.15 + 0.5 * ((g.ph * 7.13) % 1), x = lerp(lerp(a.x, b.x, t), cx, lane), z = lerp(lerp(a.z, b.z, t), cz, lane);
+  return { x, y: B.baseY + 0.05, z, yaw: Math.atan2(b.x - a.x, b.z - a.z), sy: 1 };
+}
 function guestPos(g) {
   if (g.st === 'inside' && g.deck >= 0) {
     const B = bldById(g.bid), st = B && B.seatsW[g.deck];
     if (st) return { x: st.x, y: st.y - 0.12, z: st.z, yaw: st.yaw, sy: 0.72 };
   }
+  if (g.st === 'inside' && g.svc === 'skate') { const p = skatePos(g); if (p) return p; }
   if (g.st === 'zip') { const p = ridePos(g); if (p) return p; }
   if (g.st === 'bike') { const p = bikePos(g); if (p) return p; }
   if (g.st === 'evt' && g.evSeat >= 0) {
@@ -17654,7 +17782,7 @@ function drawPeople() {
   for (const g of guests) {
     if (g.st === 'incar' || g.gone) continue;
     if (g.st === 'lesson') noteLesson(g);
-    if (!showFigs || n >= MAX_G || (g.st === 'inside' && g.deck < 0) || g.st === 'room' || g.st === 'xride' || g.st === 'xbus') { g.px = null; continue; }
+    if (!showFigs || n >= MAX_G || (g.st === 'inside' && g.deck < 0 && g.svc !== 'skate') || g.st === 'room' || g.st === 'xride' || g.st === 'xbus') { g.px = null; continue; }
     const p = guestPos(g);
     g.px = p.x; g.py = p.y; g.pz = p.z;
     figBall.center.set(p.x, p.y, p.z); if (!figAll && !figView.intersectsSphere(figBall)) continue; // off the screen: not drawn
@@ -18018,6 +18146,20 @@ const BTYPES = {
       { label: 'Large', title: 'Grooming center', bays: 8, w: 4.3, d: 3.7, upkeep: 950, cost: 140000 },
     ],
   },
+  // Village leisure (4.70). The rink is a skate hut plus a sheet of ice painted or dragged beside it (B.ice: half-unit
+  // cells): its skaters, cost and upkeep grow with the ice (bspec, ICE_*). Winter only, from 2:30 to 7 pm.
+  rink: { name: 'Skating rink', where: 'base', cost: 126000, sign: 'SKATES', accent: 0x2f6fa8, w: 4.5, d: 5.85, upkeep: 150, stalls: 2, // the hut $30,000 and its first 48 squares of ice (RINK_ICE0); w, d and upkeep follow the ice (rinkSpec)
+    desc: 'A skate hut and a sheet of ice you paint or drag out to any shape beside it. Families stay after skiing to skate, from 2:30 until 7 pm. Each square of ice adds skaters, cost and upkeep. Winter only.' },
+  // The pool is open all day, all year: guests swim on stormy days instead of leaving, hotel guests instead of a nap,
+  // and summer guests after the lifts. Rain sends more summer guests to a resort with one.
+  pool: {
+    name: 'Indoor pool', where: 'base', cost: 240000, sign: 'POOL', accent: 0x1b8fa6,
+    desc: 'Warm water under a glass roof. On stormy days guests swim instead of going home early, hotel guests swim instead of napping, and in summer a rainy day brings more guests to a resort with one. Open all year.',
+    tiers: [
+      { label: 'Pool', title: 'Indoor pool', swim: 40, stalls: 4, w: 4.6, d: 3.6, upkeep: 1000, rain: 0.1 },
+      { label: 'Water park', title: 'Indoor water park', swim: 110, stalls: 8, w: 7.4, d: 5.0, upkeep: 2600, cost: 410000, rain: 0.15 },
+    ],
+  },
   // Homes to sell: `value` is what one home sells for before ski-in/ski-out and the owners' mood; `dues` a day each once sold.
   condo: {
     name: 'Condo', where: 'low', cost: 220000, sign: 'CONDOS', accent: 0x9a5b32,
@@ -18051,11 +18193,11 @@ const TAKEAWAY = ['truck', 'cocoa', 'waffle'];
 const takeaway = (B) => TAKEAWAY.includes(B.type);
 // These keep one look of their own whatever theme is picked: no "classic look only" note for them.
 const OWN_LOOK = ['truck', 'cocoa', 'waffle', 'drinkhut'];
-const BORDER = ['truck', 'cocoa', 'waffle', 'drinkhut', 'cafe', 'lodge', 'restaurant', 'fine', 'bar', 'tree', 'bench', 'picnic', 'rack', 'tmap', 'cutout', 'cones', 'pizza', 'meet', 'arch', 'tlight', 'flood', 'lamp', 'strlight', 'mfence', 'xtree', 'firepit', 'rental', 'tuning', 'store', 'gift', 'school', 'kids', 'patrol', 'clinic', 'restroom', 'hrest', 'shuttle', 'transit', 'hotel', 'condo', 'pavilion', 'zip'];
+const BORDER = ['truck', 'cocoa', 'waffle', 'drinkhut', 'cafe', 'lodge', 'restaurant', 'fine', 'bar', 'tree', 'bench', 'picnic', 'rack', 'tmap', 'cutout', 'cones', 'pizza', 'meet', 'arch', 'tlight', 'flood', 'lamp', 'strlight', 'mfence', 'xtree', 'firepit', 'rental', 'tuning', 'store', 'gift', 'school', 'kids', 'patrol', 'clinic', 'restroom', 'hrest', 'shuttle', 'transit', 'hotel', 'condo', 'pavilion', 'zip', 'rink', 'pool'];
 // The build menu's sections.
 // The build menu's tabs: [key, label, building types].
 const BGROUPS = [['food', 'Food', ['truck', 'cocoa', 'waffle', 'drinkhut', 'cafe', 'lodge', 'restaurant', 'fine', 'bar']], ['shops', 'Shops', ['rental', 'tuning', 'store', 'gift']],
-  ['services', 'Services', ['school', 'kids', 'patrol', 'clinic', 'restroom', 'hrest', ...(GROOM_ON ? ['garage'] : [])]], ['stay', 'Lodging', ['hotel', 'condo']], ['decor', 'Decor', ['tree', 'bench', 'picnic', 'rack', 'tmap', 'firepit', 'lamp', 'strlight', 'mfence', 'xtree', 'tlight', 'flood']],
+  ['services', 'Services', ['school', 'kids', 'patrol', 'clinic', 'restroom', 'hrest', ...(GROOM_ON ? ['garage'] : [])]], ['stay', 'Lodging', ['hotel', 'condo']], ['leisure', 'Leisure', ['rink', 'pool']], ['decor', 'Decor', ['tree', 'bench', 'picnic', 'rack', 'tmap', 'firepit', 'lamp', 'strlight', 'mfence', 'xtree', 'tlight', 'flood']],
   ['learn', 'Ski school', ['cutout', 'cones', 'pizza', 'meet', 'arch']],
   ...(SUMMER_ON ? [['summer', 'Summer', ['pavilion']]] : [])]; // summer buildings are hidden until 4.0 (the zip line is under Lifts)
 // The tab you were on last, remembered on this device.
@@ -18107,6 +18249,8 @@ const BICON = { // line icons drawn like the toolbar's: 24 units, round strokes 
   parking: '<rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M10 16.5v-9h3a3 3 0 0 1 0 6h-3"/>',
   hotel: '<path d="M4 21V4.5h11V21"/><path d="M15 9h5v12"/><path d="M2.5 21h19"/><path d="M7 8h2M11 8h1.5M7 11.5h2M11 11.5h1.5M7 15h2M11 15h1.5M17.5 12.5v.01M17.5 16v.01"/>',
   condo: '<path d="M3 11.5L12 4l9 7.5"/><path d="M5.5 9.5V20.5h13V9.5"/><path d="M10 20.5v-5h4v5"/><path d="M8.5 12.5h.01M15.5 12.5h.01"/><path d="M16 6.5V3.5h2.5v5"/>',
+  rink: '<path d="M6 4v9.5a2 2 0 0 0 2 2h7.5a2.5 2.5 0 0 0 0-5H11V4z"/><path d="M5 19h13.5"/><path d="M8 15.5V19M15 15.5V19"/>',
+  pool: '<path d="M3 16c1.5 1.3 3 1.3 4.5 0s3-1.3 4.5 0 3 1.3 4.5 0 3-1.3 4.5 0"/><path d="M3 20c1.5 1.3 3 1.3 4.5 0s3-1.3 4.5 0 3 1.3 4.5 0 3-1.3 4.5 0"/><path d="M8 13V5a2 2 0 0 1 4 0M14 13V5a2 2 0 0 1 4 0M8 8h6M8 11h6"/>',
   condo1: '<path d="M1.5 12L7 6.5l5 5 5-5 5.5 5.5"/><path d="M3.5 10.5v10h17v-10"/><path d="M12 11.5v9"/><path d="M6 20.5v-4h2.5v4M15.5 20.5v-4H18v4"/>',
   condo2: '<path d="M1.5 11l3.5-4 3.5 4 3.5-4 3.5 4 3.5-4 3.5 4"/><path d="M2.5 10v10.5h19V10"/><path d="M8.5 11v9.5M15.5 11v9.5"/><path d="M4.5 20.5v-3h2v3M11 20.5v-3h2v3M17.5 20.5v-3h2v3"/>',
   zip: '<path d="M3 5l18 10"/><path d="M3 3v18M21 13v8"/><path d="M12 10v3"/><circle cx="12" cy="15" r="1.6"/><path d="M12 16.5v3M10.5 21l1.5-1.5 1.5 1.5"/>',
@@ -18118,7 +18262,7 @@ const BICON = { // line icons drawn like the toolbar's: 24 units, round strokes 
 const bIcon = (k, tier) => ((k === 'lodge' || k === 'condo') && tier ? bIcon(k + tier) : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${BICON[k] || BICON.lodge}</svg>`);
 const BBLURB = { truck: 'Snacks, tacos, soup, coffee or BBQ', cocoa: 'A cheap warm-up stop', waffle: 'A sweet snack families love', drinkhut: 'Hot cider by day, then après', cafe: 'Coffee, snacks and a warm-up', lodge: 'Lunch, warm-up and restrooms', restaurant: 'Sit-down lunch', fine: 'Pricey meals, big spenders', bar: 'Drinks and après-ski',
   rental: 'Rents skis to guests', tuning: 'Rentals plus ski tuning', store: 'Sells gear and clothing', gift: 'Souvenirs and small treats', school: 'Lessons for beginners', kids: 'Day camp for young kids',
-  patrol: 'Reaches injured skiers', clinic: 'Patches up the injured', restroom: 'A quick stop', hrest: 'A warmer, bigger stop', shuttle: 'Town buses and parking shuttles', transit: 'Bigger buses, two bays', hotel: 'Rooms for guests who stay over', condo: 'Homes to sell, or rent by the night', pavilion: 'Weddings and summer events', zip: 'Fly down from a lift’s top', bike: 'Dirt trail for mountain bikes',
+  patrol: 'Reaches injured skiers', clinic: 'Patches up the injured', restroom: 'A quick stop', hrest: 'A warmer, bigger stop', shuttle: 'Town buses and parking shuttles', transit: 'Bigger buses, two bays', hotel: 'Rooms for guests who stay over', condo: 'Homes to sell, or rent by the night', rink: 'Ice you shape, for skating', pool: 'Swims on stormy days', pavilion: 'Weddings and summer events', zip: 'Fly down from a lift’s top', bike: 'Dirt trail for mountain bikes',
   tree: 'Plant trees anywhere', bench: 'A free place to rest', picnic: 'Seats for a packed lunch', rack: 'Room for 40 pairs of skis', firepit: 'Free warmth, an après spot', lamp: 'Lights up after dark', tlight: 'Lights a trail for night skiing',
   cutout: 'A bear, penguin, moose or fox', cones: 'Cones and gates to turn around', pizza: 'Pizza to stop, fries to go', meet: 'Where each level meets', arch: 'A banner over the bunny hill',
   tmap: 'Your trails, on a board', strlight: 'A chain of bulbs on poles', mfence: 'Orange mesh between posts', xtree: 'A lit tree with a star', flood: 'Bright light for wide trails', garage: 'Groomers go out from here' };
@@ -18283,11 +18427,33 @@ const patrolDailyCost = (B, P = patrolPlan()) => PATROL_HUT_DAY + patrolWages(B,
 const bspec = (b, P) => b.type === 'bike' ? { ...BTYPES.bike, upkeep: b.pts ? bikeCrewCost(b) : 0 } : isChain(b.type) && b.pts ? { ...BTYPES[b.type], upkeep: BTYPES[b.type].upkeep * b.pts.length }
   : b.type === 'patrol' ? { ...BTYPES.patrol, crew: patrolTeamSize(b, P), upkeep: PATROL_HUT_DAY + PATROLLER_DAY * patrolTeamSize(b, P) }
   : b.type === 'truck' ? TRUCK_SPECS[b.hue || 0] || BTYPES.truck // a taco window serves faster, a smoker slower
+  : b.type === 'rink' ? rinkSpec(b)
   : (BTYPES[b.type].tiers ? BTYPES[b.type].tiers[b.tier || 0] : BTYPES[b.type]);
+// A rink's ice (4.70): half-unit cells, each about 6 m by 6 m of ice. ICE_MIN_CELLS is about a pond; ICE_MAX_CELLS a
+// hockey rink. Skaters, upkeep and the price of ice all go by the cells.
+const ICE_MIN_CELLS = 12, ICE_MAX_CELLS = 100, ICE_SKATERS = 1.25, ICE_CELL_COST = 2000, ICE_CELL_UPKEEP = 10;
+// The cells are kept in the hut's frame: cell (i, j) covers i/2 to (i+1)/2 across and j/2 to (j+1)/2 out from the
+// hut's middle, its door facing +j. Ice stays in front of the hut (j ≥ ICE_J0), within ICE_REACH across and ICE_DEEP out.
+// A building's x, z is the middle of its footprint, the box round hut and ice: the hut sits ox, oz off it.
+const ICE_J0 = 3, ICE_FRONT = ICE_J0 / 2, ICE_REACH = 16, ICE_DEEP = 32, HUT_W = 2.6, HUT_D = 2.2;
+const RINK_ICE0 = []; for (let i = -4; i < 4; i++) for (let j = ICE_J0; j < ICE_J0 + 6; j++) RINK_ICE0.push(cellKey(i, j)); // 48 cells: 60 skaters
+const iceCells = (b) => (b && b.ice ? b.ice.length : RINK_ICE0.length);
+const iceStrs = (ice) => new Set((ice || RINK_ICE0).map((k) => `${keyX(k)},${keyZ(k)}`));
+const iceLoops = (ice) => (ice && !ice.length ? [] : cellLoops(iceStrs(ice)));
+function rinkDims(ice) {
+  ice = ice || RINK_ICE0;
+  let x0 = -HUT_W / 2, x1 = HUT_W / 2, z0 = -HUT_D / 2, z1 = HUT_D / 2;
+  for (const k of ice) { const i = keyX(k), j = keyZ(k); x0 = Math.min(x0, i / 2 - 0.25); x1 = Math.max(x1, (i + 1) / 2 + 0.25); z1 = Math.max(z1, (j + 1) / 2 + 0.25); } // lamps stand just outside the boards
+  return { w: x1 - x0, d: z1 - z0, ox: -(x0 + x1) / 2, oz: -(z0 + z1) / 2 };
+}
+const rinkSpec = (b) => { const n = iceCells(b); return { ...BTYPES.rink, ...rinkDims(b && b.ice), cells: n, skaters: n >= ICE_MIN_CELLS ? Math.round(n * ICE_SKATERS) : 0, upkeep: BTYPES.rink.upkeep + ICE_CELL_UPKEEP * n }; };
+// Where the hut's middle is, and a world point in the hut's frame (in ice cells' units).
+const hutAt = (B) => { const D = rinkDims(B.ice); return toWorld(B, D.ox, D.oz); };
+const toHut = (B, H, p) => { const a = B.rot * Math.PI / 2, c = Math.cos(a), s = Math.sin(a), dx = p.x - H.x, dz = p.z - H.z; return { x: dx * c - dz * s, z: dx * s + dz * c }; };
 // What a building costs at a size: lodges come small, medium or large, each its own choice in the build menu.
 const tierName = (t, s) => s.title || `${s.label} ${t.name.replace('Ski ', '').toLowerCase()}`;
 const sizeCost = (type, tier = 0) => BTYPES[type].cost + (BTYPES[type].tiers || []).slice(1, tier + 1).reduce((a, t) => a + (t.cost || 0), 0);
-const PRICE_DEFAULTS = { night: 35, food: 16, snack: 11, dining: 38, fine: 85, drinks: 18, rental: 45, tune: 35, gear: 60, gift: 14, lesson: 95, private: 350, camp: 110, scenic: 25, parking: 0, room: 180, zip: 35, bike: 55, restroom: 0, hrest: 0 }; // restrooms: free unless you charge (Adum888, Nov 11)
+const PRICE_DEFAULTS = { night: 35, food: 16, snack: 11, dining: 38, fine: 85, drinks: 18, rental: 45, tune: 35, gear: 60, gift: 14, lesson: 95, private: 350, camp: 110, scenic: 25, parking: 0, room: 180, zip: 35, bike: 55, restroom: 0, hrest: 0, skate: 15, swim: 20 }; // restrooms: free unless you charge (Adum888, Nov 11)
 const PRICE_INFO = {
   snack: { label: 'Snack (truck, café, waffle hut)', min: 3, max: 30, step: 1 },
   food: { label: 'Lodge meal', min: 5, max: 60, step: 1 },
@@ -18308,6 +18474,8 @@ const PRICE_INFO = {
   parking: { label: 'Parking', min: 0, max: 40, step: 5 },
   restroom: { label: 'Restroom', min: 0, max: 5, step: 1 },
   hrest: { label: 'Heated restroom', min: 0, max: 8, step: 1 },
+  skate: { label: 'Skating (with skates)', min: 5, max: 60, step: 1 },
+  swim: { label: 'Swim pass', min: 5, max: 80, step: 1 },
   room: { label: 'Hotel room, a night', min: 60, max: 600, step: 10 },
 };
 
@@ -21086,8 +21254,8 @@ function rinkLoop(w, d, oval) {
   return P.reverse();
 }
 // A sheet of ice inside low boards, with lamps round it and a gap for the gate (the edge nearest `gate`).
-function modelIce(loops, { gate = null, accent = 0x2f6fa8, lamps = true } = {}) {
-  const k = new Kit(), outer = loops.reduce((a, b) => (Math.abs(loopArea(b)) > Math.abs(loopArea(a)) ? b : a));
+function modelIce(loops, { gate = null, accent = 0x2f6fa8, lamps = true } = {}, k = new Kit()) {
+  const outer = loops.reduce((a, b) => (Math.abs(loopArea(b)) > Math.abs(loopArea(a)) ? b : a));
   const shape = new THREE.Shape(outer.map(([x, z]) => new THREE.Vector2(x, -z)));
   for (const L of loops) if (L !== outer) shape.holes.push(new THREE.Path(L.map(([x, z]) => new THREE.Vector2(x, -z))));
   k.add(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), VM.ice, 0, 0.035, 0);
@@ -21114,18 +21282,29 @@ function modelIce(loops, { gate = null, accent = 0x2f6fa8, lamps = true } = {}) 
   return k;
 }
 // The skate hut: skates handed out at a hatch, benches to lace up, a sign the rink can see.
-function modelSkateHut(theme = 'classic') {
-  const k = new Kit(), S = BIG_SHELL[theme], acc = accentMat(0x2f6fa8);
+function modelSkateHut(theme = 'classic', k = new Kit()) {
+  const S = BIG_SHELL[theme], acc = accentMat(0x2f6fa8);
+  k.push(0, 0, -0.1); // centred on its footprint, the deck at the front
   S.hall(k, { w: 2.2, d: 1.3, h: 0.62, rise: 0.5, z: -0.25, chimney: 1, paint: 0x577b8e, gableFront: theme === 'retro' });
-  door(k, -0.55, 0.41, 0.44, 0.3, BM.dark);
-  k.add(bx(0.7, 0.3, 0.05), BM.dark, 0.4, 0.42, 0.41); k.add(bx(0.62, 0.24, 0.06), BM.glow, 0.4, 0.42, 0.415); // the hatch
-  k.add(bx(0.8, 0.05, 0.18), S.trim(), 0.4, 0.27, 0.5); k.add(bx(0.9, 0.05, 0.4), acc, 0.4, 0.62, 0.55, -0.35);
+  door(k, 0, 0.41, 0.44, 0.3, BM.dark);
+  k.add(bx(0.6, 0.3, 0.05), BM.dark, 0.68, 0.42, 0.41); k.add(bx(0.52, 0.24, 0.06), BM.glow, 0.68, 0.42, 0.415); // the hatch
+  k.add(bx(0.7, 0.05, 0.18), S.trim(), 0.68, 0.27, 0.5); k.add(bx(0.8, 0.05, 0.4), acc, 0.68, 0.62, 0.55, -0.35);
   sign(k, 'rink', 0, theme === 'modern' ? 1.05 : 0.95, 0.42, 0.85, 'SKATES', 0x2f6fa8);
   S.deck(k, 0, 0.75, 2.4, 0.7);
-  for (const x of [-0.8, 0.95]) { k.add(bx(0.5, 0.04, 0.14), BM.wood, x, 0.2, 0.95); for (const s of [-1, 1]) k.add(bx(0.04, 0.16, 0.12), BM.dark, x + s * 0.2, 0.1, 0.95); } // benches
-  k.push(-0.15, 0, 0.55); // a rack of skates
+  for (const x of [-0.78, 0.78]) { k.add(bx(0.46, 0.04, 0.14), BM.wood, x, 0.2, 0.98); for (const s of [-1, 1]) k.add(bx(0.04, 0.16, 0.12), BM.dark, x + s * 0.19, 0.1, 0.98); } // benches
+  k.push(-0.68, 0, 0.55); // a rack of skates
   k.add(bx(0.5, 0.03, 0.03), BM.dark, 0, 0.36, 0); for (const s of [-1, 1]) k.add(bx(0.03, 0.36, 0.03), BM.dark, s * 0.24, 0.18, 0);
   for (let i = 0; i < 6; i++) { const m = i % 3 ? BM.white : BM.dark; k.add(bx(0.035, 0.07, 0.09), m, -0.19 + i * 0.075, 0.3, 0.02); k.add(bx(0.005, 0.012, 0.1), BM.steel, -0.19 + i * 0.075, 0.26, 0.02); }
+  k.pop(); k.pop();
+  return k;
+}
+// A rink in the game: the hut, and its ice in front, drawn in the hut's own frame (see rinkDims).
+function modelRink(theme, b) {
+  const k = new Kit(), D = rinkDims(b && b.ice);
+  k.push(D.ox, 0, D.oz);
+  modelSkateHut(theme, k);
+  const loops = iceLoops(b && b.ice);
+  if (loops.length) modelIce(loops, { gate: { x: 0, z: ICE_FRONT } }, k);
   k.pop();
   return k;
 }
@@ -21174,26 +21353,29 @@ function towelRail(k, x, z, n = 5) {
 }
 // Indoor pool (tier 0) and water park (tier 1). Their entrance wing wears the theme; the glass hall shows the water.
 function modelPool(tier = 0, theme = 'classic') {
-  const k = new Kit(), S = BIG_SHELL[theme], acc = accentMat(0x2a8fbf);
+  const k = new Kit(), S = BIG_SHELL[theme], gable = theme !== 'modern' && theme !== 'scandi';
   if (!tier) {
+    k.push(0, 0, -0.15); // centred on its footprint
     poolHall(k, theme, { z: -0.45, w: 4.2, d: 2.3, h: 0.9, teeth: 3 });
-    S.hall(k, { w: 1.7, d: 1.0, h: 0.6, rise: 0.45, x: -1.1, z: 1.15, paint: 0x577b8e, gableFront: theme !== 'modern' && theme !== 'scandi' });
-    door(k, -1.1, 1.66, 0.44, 0.34, BM.dark);
-    sign(k, 'pool', -1.1, theme === 'modern' ? 0.98 : 0.92, 1.67, 0.8, 'POOL', 0x2a8fbf);
+    S.hall(k, { w: 1.7, d: 1.0, h: 0.6, rise: 0.45, z: 1.15, paint: 0x577b8e, gableFront: gable });
+    door(k, 0, 1.66, 0.44, 0.34, BM.dark);
+    sign(k, 'pool', 0, theme === 'modern' ? 0.98 : 0.92, 1.67, 0.8, 'POOL', 0x2a8fbf);
     // a hot tub out on the deck
-    S.deck(k, 1.15, 1.35, 2.0, 1.1, false);
-    k.add(new THREE.CylinderGeometry(0.42, 0.42, 0.2, 20), BIG_SHELL[theme].trim(), 1.15, 0.2, 1.35);
-    k.add(new THREE.CylinderGeometry(0.36, 0.36, 0.02, 20), VM.water, 1.15, 0.3, 1.35);
-    towelRail(k, -0.1, 1.55);
-    skiRack(k, -2.0, 1.55, 6);
+    S.deck(k, 1.55, 1.3, 1.1, 1.0, false);
+    k.add(new THREE.CylinderGeometry(0.4, 0.4, 0.2, 20), BIG_SHELL[theme].trim(), 1.55, 0.2, 1.3);
+    k.add(new THREE.CylinderGeometry(0.34, 0.34, 0.02, 20), VM.water, 1.55, 0.3, 1.3);
+    towelRail(k, -1.25, 1.55);
+    skiRack(k, -1.95, 1.5, 5);
+    k.pop();
   } else {
+    k.push(0, 0, -0.25);
     poolHall(k, theme, { z: -0.6, w: 5.6, d: 3.2, h: 1.15, teeth: 4, rise: 0.5 });
-    S.hall(k, { w: 2.2, d: 1.1, h: 0.7, rise: 0.55, x: -1.4, z: 1.55, chimney: 0, paint: 0x577b8e, gableFront: theme !== 'modern' && theme !== 'scandi' });
-    door(k, -1.4, 2.11, 0.46, 0.4, BM.dark);
-    sign(k, 'pool', -1.4, theme === 'modern' ? 1.12 : 1.05, 2.12, 1.15, 'WATER PARK', 0xe0702a);
-    towelRail(k, -0.1, 2.0, 6);
+    S.hall(k, { w: 2.2, d: 1.1, h: 0.7, rise: 0.55, z: 1.55, chimney: 0, paint: 0x577b8e, gableFront: gable });
+    door(k, 0, 2.11, 0.46, 0.4, BM.dark);
+    sign(k, 'pool', 0, theme === 'modern' ? 1.12 : 1.05, 2.12, 1.15, 'WATER PARK', 0xe0702a);
+    towelRail(k, -1.5, 1.95, 6);
     // the slide tower and three tube slides that loop outside and dive back in
-    const tw = POOL_WALL[theme](), tx = 2.5, tz = 1.3;
+    const tw = POOL_WALL[theme](), tx = 2.3, tz = 1.4;
     k.add(bx(0.7, 2.1, 0.7), tw, tx, 1.05, tz); k.add(bx(0.8, 0.06, 0.8), S.trim(), tx, 2.12, tz);
     k.add(bx(0.66, 0.06, 0.66), BM.snow, tx, 2.17, tz);
     k.add(bx(0.5, 0.3, 0.02), BM.glow, tx, 1.85, tz + 0.36);
@@ -21201,13 +21383,14 @@ function modelPool(tier = 0, theme = 'classic') {
     SL.forEach((col, s) => {
       const y0 = 1.95 - s * 0.28, turns = 1.4 - s * 0.25, rad = 0.75 + s * 0.28, pts = [];
       for (let i = 0; i <= 40; i++) { const t = i / 40, a = 0.6 + s * 1.2 + t * turns * Math.PI * 2; pts.push(new THREE.Vector3(tx + Math.cos(a) * rad * (0.6 + t * 0.4), y0 - t * (y0 - 0.45), tz + Math.sin(a) * rad * (0.6 + t * 0.4))); }
-      pts.push(new THREE.Vector3(1.9, 0.35, 0.95)); // back in through the glass
+      pts.push(new THREE.Vector3(1.8, 0.35, 0.95)); // back in through the glass
       k.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 80, 0.09, 8, false), accentMat(col), 0, 0, 0);
       for (let i = 4; i < 40; i += 9) { const p = pts[i]; k.add(bx(0.04, p.y, 0.04), BM.steel, p.x, p.y / 2, p.z); }
     });
     // a splash pool outside for summer, under snow in winter
-    S.deck(k, 0.75, 2.15, 1.6, 0.9, false);
-    k.add(bx(1.2, 0.08, 0.55), VM.water, 0.75, 0.1, 2.15);
+    S.deck(k, -2.0, 1.85, 1.4, 0.8, false);
+    k.add(bx(1.0, 0.08, 0.5), VM.water, -2.0, 0.1, 1.85);
+    k.pop();
   }
   return k;
 }
@@ -21218,6 +21401,8 @@ const THEMES = {
   scandi: { label: 'Scandinavian', note: 'Painted timber village', models: MODELS_SCANDINAVIAN },
   retro: { label: 'Retro', note: 'A-frames and bright paint from the ’60s ski boom', models: MODELS_RETRO },
 };
+// The rink's skate hut and the pool come in every theme, from the shared shells (BIG_SHELL).
+for (const [key, T] of Object.entries(THEMES)) { T.models.rink = (tier, b) => modelRink(key, b); T.models.pool = (tier) => modelPool(tier, key); }
 const themed = (type) => Object.values(THEMES).some((T) => T !== THEMES.classic && T.models[type]);
 const modelFor = (type, style) => ((THEMES[style] && THEMES[style].models[type]) || MODELS[type]);
 const styleOf = (type, style) => (style && style !== 'classic' && THEMES[style] && THEMES[style].models[type] ? style : undefined);
@@ -21326,8 +21511,8 @@ const bldById = (id) => {
   const b = bldIx.get(id);
   return b !== undefined && b.id === id ? b : L.find((o) => o.id === id); // a miss looks the slow way, so nothing is ever lost
 };
-function bDims(type, tier, rot) {
-  const s = BTYPES[type].tiers ? BTYPES[type].tiers[tier] : BTYPES[type];
+function bDims(type, tier, rot, ice) {
+  const s = type === 'rink' ? rinkDims(ice) : BTYPES[type].tiers ? BTYPES[type].tiers[tier] : BTYPES[type];
   if (Number.isInteger(rot || 0)) return rot % 2 ? { w: s.d, d: s.w } : { w: s.w, d: s.d };
   const a = (rot || 0) * Math.PI / 2, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
   return { w: s.w * c + s.d * sn, d: s.w * sn + s.d * c };
@@ -21335,12 +21520,12 @@ function bDims(type, tier, rot) {
 // A footprint is the map-aligned box around a building. One turned to an in-between angle also carries its true turned
 // rectangle `r` (as rectDist uses), and the distance and overlap checks use that, so the box's empty corners stay free
 // and angled buildings can stand close together. Quarter turns keep plain boxes, exactly as before.
-function bAABB(type, tier, x, z, rot, pad = 0) {
-  if (!Number.isInteger(rot || 0)) { const s = BTYPES[type].tiers ? BTYPES[type].tiers[tier] : BTYPES[type], r = { cx: x, cz: z, a: -rot * Math.PI / 2, hw: s.w / 2 + pad, hd: s.d / 2 + pad }; return { ...rectBox(r), r }; }
-  const d = bDims(type, tier, rot);
+function bAABB(type, tier, x, z, rot, pad = 0, ice) {
+  if (!Number.isInteger(rot || 0)) { const s = type === 'rink' ? rinkDims(ice) : BTYPES[type].tiers ? BTYPES[type].tiers[tier] : BTYPES[type], r = { cx: x, cz: z, a: -rot * Math.PI / 2, hw: s.w / 2 + pad, hd: s.d / 2 + pad }; return { ...rectBox(r), r }; }
+  const d = bDims(type, tier, rot, ice);
   return { x0: x - d.w / 2 - pad, x1: x + d.w / 2 + pad, z0: z - d.d / 2 - pad, z1: z + d.d / 2 + pad };
 }
-const boxOf = (b, pad = 0) => bAABB(b.type, b.tier, b.x, b.z, b.rot, pad);
+const boxOf = (b, pad = 0) => bAABB(b.type, b.tier, b.x, b.z, b.rot, pad, b.ice);
 const boxDist = (p, b) => b.r ? rectDist(p, b.r) : Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.z0 - p.z, 0, p.z - b.z1));
 const boxOverlap = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0 && (!a.r && !b.r || rectsOverlap(boxRect(a), boxRect(b)));
 const growBox = (b, pad) => { if (!b.r) return { x0: b.x0 - pad, x1: b.x1 + pad, z0: b.z0 - pad, z1: b.z1 + pad }; const r = { ...b.r, hw: b.r.hw + pad, hd: b.r.hd + pad }; return { ...rectBox(r), r }; };
@@ -21388,8 +21573,8 @@ function footprintStats(bb) {
   });
   return { hmin, hmax, gmax, creek, road, roadMin, pond, proad };
 }
-function validateBuilding(type, tier, x, z, rot, selfId) {
-  const bb = bAABB(type, tier, x, z, rot), problems = [], t = BTYPES[type];
+function validateBuilding(type, tier, x, z, rot, selfId, ice) {
+  const bb = bAABB(type, tier, x, z, rot, 0, ice), problems = [], t = BTYPES[type];
   if ([[0, 0], [1, 0], [0, 1], [1, 1]].some(([u, v]) => !inProperty(...boxAt(bb, u, v)))) problems.push('It has to be on your property.');
   if (t.where === 'base' && !isBase({ x, z }) && !(hubAt({ x, z }) || {}).basePoint) problems.push(`The ${t.name.toLowerCase()} belongs in the base area, where guests arrive, or in a guest area that touches it.`);
   if (t.where === 'low') { const s = BTYPES[type].tiers[tier], why = condoSpotProblem(toWorld({ x, z, rot }, 0, s.d / 2 + 0.35)); if (why) problems.push(why); }
@@ -21404,7 +21589,7 @@ function validateBuilding(type, tier, x, z, rot, selfId) {
     if (r.d > r.hw + 3.5 || Math.sin(a) * r.nx + Math.cos(a) * r.nz > -0.5) problems.push(`The ${t.name.toLowerCase()} has to go right beside the access road${newLots() ? ' or one of your roads' : ''}, facing it, so buses can pull in.`);
   }
   if (lotOverlapsBox(bb)) problems.push('That overlaps the parking lot.');
-  const treeSet = new Set(), sp = t.tiers ? t.tiers[tier] : t;
+  const treeSet = new Set(), sp = type === 'rink' ? rinkDims(ice) : t.tiers ? t.tiers[tier] : t;
   const other = inTheWay((o) => o.id !== selfId && boxOverlap(boxOf(o, 0.4), bb), type === 'tree' ? null : treeSet);
   if (other) problems.push(`Too close to ${other.name}.`);
   const tr = realTrails().find((tt) => tt.samples.some((s) => boxDist(s, bb) < sampleHW(tt, s) * 0.85));
@@ -21486,6 +21671,8 @@ const OTHER_NAMES = {
   zip: ['Zip Line', 'Eagle Zip', 'Skyline Zip', 'The Raven Line', 'Hawk Run Zip'],
   bike: ['Root Canal', 'Switchback Alley', 'Berm Burner', 'Pine Needle', 'Flow Rider', 'Rock Garden', 'Ridge Runner', 'Huckleberry', 'Dirt Merchant', 'Loam Ranger', 'Brake Check', 'Fern Gully'],
   pavilion: ['Meadow Pavilion', 'Wildflower Lawn', 'The Aspen Pavilion', 'Summit Lawn', 'Larkspur Pavilion', 'The Valley View', 'Sunset Meadow'],
+  rink: ['Frozen Pond', 'The Skate Shack', 'Village Ice', 'Moonlight Rink', 'Glacier Rink', 'Spruce Pond Skating', 'The Figure Eight', 'Hot Cocoa Rink'],
+  pool: ['Alpenglow Pool', 'The Plunge', 'Hot Springs Hall', 'Snowmelt Pool', 'The Wave House', 'Bluewater Pool', 'Summit Splash', 'Steamy Pines Pool'],
   condo: ['Trailside Condos', 'Slopeside Homes', 'Snowbird Townhomes', 'Fir Hollow Chalets', 'The Ski-In Cabins', 'Powder Ridge Homes', 'Aspen Row', 'Hearthstone Condos', 'Ptarmigan Place', 'Snowcrest Village'],
 };
 // Practical buildings keep their plain names in order; the rest are picked at random.
@@ -21511,6 +21698,7 @@ function buildingVisual(b, ghost) {
   const baseY = top * VEX + 0.03;
   const fh = Math.max(0.25, (top - fs.hmin) * VEX + 0.25);
   if (!ghost && BY_ROAD.includes(b.type)) { const back = -s.d / 2 - 0.03, front = BAY_FRONT[b.type]; k.add(bx(s.w + 0.06, fh, front - back), BM.stone, 0, -fh / 2 + 0.01, (front + back) / 2); }
+  else if (!ghost && b.type === 'rink') rinkBase(k, b, fh);
   else if (!ghost && !(b.type === 'firepit' && b.bare) && !BTYPES[b.type].noPad && !b.temp) k.add(bx(s.w + 0.06, fh, s.d + 0.06), BM.stone, 0, -fh / 2 + 0.01, 0);
   if (ownRack(b)) { // its own ski rack, standing on the ground in front, clear of any deck or steps
     const r0 = rackLayout({ type: b.type, tier: b.tier }), x0 = r0.x - r0.L / 2, x1 = r0.x + r0.L / 2;
@@ -21526,7 +21714,7 @@ function buildingVisual(b, ghost) {
   return { group: g, seats: k.seats, baseY, fh, fs };
 }
 // Buildings too are built on one object shape (see TrailShape): their optional fields made 17 shapes on one resort.
-const BldShape = new Function(shapeBody('id type tier x z rot name spent yday padY style hue pts cats free bare porta temp road keep crewOff wear instr sold sales patrollers rackZ group baseY door isBase seatsW rackP rackSlots snowSlots glowMat winLights q used counterFree rented qv deckUse evUse rq rNext today labelEl slope home homeTrails homeLifts crew stop approach bayIn packedLook lightAt floodAt floodR bk pickTop trk'.split(' ')));
+const BldShape = new Function(shapeBody('id type tier x z rot name ice iceLoops spent yday padY style hue pts cats free bare porta temp road keep crewOff wear instr sold sales patrollers rackZ group baseY door isBase seatsW rackP rackSlots snowSlots glowMat winLights q used counterFree rented qv deckUse evUse rq rNext today labelEl slope home homeTrails homeLifts crew stop approach bayIn packedLook lightAt floodAt floodR bk pickTop trk'.split(' ')));
 const bldShell = (o) => Object.assign(new BldShape(), o);
 function addBuilding(b) {
   if (b.type === 'patrol') { b.patrollers = patrolSize(b); b.tier = 0; }
@@ -21543,6 +21731,7 @@ function addBuilding(b) {
   if (b.type === 'transit') { b.stop = toWorld(b, 0.4, 0.75); b.approach = toWorld(b, -5, 0.75); b.door = toWorld(b, 0, -0.05); }
   if (BY_ROAD.includes(b.type)) addDriveway(b);
   if (b.type === 'school') b.door = toWorld(b, 0, s.d / 2 + 0.2);
+  if (b.type === 'rink') rinkPlaces(b, s);
   if (b.type === 'tlight') faceTrail(b);
   if (b.type === 'flood') aimFlood(b);
   rackSpots(b, v.fh);
@@ -21555,6 +21744,22 @@ function addBuilding(b) {
   initBldSim(b);
   if (b.type === 'tree') plantDirty = true;
   renderer.shadowMap.needsUpdate = true;
+}
+// A rink stands on a pad under its hut and a slab the shape of its ice, down to the ground where it isn't level.
+function rinkBase(k, b, fh) {
+  const D = rinkDims(b.ice), loops = iceLoops(b.ice);
+  k.add(bx(HUT_W + 0.06, fh, HUT_D + 0.06), BM.stone, D.ox, -fh / 2 + 0.01, D.oz);
+  if (!loops.length) return;
+  const outer = loops.reduce((a, c) => (Math.abs(loopArea(c)) > Math.abs(loopArea(a)) ? c : a));
+  const shape = new THREE.Shape(outer.map(([x, z]) => new THREE.Vector2(x, -z)));
+  for (const L of loops) if (L !== outer) shape.holes.push(new THREE.Path(L.map(([x, z]) => new THREE.Vector2(x, -z))));
+  k.add(new THREE.ExtrudeGeometry(shape, { depth: fh + 0.03, bevelEnabled: false, curveSegments: 2 }).rotateX(-Math.PI / 2), BM.stone, D.ox, 0.03 - fh, D.oz);
+}
+// The hut's door, and the ice's outline on the map, where skaters go round.
+function rinkPlaces(b) {
+  const D = rinkDims(b.ice);
+  b.door = toWorld(b, D.ox, D.oz + 1.25); b.isBase = isBase(b.door);
+  b.iceLoops = iceLoops(b.ice).map((L) => L.map(([x, z]) => toWorld(b, x + D.ox, z + D.oz)));
 }
 // Where guests stand to leave their skis, where each pair goes on the rack, and where skis go in the snow.
 function rackSpots(b, fh) {
@@ -21667,8 +21872,8 @@ function showGhost(type, tier, x, z, rot, ok, padY, style, pts) {
   style = style === undefined ? (draft.moving ? draft.moving.style : styleOf(type, bTheme())) : style;
   const ev = draft.evItem && !draft.moving, porta = ev && draft.evItem.k === 'porta';
   if (ev) style = undefined;
-  const key = `${type}:${tier}:${style || ''}${ev ? ':ev' : ''}${porta ? ':porta' : ''}${type === 'truck' ? `:m${draft.moving ? draft.moving.hue || 0 : truckPick}` : ''}${pts ? `:${x},${z}:${JSON.stringify(pts)}` : ''}`;
-  const b = { type, tier, x, z, rot, style, pts, hue: type === 'truck' ? (draft.moving ? draft.moving.hue : truckPick) : type === 'mfence' ? fencePick : BULB_TYPES.includes(type) ? bulbPick : 0, temp: ev ? 1 : undefined, porta: porta || undefined };
+  const key = `${type}:${tier}:${style || ''}${ev ? ':ev' : ''}${porta ? ':porta' : ''}${type === 'truck' ? `:m${draft.moving ? draft.moving.hue || 0 : truckPick}` : ''}${pts ? `:${x},${z}:${JSON.stringify(pts)}` : ''}${type === 'rink' && draft.moving ? `:r${draft.moving.id}` : ''}`;
+  const b = { type, tier, x, z, rot, style, pts, ice: type === 'rink' && draft.moving ? draft.moving.ice : undefined, hue: type === 'truck' ? (draft.moving ? draft.moving.hue : truckPick) : type === 'mfence' ? fencePick : BULB_TYPES.includes(type) ? bulbPick : 0, temp: ev ? 1 : undefined, porta: porta || undefined };
   if (key !== ghostKey) {
     if (ghost) { scene.remove(ghost); ghost.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
     ghost = buildingVisual(b, true).group;
@@ -21700,20 +21905,20 @@ function showGhost(type, tier, x, z, rot, ok, padY, style, pts) {
 /* =====================================================================
    BUILDINGS: how guests use them
    ===================================================================== */
-const POOL = { rest: 'seat', fire: 'seat', drinks: 'seat', shop: 'seat', gear: 'seat', tune: 'rent', food: 'seat', snack: 'seat', warm: 'seat', dine: 'seat', finedine: 'seat', apres: 'seat', rr: 'rr', rent: 'rent', lesson: 'lesson' };
-const SVC_TIME = { rest: [5, 10], fire: [20, 40], drinks: [30, 70], shop: [3, 6], gear: [8, 14], tune: [6, 10], food: [22, 38], snack: [4, 9], warm: [10, 18], dine: [35, 55], finedine: [60, 90], apres: [40, 75], rr: [3, 5], rent: [4, 7], lesson: [85, 95] };
-const COGS = { rest: 0, fire: 0, drinks: 0.25, shop: 0.5, gear: 0.55, tune: 0.15, food: 0.35, snack: 0.4, warm: 0.35, dine: 0.32, finedine: 0.3, apres: 0.3, rent: 0.05, lesson: 0, rr: 0 };
-const REV_CAT = { fire: 'apres', drinks: 'apres', camp: 'lessons', shop: 'retail', gear: 'retail', tune: 'rentals', food: 'food', snack: 'food', warm: 'food', dine: 'dining', finedine: 'dining', apres: 'dining', rent: 'rentals', lesson: 'lessons', rr: 'restrooms' };
-const OFFERS = { firepit: ['warm', 'rest'], bench: ['rest'], picnic: ['rest'], bar: ['snack', 'drinks', 'rr'], lodge: ['food', 'warm', 'drinks', 'rr'], truck: ['snack'], cocoa: ['warm'], waffle: ['snack'], drinkhut: ['warm', 'drinks'], cafe: ['warm', 'snack', 'rr'], restaurant: ['dine', 'apres', 'rr'], fine: ['finedine', 'apres', 'rr'], rental: ['rent'], tuning: ['rent', 'tune'], store: ['gear', 'shop'], gift: ['shop'], school: ['lesson'], restroom: ['rr'], hrest: ['rr'] };
-const PRICE_KEY = { waffle: 'snack', drinkhut: 'drinks', bar: 'drinks', tuning: 'tune', store: 'gear', gift: 'gift', lodge: 'food', truck: 'snack', cafe: 'snack', restaurant: 'dining', fine: 'fine', rental: 'rental', school: 'lesson', kids: 'camp', hotel: 'room', restroom: 'restroom', hrest: 'hrest' };
-const SVC_WORD = { rest: 'A rest', camp: 'Kids’ camp', shop: 'A souvenir', gear: 'New gear', tune: 'A ski tune', food: 'Lunch', snack: 'A snack', warm: 'A hot chocolate', dine: 'Dinner', finedine: 'Fine dining', apres: 'A drink', drinks: 'A drink', fire: 'A seat by the fire', rent: 'Renting skis', lesson: 'A lesson', rr: 'The restroom' };
+const POOL = { rest: 'seat', fire: 'seat', drinks: 'seat', shop: 'seat', gear: 'seat', tune: 'rent', food: 'seat', snack: 'seat', warm: 'seat', dine: 'seat', finedine: 'seat', apres: 'seat', rr: 'rr', rent: 'rent', lesson: 'lesson', skate: 'ice', swim: 'swim' };
+const SVC_TIME = { rest: [5, 10], fire: [20, 40], drinks: [30, 70], shop: [3, 6], gear: [8, 14], tune: [6, 10], food: [22, 38], snack: [4, 9], warm: [10, 18], dine: [35, 55], finedine: [60, 90], apres: [40, 75], rr: [3, 5], rent: [4, 7], lesson: [85, 95], skate: [25, 45], swim: [40, 60] };
+const COGS = { rest: 0, fire: 0, drinks: 0.25, shop: 0.5, gear: 0.55, tune: 0.15, food: 0.35, snack: 0.4, warm: 0.35, dine: 0.32, finedine: 0.3, apres: 0.3, rent: 0.05, lesson: 0, rr: 0, skate: 0.08, swim: 0.05 };
+const REV_CAT = { fire: 'apres', drinks: 'apres', camp: 'lessons', shop: 'retail', gear: 'retail', tune: 'rentals', food: 'food', snack: 'food', warm: 'food', dine: 'dining', finedine: 'dining', apres: 'dining', rent: 'rentals', lesson: 'lessons', rr: 'restrooms', skate: 'skating', swim: 'swims' };
+const OFFERS = { firepit: ['warm', 'rest'], bench: ['rest'], picnic: ['rest'], bar: ['snack', 'drinks', 'rr'], lodge: ['food', 'warm', 'drinks', 'rr'], truck: ['snack'], cocoa: ['warm'], waffle: ['snack'], drinkhut: ['warm', 'drinks'], cafe: ['warm', 'snack', 'rr'], restaurant: ['dine', 'apres', 'rr'], fine: ['finedine', 'apres', 'rr'], rental: ['rent'], tuning: ['rent', 'tune'], store: ['gear', 'shop'], gift: ['shop'], school: ['lesson'], restroom: ['rr'], hrest: ['rr'], rink: ['skate', 'rr'], pool: ['swim', 'rr'] };
+const PRICE_KEY = { waffle: 'snack', drinkhut: 'drinks', bar: 'drinks', tuning: 'tune', store: 'gear', gift: 'gift', lodge: 'food', truck: 'snack', cafe: 'snack', restaurant: 'dining', fine: 'fine', rental: 'rental', school: 'lesson', kids: 'camp', hotel: 'room', restroom: 'restroom', hrest: 'hrest', rink: 'skate', pool: 'swim' };
+const SVC_WORD = { rest: 'A rest', camp: 'Kids’ camp', shop: 'A souvenir', gear: 'New gear', tune: 'A ski tune', food: 'Lunch', snack: 'A snack', warm: 'A hot chocolate', dine: 'Dinner', finedine: 'Fine dining', apres: 'A drink', drinks: 'A drink', fire: 'A seat by the fire', rent: 'Renting skis', lesson: 'A lesson', rr: 'The restroom', skate: 'A skate', swim: 'A swim' };
 // Medium and large hotels have a restaurant inside: sit-down meals, après and restrooms, open to everyone.
 const HOTEL_OFFERS = ['dine', 'apres', 'rr'];
 const hotelDines = (B) => B.type === 'hotel' && !!bspec(B).seats;
 const offers = (B) => B.type === 'hotel' ? (hotelDines(B) ? HOTEL_OFFERS : []) : B.type === 'truck' ? truckMenu(B).offers : OFFERS[B.type] || [];
 function poolSlots(B, pool) {
   const s = bspec(B);
-  const raw = pool === 'seat' ? s.seats : pool === 'rr' ? (s.stalls || 0) : pool === 'rent' ? s.stations : pool === 'lesson' ? instructors(B) * 6 * (learningOpen() ? 1.5 : 1) : 0; // a learning area lets the school run bigger classes
+  const raw = pool === 'seat' ? s.seats : pool === 'rr' ? (s.stalls || 0) : pool === 'rent' ? s.stations : pool === 'lesson' ? instructors(B) * 6 * (learningOpen() ? 1.5 : 1) : pool === 'ice' ? s.skaters : pool === 'swim' ? s.swim : 0; // a learning area lets the school run bigger classes
   return Math.max(1, Math.round(raw / AGENT));
 }
 function priceOf(svc, prices) {
@@ -21727,6 +21932,7 @@ function priceOf(svc, prices) {
   if (svc === 'scenic') return prices.scenic ?? 25;
   if (svc === 'zip') return prices.zip ?? PRICE_DEFAULTS.zip;
   if (svc === 'bike') return prices.bike ?? PRICE_DEFAULTS.bike;
+  if (svc === 'skate' || svc === 'swim') return prices[svc] ?? PRICE_DEFAULTS[svc]; // 4.70: older saves have no price yet
   return svc === 'food' ? prices.food : svc === 'snack' ? prices.snack ?? 11 : svc === 'finedine' ? prices.fine ?? 85 : svc === 'warm' ? Math.round(prices.food * 0.45) : svc === 'dine' ? prices.dining
     : svc === 'apres' ? Math.round(prices.dining * 0.7) : svc === 'rent' ? prices.rental : svc === 'lesson' ? prices.lesson : 0;
 }
@@ -21869,7 +22075,7 @@ function pricedOutBy(svc) {
   const by = today.priceBy || (today.priceBy = {});
   (by[svc] || (by[svc] = { n: 0, price: svcPrice(svc), ref: svcRef(svc) })).n++;
 }
-const PRICE_SVC_NAME = { food: 'lodge meals', snack: 'snacks', dine: 'restaurant meals', finedine: 'fine dining', warm: 'hot chocolate (follows the lodge meal price)', apres: 'après (follows the restaurant meal price)', drinks: 'après drinks', rent: 'ski rentals', lesson: 'lessons', camp: 'kids’ camp', shop: 'souvenirs', gear: 'gear', tune: 'ski tunes' };
+const PRICE_SVC_NAME = { food: 'lodge meals', snack: 'snacks', dine: 'restaurant meals', finedine: 'fine dining', warm: 'hot chocolate (follows the lodge meal price)', apres: 'après (follows the restaurant meal price)', drinks: 'après drinks', rent: 'ski rentals', lesson: 'lessons', camp: 'kids’ camp', shop: 'souvenirs', gear: 'gear', tune: 'ski tunes', skate: 'skating', swim: 'swims' };
 function priceNote(c, by, past) {
   const rows = Object.entries(by || {}).filter(([, x]) => x.n).sort((a, b) => b[1].n - a[1].n);
   if (!rows.length) return `${c} guests decided a price was too high.`;
@@ -21886,8 +22092,8 @@ function willing(g, svc, B) {
   return r ? clamp(Math.exp(-(p - r) / r * 2.2) * g.spend, 0.03, 1) : 1;
 }
 function initBldSim(B) {
-  B.q = { seat: [], rr: [], rent: [], lesson: [] };
-  B.used = { seat: 0, rr: 0, rent: 0, lesson: 0 };
+  B.q = { seat: [], rr: [], rent: [], lesson: [], ice: [], swim: [] };
+  B.used = { seat: 0, rr: 0, rent: 0, lesson: 0, ice: 0, swim: 0 };
   B.counterFree = 0; B.rented = 0; B.qv = 0;
   B.deckUse = new Array((B.seatsW || []).length).fill(0); B.evUse = null; B.rq = isRide(B) ? [] : null; B.rNext = 0;
   B.today = { visits: 0, services: {}, revenue: 0, cogs: 0, peak: 0, calls: 0, resp: 0 };
@@ -22060,6 +22266,7 @@ function dayHardEnd() {
   let e = closeTime() + DAY_HARD_END - DAY_CLOSE;
   if (apresOn()) e = Math.max(e, apresEnd() + 10);
   if (nightEnd()) e = Math.max(e, nightEnd() + 30);
+  if (leisureDay()) e = Math.max(e, LEISURE_END + 10); // skaters and swimmers stay until 7
   if (nightClearout()) e = Math.max(e, Math.min(state.time + 1, nightEnd() + 90)); // finish the final descent, but never keep the day open all night
   return e;
 }
@@ -22190,6 +22397,54 @@ function maybeApres(g) {
   startVisit(g, best, 'apres', { k: 'car' });
   return true;
 }
+/* ---------- Skating and swims (4.70) ----------
+   A rink is open in winter from 2:30 to 7 PM; a pool all day, all year, until 7. Guests heading home stop to skate
+   (families most), and swim instead of leaving early on a stormy day; hotel guests swim instead of a nap, and summer
+   guests after their ride. One roll each, whatever the après plan. Takings are their own (rev.skating, rev.swims). */
+const LEISURE = ['rink', 'pool'], LEISURE_SVCS = new Set(['skate', 'swim']), RINK_OPEN = 870, LEISURE_END = 1140, NAP_SWIM = 0.35;
+const SKATE_ROLL = { family: 0.3, other: 0.12 };
+const stormDay = () => ['heavy', 'rain', 'wind', 'ice'].includes(todayWx().type) || todayWx().hi < 5;
+const leisureOpen = (B) => LEISURE.includes(B.type) && bldMode(B) !== 'closed' && !offSeason(B) && poolSlots(B, POOL[LEISURE_SVC[B.type]]) > 0
+  && (B.type !== 'rink' || (bspec(B).skaters > 0 && state.time >= RINK_OPEN)) && state.time < LEISURE_END - 25;
+const LEISURE_SVC = { rink: 'skate', pool: 'swim' };
+const leisureDay = () => world.buildings.some((B) => LEISURE.includes(B.type) && bldMode(B) !== 'closed' && !offSeason(B));
+// Extra summer guests on a rainy day, with a pool to swim in: the biggest pool's pull.
+const poolRain = () => Math.max(0, ...world.buildings.filter((B) => B.type === 'pool' && bldMode(B) !== 'closed').map((B) => bspec(B).rain || 0));
+// The best open rink or pool within reach: near, short line, fair price.
+function leisureSpot(g, type) {
+  let best = null, bv = -Infinity;
+  for (const B of world.buildings) {
+    if (B.type !== type || !leisureOpen(B) || !withinWalk(g, B)) continue;
+    const v = -distXZ(B.door, g) * 0.1 - estWait(B, LEISURE_SVC[type]) * g.qh * 0.5 + Math.random();
+    if (v > bv) { bv = v; best = B; }
+  }
+  return best;
+}
+function goLeisure(g, B, svc, why, say, resume = { k: 'car' }) {
+  g.swam = g.swam || svc === 'swim';
+  today.leis[svc] += AGENT; today.leis[why] = (today.leis[why] || 0) + AGENT;
+  thought(g, say);
+  startVisit(g, B, svc, resume);
+  return true;
+}
+// On the way home: a skate, or a swim. Once a guest.
+function maybeLeisure(g) {
+  if (g.leisDone || g.refunded || g.night || g.evt || g.local || g.nap) return false;
+  g.leisDone = true;
+  const t = state.time, storm = !summerNow() && stormDay(), early = t < closeTime() - 30;
+  if (summerNow()) { const P = Math.random() < (todayWx().type === 'sumrain' ? 0.35 : 0.1) && leisureSpot(g, 'pool'); return !!P && goLeisure(g, P, 'swim', 'summer', todayWx().type === 'sumrain' ? `Rained out up top. A swim at ${P.name} instead!` : `A swim at ${P.name} to finish the day.`); }
+  if (storm && early) { const P = Math.random() < 0.45 && leisureSpot(g, 'pool'); if (P) return goLeisure(g, P, 'swim', 'storm', `Too rough to ski. A swim at ${P.name} instead of going home.`); }
+  if (t >= RINK_OPEN && t < LEISURE_END - 30) {
+    const R = Math.random() < (g.family ? SKATE_ROLL.family : SKATE_ROLL.other) * (storm ? 0.4 : 1) && leisureSpot(g, 'rink');
+    if (R) return goLeisure(g, R, 'skate', 'skate', g.family ? `The kids want to skate at ${R.name} before we go.` : `A few laps at ${R.name} before heading home.`);
+  }
+  const P = Math.random() < (storm ? 0.25 : 0.06) && leisureSpot(g, 'pool');
+  return !!P && goLeisure(g, P, 'swim', 'swim', `A swim at ${P.name} to loosen up after skiing.`);
+}
+const SKATE_THOUGHTS = ['Laps around # under the lights. Lovely way to end the day.', 'Skating at #. My ankles will feel that tomorrow!', 'Spun round # until the lamps came on.'];
+const SKATE_FAMILY = ['The kids skated # until their cheeks were red!', 'Skating at # with the kids: everyone fell down at least once.', 'Hot cocoa and skating at #. The kids loved it.'];
+const SWIM_THOUGHTS = ['A swim and the hot tub at #. Legs feel brand new.', 'Warm water at # while it storms outside. Perfect.', 'The hot tub at #, watching the snow fall through the glass.'];
+const SWIM_SUMMER = ['A swim at # after the ride. What a day.', 'Down the water slides at #!', 'Rain outside, warm water at #. Fine by me.'];
 // Guests on their way to each building, counted once a step and as each sets out. A fire pit or bench only counted
 // those already sitting or in line, so when the lifts closed hundreds chose the same free fire pit at once, walked
 // across the whole base, found it full and went off somewhere else (Adum888, Nov 27).
@@ -22450,7 +22705,7 @@ function serve(g, B) {
     return leaveBuilding(g, B);
   }
   if (svc === 'rent') B.rented++;
-  if (g.apresGuest) {
+  if (g.apresGuest && !LEISURE_SVCS.has(svc)) {
     (today.apres.byB[B.id] || (today.apres.byB[B.id] = { guests: 0, rev: 0 })).guests += AGENT;
     const h = Math.floor(state.time / 60), hours = today.apres.hours || (today.apres.hours = {});
     (hours[h] || (hours[h] = { guests: 0, rev: 0 })).guests += AGENT;
@@ -22460,7 +22715,7 @@ function serve(g, B) {
     state.cash += amt; B.today.revenue += amt;
     if (svc === 'rr') g.sat -= B.type === 'hrest' ? Math.max(0, price - 3) * 0.5 : price * 0.6; // paying for a restroom stings a little; a few dollars for a heated one feels fair
     const c = amt * COGS[svc]; B.today.cogs += c; today.exp.cogs += c;
-    if (g.apresGuest) {
+    if (g.apresGuest && !LEISURE_SVCS.has(svc)) {
       today.rev.apres = (today.rev.apres || 0) + amt; today.apres.rev += amt; today.apres.cogs += c;
       today.apres.byB[B.id].rev += amt;
       today.apres.hours[Math.floor(state.time / 60)].rev += amt;
@@ -22517,6 +22772,8 @@ function finishVisit(g) {
   }
   else if (svc === 'finedine') { g.ate = true; g.sat += 14; thought(g, `An unforgettable meal at ${name}.`); }
   else if (svc === 'apres') { g.sat += 5; thought(g, `Après at ${name} was the perfect end to the day.`); }
+  else if (svc === 'skate') { g.sat += g.family ? 9 : 6; g.warmed = false; thought(g, pick(g.family ? SKATE_FAMILY : SKATE_THOUGHTS).replace('#', name)); }
+  else if (svc === 'swim') { g.sat += 6; g.warmed = true; g.bl = 0; g.fat = Math.max(0, g.fat - g.stam * 0.35); thought(g, pick(summerNow() ? SWIM_SUMMER : SWIM_THOUGHTS).replace('#', name)); }
   else if (svc === 'rest') {
     const kind = B ? B.type : 'bench', back = kind === 'firepit' ? 0.16 : kind === 'picnic' ? 0.14 : 0.12;
     g.restT = state.time; g.fat = Math.max(0, g.fat - g.stam * back); g.sat += kind === 'picnic' && g.family ? 4 : 2;
@@ -23163,7 +23420,12 @@ function napOk(g) {
 // Head in like going home (down through guest areas, across bases), but marked for a rest.
 function goNap(g, why) { g.leaving = true; g.nap = true; thought(g, why); }
 function hotelNap(g) {
-  const H = bldById(g.hotel);
+  const H = bldById(g.hotel), P = !g.swam && Math.random() < NAP_SWIM ? leisureSpot(g, 'pool') : null;
+  if (P) { // a swim instead: then back out
+    g.nap = false; g.napped = true; g.leaving = false; g.homeTries = 0; g.onSkis = false;
+    if (H) { g.x = H.door.x; g.z = H.door.z; }
+    return goLeisure(g, P, 'swim', 'nap', `A swim at ${P.name} instead of a nap. Then back out!`, null);
+  }
   g.nap = false; g.napped = true; g.leaving = false; g.homeTries = 0;
   if (H) { g.x = H.door.x; g.z = H.door.z; H.today.services.nap = (H.today.services.nap || 0) + AGENT; }
   g.st = 'room'; g.onSkis = false; g.until = state.time + NAP_MIN[0] + Math.random() * (NAP_MIN[1] - NAP_MIN[0]);
@@ -23462,6 +23724,8 @@ function capOf(type, s) {
     case 'tree': return 'Just for looks';
     case 'bench': case 'picnic': return `${s.seats} seats · a free rest`;
     case 'rack': return `Holds ${s.racks} pairs of skis for guests visiting buildings within about 50 m`;
+    case 'rink': return `${s.skaters ? `${s.skaters} skaters on ${s.cells} squares of ice` : 'Paint its ice to open it'} · ${s.stalls} restroom stalls · winter, 2:30–7 pm`;
+    case 'pool': return `${s.swim} swimmers · ${s.stalls} restroom stalls · open all year`;
     case 'bar': return `${s.seats} seats and a deck · ${s.counter} a minute at the bar · ${s.stalls} restroom stalls`;
     case 'truck': return `Serves about ${s.counter} a minute from the window`;
     case 'cocoa': case 'waffle': return `Serves about ${s.counter} a minute from the hatch`;
@@ -24408,7 +24672,7 @@ function bldLive(B) {
   }
 }
 // Prices in sections, each with what guests consider normal.
-const PRICE_GROUPS = [['Food and drink', ['snack', 'food', 'dining', 'fine', 'drinks']], ['Rentals and shops', ['rental', 'tune', 'gear', 'gift']], ['Lessons and camp', ['lesson', 'private', 'camp']], ['Scenic rides', SUMMER_ON ? ['scenic', 'zip', 'bike'] : ['scenic']], ['Night skiing', ['night']], ['Restrooms', ['restroom', 'hrest']], ['Hotels and condos', ['room']]];
+const PRICE_GROUPS = [['Food and drink', ['snack', 'food', 'dining', 'fine', 'drinks']], ['Rentals and shops', ['rental', 'tune', 'gear', 'gift']], ['Lessons and camp', ['lesson', 'private', 'camp']], ['Scenic rides', SUMMER_ON ? ['scenic', 'zip', 'bike'] : ['scenic']], ['Night skiing', ['night']], ['Skating and swims', ['skate', 'swim']], ['Restrooms', ['restroom', 'hrest']], ['Hotels and condos', ['room']]];
 const groupedPrices = () => `<p class="help">Guests compare each price with what’s normal, shown beside it. Charge more and some will pass.</p>`
   + PRICE_GROUPS.map(([label, keys]) => `<h4 class="price-group">${label}</h4>${keys.map(priceStepper).join('')}`).join('');
 function priceStepper(key) {
@@ -24471,6 +24735,7 @@ function bldSheet(B) {
     ${B.type === 'hotel' ? hotelNote(B, open, y) : ''}
     ${B.type === 'rack' ? `<div class="field-label">Serves</div>${rackChecks(B)}<p class="help">Skiers use the rack by a building’s door first, so a ski rack only fills on days that rack runs out of room.</p>` : ''}
     ${B.type === 'condo' ? condoNote(B, open, y) : ''}
+    ${B.type === 'rink' && !visiting ? (shut() ? `<button class="btn secondary" data-action="editIce">Shape the ice</button>` : '<p class="help">Shape its ice overnight, while the resort is closed.</p>') : ''}
     ${isBike(B) ? bikeSheet(B) : ''}
     ${assetPlans('bld', B)}
     ${B.type === 'truck' && truckMenu(B).offers[0] === 'food' ? priceStepper('food') : PRICE_KEY[B.type] ? priceStepper(PRICE_KEY[B.type]) : ''}${B.type === 'cocoa' ? `<p class="help">Hot chocolate costs ${money(svcPrice('warm'))}, about half your lodge meal price, like it does everywhere.</p>` : ''}${B.type === 'restroom' || B.type === 'hrest' ? `<p class="help">${rrPrice(B) ? `Every ${B.type === 'hrest' ? 'heated restroom' : 'restroom'} you build charges this. Some guests won’t pay and hold on for a free one at a lodge or bar; the rest grumble a little${B.type === 'hrest' ? ', less so for a heated one on a cold day' : ''}.` : 'Free, like most resorts’. You can charge for it: guests mind paying more for a plain restroom than for a heated one.'}</p>` : ''}
@@ -27410,6 +27675,7 @@ function levelDraftHtml() {
     <div class="row"><button class="btn secondary" data-action="levelUndo" ${D.steps.length ? '' : 'disabled'}>Undo stroke</button><button class="btn secondary" data-action="levelCancel">Put it all back</button><button class="btn" data-action="levelKeep">Keep it · ${money(D.cost)}</button></div>`;
 }
 function landSheet() {
+  if (state.landMode === 'ice') return iceSheet();
   const hub = state.landMode === 'hub';
   if (hub) return hubPaintSheet();
   const lvl = state.landMode === 'level', pond = state.landMode === 'pond', area = state.landMode === 'area', doze = state.landMode === 'doze', plant = state.landMode === 'plant', glade = state.landMode === 'glade';
@@ -27857,7 +28123,7 @@ function summerDemand() {
   const parkF = clamp(1.03 - state.prices.parking / 120, 0.7, 1.03);
   dayPull = day;
   const bp = bikePull(); bikeShare = bp / (1 + bp); // riders come on top of the sightseers
-  dayWant = Math.round((1 + bp) * SUMMER_GUESTS * MOUNTAIN.draw * view * amen * day * S.pull * WX[w.type].demand * priceF * parkF * state.reputation * sevBoost() * (0.9 + seasonRoll(state.day, SALT.sumDemand)() * 0.2));
+  dayWant = Math.round((1 + bp) * SUMMER_GUESTS * MOUNTAIN.draw * view * amen * day * S.pull * (WX[w.type].demand + (w.type === 'sumrain' ? poolRain() : 0)) * priceF * parkF * state.reputation * sevBoost() * (0.9 + seasonRoll(state.day, SALT.sumDemand)() * 0.2));
   return Math.min(MAX_G * AGENT, dayWant);
 }
 // A summer guest at the base: up the mountain first, then a bite or the shop, then home.
@@ -27877,6 +28143,7 @@ function summerBase(g) {
   }
   if (!g.leaving && state.time < closeTime() && maybeVisit(g, g, 14, true, { k: 'base' })) return;
   g.leaving = true;
+  if (g.sawView && !g.refunded && maybeLeisure(g)) return;
   goCar(g);
 }
 // Off the lift at the top: lunch or the restrooms if they're close, or a wander to take in the view.
@@ -29369,7 +29636,7 @@ function showReport(r = state.lastReport, past = false) {
     <div class="rp-lines">
       <span class="h">Revenue</span>
       <span>${r.summer ? 'Scenic rides' : 'Lift tickets'}</span><span>${money(rv.tickets)}</span>${line(`Season passes (${r.passesSold} sold)`, rv.passes)}
-      ${line('Lodge food', rv.food)}${line('Restaurant and bar', rv.dining)}${line('Rentals and tuning', rv.rentals)}${line('Shops', rv.retail)}${line(r.campers ? 'Lessons and camp' : 'Lessons', rv.lessons)}${line('Parking', rv.parking)}${line('Restroom fees', rv.restrooms)}${line('Après (bar and restaurants)', rv.apres)}${line('Weddings and events', rv.events)}${line('Zip line', rv.rides)}${line('Bike park tickets', rv.bikes)}${line('Hotel rooms', rv.lodging)}${line('Condo dues and rentals', rv.condo)}${line('Night tickets', rv.night)}${rv.refunds ? `<span>Ticket refunds</span><span class="neg">−${money(rv.refunds)}</span>` : ''}
+      ${line('Lodge food', rv.food)}${line('Restaurant and bar', rv.dining)}${line('Rentals and tuning', rv.rentals)}${line('Shops', rv.retail)}${line(r.campers ? 'Lessons and camp' : 'Lessons', rv.lessons)}${line('Parking', rv.parking)}${line('Restroom fees', rv.restrooms)}${line('Skating', rv.skating)}${line('Swims', rv.swims)}${line('Après (bar and restaurants)', rv.apres)}${line('Weddings and events', rv.events)}${line('Zip line', rv.rides)}${line('Bike park tickets', rv.bikes)}${line('Hotel rooms', rv.lodging)}${line('Condo dues and rentals', rv.condo)}${line('Night tickets', rv.night)}${rv.refunds ? `<span>Ticket refunds</span><span class="neg">−${money(rv.refunds)}</span>` : ''}
       <span class="tot">Total revenue</span><span class="tot">${money(revTotal)}</span>
       <span class="h">Expenses</span>
       <span>Lift operations</span><span>${money(ex.lifts)}</span>
@@ -30438,7 +30705,7 @@ function opsTips(r) {
       : `Injury claims cost ${money(r.exp.claims)}. Check open patrol huts, headcounts and locations to reduce missed rescues and long waits.`]); }
   return tips;
 }
-const VISIT_WORD = { food: 'Having lunch at', warm: 'Warming up at', dine: 'Dining at', apres: 'Enjoying après at', rr: 'Using the restrooms at', rent: 'Getting fitted at' };
+const VISIT_WORD = { food: 'Having lunch at', warm: 'Warming up at', dine: 'Dining at', apres: 'Enjoying après at', rr: 'Using the restrooms at', rent: 'Getting fitted at', skate: 'Skating at', swim: 'Swimming at' };
 function guestActivity(g) {
   const t = g.then;
   const B = g.bid != null ? bldById(g.bid) : null;
@@ -30574,7 +30841,7 @@ canvas.addEventListener('pointerdown', (e) => {
       if (state.landMode === 'level' && levelDrafting()) levelStep();
       else if (!paintingArea()) pushUndo(state.landMode === 'level' ? 'leveling the ground' : state.landMode === 'plant' ? 'replanting trees' : 'clearing trees');
       stroke.active = true; stroke.areaWhy = ''; stroke.areaChanged = false;
-      if (state.landMode === 'hub') {
+      if (state.landMode === 'hub' || (state.landMode === 'ice' && areaDraft)) {
         if (!areaDraft) areaDraft = { cells: new Set(), erase: false, editId: null };
         (areaDraft.history || (areaDraft.history = [])).push([...areaDraft.cells]);
         if (areaDraft.history.length > UNDO_MAX) areaDraft.history.shift();
@@ -31580,7 +31847,7 @@ function syncUndo() {
 }
 function undoLast() {
   if (levelDraft && levelDraft.steps.length) { levelUndoStep(); return; }
-  if (state.tool === 'clear' && state.landMode === 'hub' && areaDraft && areaDraft.history && areaDraft.history.length) { undoHubStroke(); return; }
+  if (state.tool === 'clear' && (state.landMode === 'hub' || state.landMode === 'ice') && areaDraft && areaDraft.history && areaDraft.history.length) { undoHubStroke(); return; }
   if (refClaimBusy) return;
   const u = undoStack.pop();
   if (!u || state.phase !== 'closed' || visiting) { syncUndo(); return; }
@@ -34890,6 +35157,14 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.70.0', date: 'Dec 16, 2026', title: 'Skating rinks and indoor pools', sum: 'Build a skating rink and shape its ice however you like, or an indoor pool or water park. Both are on the new Leisure tab in the build menu.', items: [
+    'The new Leisure tab in the build menu has a skating rink, an indoor pool and an indoor water park, in every building theme.',
+    'A rink is a skate hut with a sheet of ice in front of it. Pick Shape the ice on its card overnight to paint the ice any shape, or drag out a rectangle or an oval. More ice means more skaters, from a small pond to a hockey-sized rink.',
+    'Rinks are open in winter from 2:30 until 7 PM. Guests heading home stop to skate, families most of all.',
+    'Pools are open all year until 7 PM. On stormy days guests swim instead of going home early. Hotel guests sometimes swim instead of taking a nap, and summer guests swim after their ride.',
+    'In summer, rain brings more guests to a resort with a pool, and even more with a water park.',
+    'Skating ($15) and swims ($20) have their own prices under Prices, and their own lines in the day report.',
+  ] },
   { v: '4.69.0', date: 'Dec 16, 2026', title: 'Delete your account', sum: 'Signed in? You can now delete your account and everything saved with it online, from Delete account under Sign out on the title screen.', items: [
     'Delete account is under Sign out on the title screen. It tells you what goes before you confirm.',
     'Deleting removes your sign-in, player profile, online resorts and their copies on this device, forum posts, comments, shared mountains, season entries, likes and votes. Feedback you sent stays, with no account attached.',

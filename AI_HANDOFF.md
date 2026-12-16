@@ -1243,6 +1243,11 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
 
 ## AI collaboration notes
 
+### 2026-12-16 · Claude · 4.70 Skating rinks and indoor pools, built (branch `claude/upbeat-ride-3bwd6u`, not published)
+- Rink (`BTYPES.rink`): hut + `B.ice` (half-unit cells in the hut's frame, `cellKey(i, j)`, j ≥ ICE_J0 in front). `rinkDims` makes the footprint the box round hut and ice; B.x, B.z is its middle and the hut sits ox, oz off it. Ice is drawn in the building's own Kit (`modelRink`), so moving and rotating just work. Shape the ice (card, overnight) is landMode 'ice' riding the area-painting code (`editIce`, `icePaintAt`, `iceDraftInfo`, `commitIce` → `doBldMove` keeping the hut put). 12–100 cells, 1.25 skaters a cell, $2,000 a cell, $10/day a cell.
+- Pool (`BTYPES.pool`, 2 tiers). Services skate/swim (pools 'ice'/'swim'), revenue rev.skating / rev.swims, prices skate 15 / swim 20. `maybeLeisure` runs before `maybeApres` (one roll a guest), `hotelNap` may swap for a swim, `summerBase` swims, `poolRain` adds to rainy summer demand. Open until LEISURE_END (7 PM); `dayHardEnd` stretches to it when one's open. Rink shut in summer.
+- Scenario 324-rink-pool. Not done yet: summer look of a shut rink (ice still shows), swimmers aren't drawn (inside), village-preview unchanged.
+
 ### 2026-12-16 · Claude · Ice rink and indoor pool plan, and model preview (branch `claude/upbeat-ride-3bwd6u`, no gameplay change)
 From Ryan d's forum post "New Lodging" and GPT's Village life brief. Phil: no caves. Claude advised skipping apartments (condo tiers cover them) and staff housing (invisible payroll number). `RINK_POOL_PLAN.md` scopes one release, 4.70: an ice rink (themed skate hut plus ice painted freehand or dragged as a rectangle or oval; rolling entry; an extra "stayed to skate" roll only when a rink exists) and an indoor pool in two sizes, Indoor pool and Indoor water park (bad-weather swims instead of leaving early, a small summer rain-day draw, Phil said yes). Skating $15 and swims $20, editable. Models are in `index.html` just above `THEMES` (`VILLAGE`: `modelSkateHut`, `modelIce`, `modelPool`, `cellLoops`), in all four themes, used by nothing in the game yet; `village-preview.html` shows them. Scenarios 82 and 83 pass. Next: Phil's go-ahead to build.
 

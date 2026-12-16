@@ -17,12 +17,12 @@ export default async function ({ browser, url }) {
     }
     return rows;
   })()`);
-  eq(checks.length, 37, 'all requested model variants'); // rental, school and kids' camp gained sizes in 3.11; the summer pavilion's three sizes came with 4.0; the groomer garage's three in the grooming fleet
+  eq(checks.length, 40, 'all requested model variants'); // the rink and the pool's two sizes came with 4.70; rental, school and kids' camp gained sizes in 3.11; the summer pavilion's three sizes came with 4.0; the groomer garage's three in the grooming fleet
   eq(checks.filter((c) => c.type === 'patrol').map((c) => c.tier), [0], 'one patrol building honors the theme contracts');
   assert(checks.every((c) => c.seats && (c.type === 'shuttle' ? !c.glow : c.glow)), 'exact seat contracts and shared glow');
   const before = await g.ev(`JSON.stringify({ buildings: world.buildings.length, cash: state.cash })`);
   const all = await g.ev('previewStyles()');
-  eq(all.length, 74, 'all classic/modern pairs');
+  eq(all.length, 80, 'all classic/modern pairs');
   eq(await g.ev(`JSON.stringify({ buildings: world.buildings.length, cash: state.cash })`), before, 'preview does not place or charge buildings');
   for (const { type, tier } of checks) {
     await g.ev(`previewStyles({ types: ['${type}'], tier: ${tier} })`);
