@@ -1243,6 +1243,9 @@ Lasting points from earlier notes. Add to this list rather than leaving them bur
 
 ## AI collaboration notes
 
+### 2026-12-16 · Claude · Ice rink and indoor pool plan (branch `claude/upbeat-ride-3bwd6u`, plan only, no game change)
+From Ryan d's forum post "New Lodging" and GPT's Village life brief. Phil: no caves. Claude advised skipping apartments (condo tiers cover them) and staff housing (invisible payroll number). `RINK_POOL_PLAN.md` scopes 4.70 Ice rink (dragged to any size like a parking lot, rolling entry, an extra "stayed to skate" roll for families only when a rink exists) and 4.71 Indoor pool (fixed size, all year, bad-weather swims instead of leaving early). Waiting on Phil's answers to the four questions at its end.
+
 ### 2026-12-14 · Claude · 4.49.0 Roads that join up (branch `claude/vibrant-darwin-3z2yxy`, published Dec 14 on Phil's "publish what you did so far when green"; GitHub run green on a8cd3b7)
 
 Phil's ask (Dec 13): many players find road placement and connections to garages and stops janky, and the result
