@@ -10,12 +10,12 @@
 
    Status, Dec 17, 2026 (Phil picked these six from the brainstorm):
    gate       Entrance arch     idea   the resort's own name on it, from the "More decorations" thread
-   flags      Flags and banners idea   flag row or banner poles, three colour sets
+   flags      Flags and banners idea   flag row or banner poles; any colour per flag (b.cols), spotlit after dusk
    snowman    Snowman           idea   melts to a puddle in summer
    icesculpt  Ice sculpture     idea   snowflake or bear, lit from below after dark; melts in summer
    fountain   Fountain          idea   frozen with icicles in winter, running in summer
    dome       Warming hut       looks right, Decor pack   clear geodesic dome, igloo-style tunnel door (Phil, Dec 17: "great… add to the decor pack")
-   statue     Skier statue      idea   bronze, stone or gold */
+   statue     Skier statue      idea   bronze, copper, gold or any colour (b.cols), spotlit after dusk */
 
 // Materials only prototypes use. Flags and banners are thin, so both sides draw.
 const PROTO_ICE = new THREE.MeshLambertMaterial({ color: 0xcfeeff, emissive: 0x1d3a52, transparent: true, opacity: 0.78 });
@@ -25,10 +25,34 @@ const PROTO_UPLIGHT = new THREE.MeshBasicMaterial({ color: 0x9fd8ff });
 const PROTO_PUDDLE = new THREE.MeshLambertMaterial({ color: 0x9cc4dc, transparent: true, opacity: 0.7 });
 PROTO_PUDDLE.userData.noShadow = true;
 const PROTO_SNOW = BM.snow, PROTO_COAL = accentMat(0x1f2226), PROTO_CARROT = accentMat(0xf07c1e);
-const protoCloth = new Map();
-function protoClothMat(c) {
-  if (!protoCloth.has(c)) protoCloth.set(c, new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide }));
-  return protoCloth.get(c);
+// Spotlit pieces (flags, the statue) have their own materials, which brighten after dusk as if the spotlights were
+// on them. The game's bulbGlow(k), 0 by day and 1 at night, turns them up along with the string lights; when one ships,
+// fold these lines into bulbGlow itself.
+const PROTO_LIT = new Map();
+function protoLitMat(c, both) {
+  const key = c + (both ? 'd' : '');
+  if (!PROTO_LIT.has(key)) PROTO_LIT.set(key, new THREE.MeshLambertMaterial({ color: c, side: both ? THREE.DoubleSide : THREE.FrontSide }));
+  return PROTO_LIT.get(key);
+}
+const protoClothMat = (c) => protoLitMat(c, true);
+const PROTO_BEAM = new THREE.MeshBasicMaterial({ color: 0xfff0c8, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+PROTO_BEAM.userData.noShadow = true; PROTO_BEAM.visible = false;
+bulbGlow = ((day) => (k) => {
+  day(k);
+  for (const m of PROTO_LIT.values()) m.emissive.copy(m.color).multiplyScalar(0.45 * k);
+  PROTO_BEAM.opacity = 0.06 * k; PROTO_BEAM.visible = k > 0.05;
+})(bulbGlow);
+// A little spotlight on a stake, aimed from 'from' (on the ground) at 'to', with a soft beam that shows after dusk.
+function protoSpot(k, from, to, r) {
+  const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), dir = b.clone().sub(a), L = dir.length(); dir.normalize();
+  _pe.setFromQuaternion(_pq.setFromUnitVectors(_up, dir));
+  k.add(bx(0.02, 0.06, 0.02), BM.dark, a.x, 0.03, a.z);
+  const lamp = a.clone().addScaledVector(dir, 0.03).setY(a.y + 0.07);
+  k.add(new THREE.CylinderGeometry(0.04, 0.03, 0.08, 10), BM.dark, lamp.x, lamp.y, lamp.z, _pe.x, _pe.y, _pe.z);
+  const lens = lamp.clone().addScaledVector(dir, 0.041);
+  k.add(new THREE.CylinderGeometry(0.034, 0.034, 0.004, 10), bulbMat(0xfff0c8), lens.x, lens.y, lens.z, _pe.x, _pe.y, _pe.z);
+  const beamL = b.distanceTo(lens) * 1.05, mid = lens.clone().addScaledVector(dir, beamL / 2);
+  k.add(new THREE.ConeGeometry(r, beamL, 16, 1, true).rotateX(Math.PI), PROTO_BEAM, mid.x, mid.y, mid.z, _pe.x, _pe.y, _pe.z);
 }
 
 // A box from one point to another (limbs, poles, branches), so a pose is written as joints.
@@ -107,8 +131,10 @@ function flagGeo(w, h, ripple) {
   g.translate(w / 2, 0, 0); g.computeVertexNormals();
   return g;
 }
+// A colour of your own for each flag (b.cols, saved with the flags), or one of the sets to start from.
+const flagCols = (b) => [0, 1, 2].map((i) => (b && b.cols && b.cols[i] != null ? b.cols[i] : (FLAG_SETS[(b && b.hue) || 0] || FLAG_SETS[0]).cols[i]));
 function protoFlags(tier, b) {
-  const k = new Kit(), cols = (FLAG_SETS[(b && b.hue) || 0] || FLAG_SETS[0]).cols;
+  const k = new Kit(), cols = flagCols(b);
   if (tier === 1) { // banner poles: two posts with tall banners on arms, like a village street
     for (let i = 0; i < 2; i++) {
       const x = i ? 0.7 : -0.7, c = cols[i ? 2 : 0];
@@ -117,6 +143,7 @@ function protoFlags(tier, b) {
       for (const y of [1.78, 1.02]) k.add(bx(0.38, 0.025, 0.025), BM.dark, x + 0.19, y, 0);
       k.add(flagGeo(0.32, 0.76, 0.02), protoClothMat(c), x + 0.04, 1.4, 0, 0, 0, 0);
       k.add(bx(0.32, 0.12, 0.012), protoClothMat(cols[1]), x + 0.2, 1.68, 0.005); // a white band at the top
+      protoSpot(k, [x + 0.2, 0, 0.4], [x + 0.2, 1.4, 0], 0.28);
     }
     return k;
   }
@@ -127,6 +154,7 @@ function protoFlags(tier, b) {
     k.add(new THREE.CylinderGeometry(0.022, 0.03, h, 6), BM.steel, x, 0.1 + h / 2, 0);
     k.add(new THREE.SphereGeometry(0.04, 8, 6), accentMat(0xd8b24a), x, 0.12 + h, 0);
     k.add(flagGeo(0.56, 0.36, 0.05), protoClothMat(c), x + 0.02, h - 0.12, 0);
+    protoSpot(k, [x + 0.12, 0, 0.42], [x + 0.3, h - 0.12, 0], 0.26);
   });
   return k;
 }
@@ -275,7 +303,8 @@ function protoDome(tier, b) {
 // 7. Skier statue: a racer in a tuck on a stone plinth with a plaque.
 const STATUE_FINISH = [{ label: 'Bronze', c: 0x8a6a3e }, { label: 'Weathered copper', c: 0x5f8f7c }, { label: 'Gold', c: 0xd8b24a }];
 function protoStatue(tier, b) {
-  const k = new Kit(), m = accentMat((STATUE_FINISH[(b && b.hue) || 0] || STATUE_FINISH[0]).c);
+  const k = new Kit(), m = protoLitMat(b && b.cols && b.cols[0] != null ? b.cols[0] : (STATUE_FINISH[(b && b.hue) || 0] || STATUE_FINISH[0]).c);
+  for (const s of [-1, 1]) protoSpot(k, [s * 0.5, 0, 0.62], [0, 0.95, 0], 0.32); // lit from the two front corners
   k.add(bx(0.8, 0.1, 0.8), BM.stone, 0, 0.05, 0);
   k.add(bx(0.62, 0.36, 0.62), BM.stone, 0, 0.28, 0);
   k.add(bx(0.7, 0.06, 0.7), BM.stone, 0, 0.49, 0);
@@ -301,9 +330,9 @@ function protoStatue(tier, b) {
 const PROTOS = {
   gate: { name: 'Entrance arch', status: 'idea', w: 4.4, d: 0.6, hues: GATE_STYLES.map((s) => s.label), model: protoGate,
     note: 'Your resort’s name over the way in, from the “More decorations” thread. Type a name below to see it on the sign.' },
-  flags: { name: 'Flags and banners', status: 'idea', w: 1.8, d: 0.4, hues: FLAG_SETS.map((s) => s.label), model: protoFlags,
+  flags: { name: 'Flags and banners', status: 'idea', w: 1.8, d: 0.4, hues: FLAG_SETS.map((s) => s.label), paint: (h) => FLAG_SETS[h].cols, paintLabels: ['Left flag', 'Middle flag', 'Right flag'], model: protoFlags,
     tiers: [{ label: 'Flag row', w: 1.8, d: 0.4 }, { label: 'Banner poles', w: 1.8, d: 0.4 }],
-    note: 'Three flagpoles for the base, or banner poles to line a street. Pick the colours on its card.' },
+    note: 'Three flagpoles for the base, or banner poles to line a street. Start from a set, then pick any colour for each flag. Small spotlights light them after dusk.' },
   snowman: { name: 'Snowman', status: 'idea', w: 0.6, d: 0.6, hues: SCARVES.map((s) => s.label), model: protoSnowman,
     note: 'Melts to a puddle (hat, carrot and scarf left behind) when summer comes.' },
   icesculpt: { name: 'Ice sculpture', status: 'idea', w: 1.0, d: 1.0, model: protoIce,
@@ -313,8 +342,8 @@ const PROTOS = {
     note: 'Frozen over with icicles in winter, running in summer. Try the Summer button.' },
   dome: { name: 'Warming hut', status: 'looks right', pack: 'Decor pack', w: 1.6, d: 1.6, model: protoDome,
     note: 'A clear dome with an igloo-style tunnel and zip-up door, a picnic table and fairy lights inside, from Phil’s photo. Seats six. Later it could warm guests up like a fire pit, and stay up in summer.' },
-  statue: { name: 'Skier statue', status: 'idea', w: 0.8, d: 0.8, hues: STATUE_FINISH.map((s) => s.label), model: protoStatue,
-    note: 'A racer in a tuck on a stone plinth, for the village square.' },
+  statue: { name: 'Skier statue', status: 'idea', w: 0.8, d: 0.8, hues: STATUE_FINISH.map((s) => s.label), paint: (h) => [STATUE_FINISH[h].c], paintLabels: ['Statue'], model: protoStatue,
+    note: 'A racer in a tuck on a stone plinth, for the village square. Bronze, copper, gold or any colour you like, spotlit after dusk.' },
 };
 
 // A guest beside each prototype, for scale (the game's guests are about this tall).

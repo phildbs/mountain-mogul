@@ -70,6 +70,9 @@ export default async function ({ browser, url }) {
     eq(await viewer.evaluate(() => document.querySelectorAll('.tag.miss').length), 0, 'every prototype builds');
     assert(await viewer.evaluate(() => window.viewer.rows) >= n * 2, 'each prototype stands beside a guest');
     await viewer.click('#sum'); for (const h of ['2', '0']) await viewer.click(`#hues button[data-h="${h}"]`);
+    await viewer.selectOption('#pick', 'p:flags'); await viewer.click('#eve'); // your own colour for a flag, spotlit after dusk
+    await viewer.locator('#paint input[data-i="1"]').evaluate((e) => { e.value = '#ffd700'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    eq(await viewer.locator('#paint input').count(), 3, 'a colour of your own for each flag');
     await viewer.selectOption('#pick', 'p:gate'); await viewer.fill('#rname', 'Juniper Peak');
     assert((await viewer.evaluate(() => location.href)).includes('name=Juniper'), 'the resort name is kept in the link');
   }
