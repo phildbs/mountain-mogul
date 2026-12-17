@@ -15,6 +15,11 @@ export default async function ({ browser, url }) {
   eq(placed, ['rink', 'pool'], 'a rink and a pool placed at the base');
   const R = await g.ev(`(() => { const B = world.buildings.find((B) => B.type === 'rink'); return { cells: B.ice.length, sk: bspec(B).skaters, loops: B.iceLoops.length, w: bspec(B).w }; })()`);
   eq([R.cells, R.sk, R.loops], [48, 60, 1], 'the starting ice: 48 squares, 60 skaters, one outline');
+  // the ice sits on top of its stone slab, not under it (4.70 to 4.76 drew the slab over the ice)
+  const Y = await g.ev(`(() => { const B = world.buildings.find((B) => B.type === 'rink'), ys = (m) => { const out = [];
+    B.group.traverse((o) => { if (o.isMesh && o.material === m) { const a = o.geometry.attributes.position.array; for (let i = 1; i < a.length; i += 3) out.push(a[i]); } }); return out; };
+    return { stone: Math.max(...ys(BM.stone).filter((y) => y < 0.2)), ice: Math.min(...ys(VM.ice)) }; })()`); // ground-level stone only: the hut's chimney is stone too
+  assert(Y.ice > Y.stone + 0.01, `ice (${Y.ice}) above the stone (${Y.stone})`);
   // reshape: an oval dragged out, then applied
   const S = await g.ev(`(() => { const B = world.buildings.find((B) => B.type === 'rink'); select({ kind: 'bld', obj: B }); renderSheet();
     const card = $('sheet').textContent.includes('Shape the ice');
