@@ -1451,7 +1451,6 @@ a.vtag { text-decoration: none; }
 .mapchip.bad { border-color: var(--steep); background: var(--steep); color: #fff; }
 .mapchip.land { padding: 4px 10px; border-color: #e3b23c; }
 .mapchip.land::after { display: none; }
-.mapchip.land.pend { background: #e7efff; border-color: var(--blue); color: var(--blue); }
 .mapchip.land.sel { background: var(--ink); border-color: var(--ink); color: #fff; }
 .mapchip.land.off { opacity: 0.6; }
 .mapchip.land.evspot { background: #df562c; border-color: #df562c; color: #fff; }
@@ -3633,10 +3632,10 @@ for (const [id, name, i0, j0] of [['NW', 'Northwest corner', PLAY0 - PD, PLAY0 -
 if (MOUNTAIN.townParcel) PARCELS.splice(PARCELS.findIndex((p) => p.id === MOUNTAIN.townParcel), 1); // the town stands there
 }
 // A hand-made mountain's own land (or null: the property square and the parcels round it, as on the game's mountains).
-// OWNSQ marks the squares that are yours now: the start, and parcels held with their permits through.
+// OWNSQ marks the squares that are yours now: the start, and parcels bought or leased.
 let LANDMAP = MOUNTAIN.landMap || null, OWNSQ = null;
 buildParcels();
-let landRects = []; // parcels that are yours (bought or leased, permits through)
+let landRects = []; // parcels that are yours (bought or leased)
 const LAND = { i0: PLAY0, i1: PLAY1, j0: PLAY0, j1: PLAY1 };
 const inRect = (p, gx, gz) => gx >= p.i0 && gx <= p.i1 && gz >= p.j0 && gz <= p.j1;
 const inPlay = (gx, gz) => gx >= PLAY0 && gx <= PLAY1 && gz >= PLAY0 && gz <= PLAY1;
@@ -5107,6 +5106,7 @@ function applySave(sv) {
   satSpaces = 0;
   // land first: what's on bought parcels has to count as being on your property
   state.land = ok && sv.clock && Array.isArray(sv.clock.land) ? sv.clock.land : [];
+  for (const l of state.land) l.wait = 0; // permits still pending from before 4.73 go through
   applyLand();
   rebuildWorld(ok ? sv.world : null);
   if (!ok && MOUNTAIN.ponds && !EDITOR) mountainPonds();
@@ -10922,7 +10922,6 @@ function sheetAct(b) {
   else if (a === 'landList') { landListOpen = true; renderSheet(); }
   else if (a === 'landBuy') landTake(b.dataset.v, 'buy');
   else if (a === 'landLease') landTake(b.dataset.v, 'lease');
-  else if (a === 'landCancel') landCancel(b.dataset.v);
   else if (a === 'landEnd') landEndLease(b.dataset.v);
   else if (a === 'goTo') goToFeature(b.dataset.k, +b.dataset.id);
   else if (a === 'buildDecor') pickBuilding('lamp');
@@ -11063,11 +11062,11 @@ function openLabelPop(open) {
   pop.style.bottom = `${Math.max(8, Math.round(innerHeight - b.bottom - 4))}px`;
 }
 const toggleAllLabels = () => { const any = LABEL_KINDS.some((k) => labelsOn[k]); setLabelKinds(Object.fromEntries(LABEL_KINDS.map((k) => [k, !any]))); return !any; };
-/* ---------- Buying land: the Land panel, deals, permits and rent ----------
-   Overnight, any parcel touching your land can be bought or leased. Permits take three days; a lease
-   is paid every night from then on and can be handed back while nothing of yours stands on it. Each
-   parcel you take on makes the next one dearer. Land comes up for sale after your first week open. */
-const LAND_PERMIT_DAYS = 3, LEASE_RATE = 0.0015, LAND_STEP = 0.15, LAND_OPEN_DAYS = 7;
+/* ---------- Buying land: the Land panel, deals and rent ----------
+   Overnight, any parcel touching your land can be bought or leased, and it's yours to build on at once
+   (permits took three days until 4.73; Phil dropped the wait, Dec 17). A lease is paid every winter night
+   and can be handed back while nothing of yours stands on it. Each parcel you take on makes the next one dearer. Land comes up for sale after your first week open. */
+const LEASE_RATE = 0.0015, LAND_STEP = 0.15, LAND_OPEN_DAYS = 7;
 const landOpen = () => state.sandbox || state.season > 1 || ((state.seasonStats && state.seasonStats.days) || 0) >= LAND_OPEN_DAYS || (state.land || []).length > 0;
 const landHeld = (id) => (state.land || []).find((l) => l.id === id);
 // (a mountain's own land comes in half-size squares: each counts half toward the next one's price)
@@ -11093,19 +11092,9 @@ function landTake(id, how) {
   if (how === 'buy' && (price > state.cash || p.lease)) return;
   pushUndo(`${how === 'buy' ? 'buying' : 'leasing'} ${p.name}`);
   if (how === 'buy') state.cash -= price;
-  state.land.push({ id, own: how, wait: LAND_PERMIT_DAYS, price, rent: how === 'lease' ? leaseOf(price) : 0 });
-  updateCash(true); landMarksDirty = true; renderSheet(); scheduleSave();
-  toast(`${how === 'buy' ? `Bought ${p.name} · −${money(price)}` : `Leased ${p.name} for ${money(leaseOf(price))} a day`}. Permits take ${LAND_PERMIT_DAYS} days.`);
-}
-// While the permits are pending a deal can be called off, with any money back.
-function landCancel(id) {
-  const l = landHeld(id), p = PARCELS.find((q) => q.id === id);
-  if (!l || !l.wait || !shut() || visiting) return;
-  pushUndo(`the ${p.name} deal`);
-  if (l.own === 'buy') state.cash += l.price;
-  state.land = state.land.filter((x) => x !== l);
-  updateCash(true); landMarksDirty = true; renderSheet(); scheduleSave();
-  toast(`Called off ${p.name}${l.own === 'buy' ? ` · ${money(l.price)} back` : ''}`);
+  state.land.push({ id, own: how, wait: 0, price, rent: how === 'lease' ? leaseOf(price) : 0 });
+  applyLand(); computeNetwork(); syncLabels(); updateCash(true); landMarksDirty = true; renderSheet(); scheduleSave();
+  toast(`${how === 'buy' ? `Bought ${p.name} · −${money(price)}` : `Leased ${p.name} for ${money(leaseOf(price))} a day`}. It’s yours to build on.`);
 }
 function landEndLease(id) {
   const l = landHeld(id), p = PARCELS.find((q) => q.id === id);
@@ -11115,27 +11104,15 @@ function landEndLease(id) {
   applyLand(); computeNetwork(); syncLabels(); landMarksDirty = true; renderSheet(); scheduleSave();
   toast(`Handed back ${p.name}. No more rent.`);
 }
-// Each night: permits move along, and leases are paid. Summer nights move permits along too (they once
-// didn't, so land bought in summer sat at 3 days all summer), but rent stays off-season free, as before.
-// A new season finishes any permit still waiting: the off-season is long enough for any of them.
-function landOvernight(rentDue = true, all = false) {
-  let rent = 0;
-  const done = [];
-  for (const l of state.land || []) {
-    if (l.wait) { l.wait = all ? 0 : l.wait - 1; if (!l.wait) done.push(l); }
-    else if (l.own === 'lease' && rentDue) rent += l.rent;
-  }
+// Each winter night leases are paid (summer and the off-season are rent-free, as they always were).
+function landOvernight() {
+  const rent = (state.land || []).reduce((a, l) => a + (l.own === 'lease' ? l.rent : 0), 0);
   if (rent) { state.cash -= rent; state.leaseAcc = (state.leaseAcc || 0) + rent; }
-  if (done.length) {
-    applyLand(); computeNetwork(); syncLabels(); landMarksDirty = true;
-    const names = done.map((l) => PARCELS.find((q) => q.id === l.id).name);
-    toast(`Permits approved: ${names.join(' and ')} ${names.length === 1 ? 'is' : 'are'} now yours to build on.`, false, { label: 'Land', fn: () => openManage('land') });
-  }
 }
 function landStatus(p) {
   const l = landHeld(p.id);
   if (!l) return null;
-  return l.wait ? `Permits in ${l.wait} ${l.wait === 1 ? 'day' : 'days'}` : l.own === 'lease' ? `Leased · ${money(l.rent)}/day` : 'Owned';
+  return l.own === 'lease' ? `Leased · ${money(l.rent)}/day` : 'Owned';
 }
 function landPanel() {
   if (!landOpen()) {
@@ -11143,7 +11120,7 @@ function landPanel() {
     return `<p class="help">The land around your property comes up for sale after your first week open: ${left} more open ${left === 1 ? 'day' : 'days'} to go.</p>
       <p class="help">Then you can buy or lease parcels beside your property: road frontage for more parking and a village, valley ground for a second base, or mountain for more terrain.</p>`;
   }
-  const held = state.land || [], rent = held.filter((l) => l.own === 'lease' && !l.wait).reduce((a, l) => a + l.rent, 0);
+  const held = state.land || [], rent = held.filter((l) => l.own === 'lease').reduce((a, l) => a + l.rent, 0);
   const closed = overnightOk() && !visiting;
   let detail = '';
   const P = landSel && PARCELS.find((q) => q.id === landSel);
@@ -11151,12 +11128,11 @@ function landPanel() {
     const info = parcelInfo(P), l = landHeld(P.id), price = l ? l.price : landPrice(P), lease = l ? l.rent || leaseOf(price) : leaseOf(price);
     const reach = landReachable(P), inUse = l && landInUse(P);
     let act;
-    if (l && l.wait) act = `<p class="conn">${l.own === 'buy' ? `Bought for ${money(l.price)}` : `Leased for ${money(l.rent)} a day`}. Permits come through in <b>${l.wait} ${l.wait === 1 ? 'day' : 'days'}</b>.</p>${closed ? `<button class="link" data-action="landCancel" data-v="${P.id}">Call it off${l.own === 'buy' ? ` and get ${money(l.price)} back` : ''}</button>` : ''}`;
-    else if (l && l.own === 'buy') act = `<p class="conn">Yours. Build on it like the rest of your property.</p>`;
+    if (l && l.own === 'buy') act = `<p class="conn">Yours. Build on it like the rest of your property.</p>`;
     else if (l) act = `<p class="conn">Leased for <b>${money(l.rent)}</b> a day.</p>${closed ? (inUse ? '<p class="help">To hand it back, first remove everything you built on it.</p>' : `<button class="link" data-action="landEnd" data-v="${P.id}">End the lease</button>`) : ''}`;
     else if (!reach) act = `<p class="help">${P.sq ? 'Take on land beside it first: only parcels touching your land can be bought or leased.' : 'Take on a parcel beside this corner first.'}</p>`;
     else act = `<div class="row">${P.lease ? '' : `<button class="btn" data-action="landBuy" data-v="${P.id}" ${closed && price <= state.cash ? '' : 'disabled'}>${price <= state.cash ? `Buy · ${money(price)}` : `Need ${money(price - state.cash)} more`}</button>`}<button class="btn secondary" data-action="landLease" data-v="${P.id}" ${closed ? '' : 'disabled'}>Lease · ${money(lease)}/day</button></div>
-      <p class="help">${closed ? `Permits take ${LAND_PERMIT_DAYS} days. A lease costs nothing up front and is paid every night once it starts.` : 'Land deals are done overnight, while the resort is closed.'}</p>`;
+      <p class="help">${closed ? 'It’s yours to build on straight away. A lease costs nothing up front and is paid every night.' : 'Land deals are done overnight, while the resort is closed.'}</p>`;
     detail = `<div class="land-card"><div class="l1"><b>${esc(P.name)}</b><span class="pill">${LAND_KIND[info.kind].label}</span></div>
       <p class="help">${LAND_KIND[info.kind].blurb}${P.lease && !l ? ' The owner only leases it out.' : ''}</p>
       <dl class="kv"><div><dt>Size</dt><dd>${fmtAcres(info.acres)}</dd></div><div><dt>${l ? 'Paid' : 'Price'}</dt><dd>${l && l.own === 'lease' ? 'Leased' : money(price)}</dd></div></dl>${act}</div>`;
@@ -11225,7 +11201,7 @@ function updateLandMarks() {
     landGroup.clear(); landTagLayer.innerHTML = ''; landTagEls.clear();
     for (const p of PARCELS) {
       const l = landHeld(p.id);
-      if ((l && !l.wait) || landFar(p)) continue; // yours: the boundary line shows it (and land further out has no tag yet)
+      if (l || landFar(p)) continue; // yours: the boundary line shows it (and land further out has no tag yet)
       const pts = [], at = (gx, gz) => pts.push(new THREE.Vector3(gx - HALF, sampleGrid(HT, gx, gz) * VEX + 0.3, gz - HALF));
       const ins = 0.6;
       for (let t = 0; t <= 1; t += 1 / 32) at(lerp(p.i0 + ins, p.i1 - ins, t), p.j0 + ins);
@@ -11236,8 +11212,8 @@ function updateLandMarks() {
       line.computeLineDistances(); line.renderOrder = 15;
       landGroup.add(line);
       const el = document.createElement('button');
-      el.className = 'mapchip land' + (l ? ' pend' : '') + (landSel === p.id ? ' sel' : '') + (!l && !landReachable(p) ? ' off' : '');
-      el.innerHTML = `<span>${l ? `Permits ${l.wait}d` : p.lease ? `${shortMoney(leaseOf(landPrice(p)))}/day` : landReachable(p) ? shortMoney(landPrice(p)) : 'Corner'}</span>`;
+      el.className = 'mapchip land' + (landSel === p.id ? ' sel' : '') + (!l && !landReachable(p) ? ' off' : '');
+      el.innerHTML = `<span>${p.lease ? `${shortMoney(leaseOf(landPrice(p)))}/day` : landReachable(p) ? shortMoney(landPrice(p)) : 'Corner'}</span>`;
       el.title = `${p.name} · ${LAND_KIND[parcelInfo(p).kind].label}`;
       el.onclick = () => { landSel = p.id; landMarksDirty = true; renderSheet(); if (isPhone()) setTimeout(() => fitLandView(p.id), 60); };
       landTagLayer.appendChild(el); landTagEls.set(p.id, { el, p });
@@ -28272,7 +28248,6 @@ function summerNext() {
   sum.wx = sum.next || summerWx(state.day);
   sum.next = sum.days[sum.k + 1] != null ? summerWx(sum.days[sum.k + 1]) : null;
   summerOffers();
-  landOvernight(false);
   coverOverdraft(); updateCash(false);
   if (!state.bankrupt) { if (selected && selected.kind === 'plan') select(null); executePlans(); }
   draft.dirty = !!draft.kind;
@@ -29430,7 +29405,6 @@ function newSeason() {
   const o = state.ops; if (o && o.springShut) { if (o.plans && o.plans.quiet) o.plans.quiet.hours = o.springShut; delete o.springShut; } // weekends only was for last spring
   state.wx = initWeather(state.day);
   state.seasonStats = newSeasonStats();
-  landOvernight(false, true);
   seedPreseasonSnow(); state.treeSnow = 0.4;
   for (const t of world.trails) t.machine = 0;
   refreshSnowState(todayWx());
@@ -35402,8 +35376,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
-  { v: '4.72.2', date: 'Dec 17, 2026', title: 'Land permits in summer', small: true, items: [
-    'Fixed: land bought or leased in summer stayed at “Permits in 3 days” all summer. Summer nights now move permits along like winter ones, and any deal still waiting when the summer ends comes through as the new season starts. Thanks for the report!',
+  { v: '4.73.0', date: 'Dec 17, 2026', title: 'Land is yours at once', sum: 'Land you buy or lease is yours to build on straight away: no more three-day wait for permits. Find it in Business › Land.', items: [
+    'No more waiting for permits: a parcel you buy or lease is yours to build on the moment the deal is done (overnight, as before).',
+    'Fixed: land bought in summer stayed at “Permits in 3 days” all summer. Thanks for the report!',
+    'Any deal still waiting for its permits goes through when you next load your resort. Changed your mind? Undo takes back a deal you’ve just made.',
   ] },
   { v: '4.72.1', date: 'Dec 17, 2026', title: 'Steadier on iPads, and safer saves', small: true, items: [
     'iPads and other tablets draw the game a little lighter, so Safari and the graphics chip are less likely to close or reset it in the middle of a day.',
@@ -36696,7 +36672,7 @@ const CHANGES = [
   ] },
   { v: '2.43', date: 'Oct 27, 2026', title: 'Buy more land', show: ['land', 'Open Land'], items: [
     'After your first week open, the land around your property comes up for sale: 24 parcels, priced by what they’re good for. Road frontage (shuttle stations, a transit center, a base village, and lifts seen from the highway), valley ground for a second base, or mountain for more terrain.',
-    'Buy a parcel outright, or lease it for a nightly rent that shows on your day report. Deals are done overnight and permits take three days. Each parcel you take on makes the next one 15% dearer.',
+    'Buy a parcel outright, or lease it for a nightly rent that shows on your day report. Deals are done overnight, and the land is yours to build on straight away. Each parcel you take on makes the next one 15% dearer.',
     'Find it under Business › Land (More › Land on phones). While it’s open, every parcel shows its price on the map.',
   ] },
   { v: '2.42', date: 'Oct 27, 2026', title: 'Plant trees, add benches and picnic tables', show: ['plop', 'Open Buildings'], items: [

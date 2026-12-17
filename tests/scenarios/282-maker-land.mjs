@@ -60,8 +60,7 @@ export default async function ({ browser, url }) {
   await a.ev(`landTake('${P(1, 0)}', 'buy')`);
   const p2 = await a.ev(`landPrice(PARCELS.find((p) => p.id === '${P(2, 0)}'))`);
   eq(p2 === Math.round(p1 * 1.075 / 10000) * 10000, true, `each square makes the next 7.5% dearer, to the nearest $10k (${p1} → ${p2})`);
-  // permits through: it's yours, and the one past it can be taken now
-  await a.ev(`(() => { for (let i = 0; i < 3; i++) landOvernight(); })()`);
+  // yours at once (no permit wait since 4.73), and the one past it can be taken now
   eq(await a.ev(`[inProperty(roadEnd().x + LSQ, roadEnd().z), landReachable(PARCELS.find((p) => p.id === '${P(2, 0)}')), ownedAcres()]`), [true, true, Math.round(4 * 256 * 0.0247)], 'bought: yours, and the next square along opens up');
   // saved and loaded: the land comes back
   await a.ev(`saveNow()`); await a.page.reload(); await a.reloaded();

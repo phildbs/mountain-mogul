@@ -1,5 +1,5 @@
 // Buying land: parcels round the property come up after the first week open. Buy or lease overnight,
-// permits take three days, then the parcel is yours to build on (and its trees are yours to clear).
+// and the parcel is yours to build on at once (and its trees are yours to clear; permits took three days until 4.73).
 // Leases are paid nightly and reported; a lease can be handed back while nothing stands on it.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
@@ -32,21 +32,18 @@ export default async function ({ browser, url }) {
   await g.ev(`(() => { landSel = 'S2'; renderSheet(); })()`); await g.wait(50);
   await g.click('#sheet [data-action=landBuy]'); await g.wait(100);
   eq(await g.ev(`state.cash`), cash0 - price, 'paid the price');
-  eq(await g.ev(`state.land`), [{ id: 'S2', own: 'buy', wait: 3, price, rent: 0 }], 'permits pending');
-  eq(await g.ev(`inProperty(${spot.x}, ${spot.z})`), false, 'not yours until the permits come through');
+  eq(await g.ev(`state.land`), [{ id: 'S2', own: 'buy', wait: 0, price, rent: 0 }], 'bought');
   const next = await g.ev(`landPrice(PARCELS.find((p) => p.id === 'S1'))`);
   eq(next, Math.round(price * 1.15 / 10000) * 10000, 'the next parcel costs 15% more');
 
   // lease another
   const lp = await g.ev(`landPrice(PARCELS.find((p) => p.id === 'W2'))`);
   await g.ev(`landTake('W2', 'lease')`);
-  eq(await g.ev(`state.land[1]`), { id: 'W2', own: 'lease', wait: 3, price: lp, rent: Math.round(lp * 0.0015 / 10) * 10 }, 'a lease: nothing up front');
+  eq(await g.ev(`state.land[1]`), { id: 'W2', own: 'lease', wait: 0, price: lp, rent: Math.round(lp * 0.0015 / 10) * 10 }, 'a lease: nothing up front');
   // a corner needs a neighbour first
   eq(await g.ev(`[landReachable(PARCELS.find((p) => p.id === 'NE')), landReachable(PARCELS.find((p) => p.id === 'SW'))]`), [false, false], 'corners wait for a neighbour');
 
-  // three nights: permits through
-  for (let i = 0; i < 3; i++) await g.ev(`nextDay()`);
-  eq(await g.ev(`state.land.map((l) => l.wait)`), [0, 0], 'permits approved');
+  // no waiting for permits: yours at once, before any night has passed
   eq(await g.ev(`[inProperty(${spot.x}, ${spot.z}), LAND.j1, ownedAcres() > 632]`), [true, 208, true], 'the land is yours, and the acres go up');
   eq(await g.ev(`landReachable(PARCELS.find((p) => p.id === 'SW'))`), false, 'SW still needs S0 or W4');
   eq(await g.ev(`(() => { const p = PARCELS.find((q) => q.id === 'S2'); let n = 0, on = 0; for (let k = 0; k < trees.n; k++) if (inRect(p, trees.x[k] + HALF, trees.z[k] + HALF)) { n++; on += trees.play[k]; } return n === on; })()`), true, 'its trees are yours to clear');
@@ -55,7 +52,7 @@ export default async function ({ browser, url }) {
 
   // the lease is paid nightly and shows on the report
   const rent = await g.ev(`state.land[1].rent`);
-  await g.ev(`nextDay()`);
+  await g.ev(`(() => { state.leaseAcc = 0; nextDay(); })()`);
   eq(await g.ev(`state.leaseAcc`), rent, 'a night of rent');
   await g.ev(`(() => { openDay(); })()`); await g.ev(SETUPS.finishDay);
   eq(await g.ev(`state.lastReport.exp.lease`), rent, 'reported as land lease');
@@ -72,15 +69,15 @@ export default async function ({ browser, url }) {
   await g.ev(`undoLast()`);
   eq(await g.ev(`[state.land.map((l) => l.id), Math.round(state.cash)]`), [['S2'], Math.round(c1)], 'undo calls it off');
 
-  // summer nights move permits along too (a feedback report, Dec 17: bought in summer, stuck at 3 days), rent-free as before
-  await g.ev(`(() => { state.day = 150; state.phase = 'season'; nextDay(); state.summer || (() => { throw new Error('no summer'); })(); })()`);
+  // in summer too (a feedback report, Dec 17: bought in summer, stuck at 3 days), and summer stays rent-free
+  await g.ev(`(() => { state.day = 150; state.phase = 'season'; nextDay(); if (!state.summer) throw new Error('no summer'); })()`);
   await g.ev(`(() => { landTake('S1', 'buy'); landTake('W2', 'lease'); })()`);
-  eq(await g.ev(`state.land.map((l) => l.wait)`), [0, 3, 3], 'deals done on a summer night');
-  const sc = await g.ev(`(() => { const c = state.cash, a = state.leaseAcc || 0; for (let i = 0; i < 3; i++) waitDay(); return [state.land.map((l) => l.wait), state.leaseAcc || 0, a, Math.round(c - state.cash) === Math.round(Math.round(dailyOverhead() * OFFSEASON_DAYS * OFFSEASON_RATE) / state.sum.days.length) * 3]; })()`);
-  eq([sc[0], sc[1] === sc[2], sc[3]], [[0, 0, 0], true, true], 'three summer nights: permits through, no rent, only the summer upkeep');
-  // a deal still waiting when the summer ends comes through with the new season
-  await g.ev(`(() => { state.cash = 5e6; landTake('W1', 'lease'); waitDay(); summerEnd(); $('report').hidden = true; })()`);
-  eq(await g.ev(`[state.summer, state.land.find((l) => l.id === 'W1').wait]`), [false, 0], 'and the next season finishes the rest');
+  const sx = await g.ev(`(() => { const p = PARCELS.find((q) => q.id === 'S1'); return inProperty((p.i0 + p.i1) / 2 - HALF, (p.j0 + p.j1) / 2 - HALF); })()`);
+  eq([await g.ev(`state.land.map((l) => l.wait)`), sx], [[0, 0, 0], true], 'a summer deal is yours at once');
+  const sc = await g.ev(`(() => { const c = state.cash, a = state.leaseAcc || 0; waitDay(); return [state.leaseAcc || 0, a, Math.round(c - state.cash) === Math.round(Math.round(dailyOverhead() * OFFSEASON_DAYS * OFFSEASON_RATE) / state.sum.days.length)]; })()`);
+  eq([sc[0] === sc[1], sc[2]], [true, true], 'a summer night: no rent, only the summer upkeep');
+  // a deal saved with permits pending (before 4.73) goes through on load
+  eq(await g.ev(`(() => { const sv = JSON.parse(JSON.stringify(saveData(false))); sv.clock.land.find((l) => l.id === 'S1').wait = 2; applySave(sv); const p = PARCELS.find((q) => q.id === 'S1'); return [state.land.every((l) => !l.wait), inProperty((p.i0 + p.i1) / 2 - HALF, (p.j0 + p.j1) / 2 - HALF)]; })()`), [true, true], 'an old pending deal goes through on load');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
 

@@ -35,7 +35,6 @@ export default async function ({ browser, url }) {
   const [sa, sb] = await a.ev(`[Math.floor(HALF / LSQ), PLAY0 / LSQ - 1]`), sq = `Q${sa}_${sb}`;
   eq(await a.ev(`!landFar(PARCELS.find((p) => p.id === '${sq}'))`), true, 'the square just north of the start can be taken');
   await a.ev(`landTake('${sq}', 'buy')`);
-  await a.ev(`(() => { for (let i = 0; i < 3; i++) landOvernight(); })()`);
   const top = await a.ev(`({ x: ${sa} * LSQ + 8 - HALF, z: ${sb} * LSQ + 8 - HALF })`);
   eq(await a.ev(`inProperty(${top.x}, ${top.z})`), true, 'bought: it’s yours');
   const lift = await a.ev(`(() => { const t = { x: ${top.x}, z: ${top.z} }, b = { x: t.x, z: PLAY0 + 60 - HALF }; const i = evalLift(b, t, 'double'); return i.problems.filter((p) => /property/.test(p)); })()`);
