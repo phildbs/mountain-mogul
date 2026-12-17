@@ -237,6 +237,7 @@ function protoFountain(tier, b) {
 // fairy lights along the frame, after Phil's photo (Dec 17). Lit warm after dusk. Stays up all year.
 const DOME_COVER = new THREE.MeshLambertMaterial({ color: 0xf4f8fb, emissive: 0x20262c, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
 DOME_COVER.userData.noShadow = true;
+const DOOR_FLAP = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x30363c, transparent: true, opacity: 0.7, side: THREE.DoubleSide });
 function protoDome(tier, b) {
   const k = new Kit(), R = 0.72, frame = BM.white, skirt = 0.07;
   // rings of joints, each offset half a step from the one below, so the struts make triangles
@@ -248,7 +249,15 @@ function protoDome(tier, b) {
   r2.forEach((p, j) => { strut(p, r1[(2 * j + 9) % 10]); strut(p, r1[2 * j]); strut(p, top); });
   k.add(new THREE.SphereGeometry(R * 1.005, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2), DOME_COVER, 0, skirt, 0);
   k.add(new THREE.CylinderGeometry(R, R, skirt, 24, 1, true), frame, 0, skirt / 2, 0); // the white skirt round the bottom
-  for (const s of [-1, 1]) strut([s * 0.14, 0, R * 0.99], [s * 0.14, skirt + 0.42, R * 0.82]); // the door's zips
+  // the door: an upright white frame just in front of the dome, tied back to it at the top, with a frosted zip-up flap
+  const dz = R + 0.04, dw = 0.36, dh = 0.52;
+  for (const s of [-1, 1]) { k.add(bx(0.04, dh, 0.04), frame, s * dw / 2, dh / 2, dz); strut([s * dw / 2, dh, dz], [s * dw / 2 * 0.8, dh + 0.02, R * 0.72]); }
+  k.add(bx(dw + 0.04, 0.05, 0.05), frame, 0, dh + 0.01, dz);
+  k.add(bx(dw + 0.12, 0.012, 0.16), accentMat(0x4a5566), 0, 0.006, dz + 0.1); // a mat at the door
+  k.add(new THREE.PlaneGeometry(dw - 0.04, dh - 0.02), DOOR_FLAP, 0, dh / 2, dz);
+  for (const s of [-1, 1]) k.add(bx(0.008, dh - 0.12, 0.006), BM.dark, s * 0.11, (dh - 0.1) / 2, dz + 0.012); // the zip, an upside-down U
+  k.add(bx(0.23, 0.008, 0.006), BM.dark, 0, dh - 0.1, dz + 0.012);
+  k.add(bx(0.02, 0.04, 0.01), accentMat(0xd94f2a), 0.11, 0.2, dz + 0.018); // its pull tab
   // a picnic table inside, with its seats, and a lantern on it
   const t = modelPicnic();
   for (const [g, m] of t.parts) k.parts.push([g, m]);
@@ -302,7 +311,7 @@ const PROTOS = {
   fountain: { name: 'Fountain', status: 'idea', w: 2.0, d: 2.0, model: protoFountain,
     note: 'Frozen over with icicles in winter, running in summer. Try the Summer button.' },
   dome: { name: 'Warming hut', status: 'idea', w: 1.6, d: 1.6, model: protoDome,
-    note: 'A clear dome with a picnic table and fairy lights inside, from Phil’s photo. Seats six. Later it could warm guests up like a fire pit, and stay up in summer.' },
+    note: 'A clear dome with a zip-up door, a picnic table and fairy lights inside, from Phil’s photo. Seats six. Later it could warm guests up like a fire pit, and stay up in summer.' },
   statue: { name: 'Skier statue', status: 'idea', w: 0.8, d: 0.8, hues: STATUE_FINISH.map((s) => s.label), model: protoStatue,
     note: 'A racer in a tuck on a stone plinth, for the village square.' },
 };
