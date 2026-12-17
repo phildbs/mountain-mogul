@@ -71,6 +71,16 @@ export default async function ({ browser, url }) {
   await g.ev(`landTake('S1', 'buy')`);
   await g.ev(`undoLast()`);
   eq(await g.ev(`[state.land.map((l) => l.id), Math.round(state.cash)]`), [['S2'], Math.round(c1)], 'undo calls it off');
+
+  // summer nights move permits along too (a feedback report, Dec 17: bought in summer, stuck at 3 days), rent-free as before
+  await g.ev(`(() => { state.day = 150; state.phase = 'season'; nextDay(); state.summer || (() => { throw new Error('no summer'); })(); })()`);
+  await g.ev(`(() => { landTake('S1', 'buy'); landTake('W2', 'lease'); })()`);
+  eq(await g.ev(`state.land.map((l) => l.wait)`), [0, 3, 3], 'deals done on a summer night');
+  const sc = await g.ev(`(() => { const c = state.cash, a = state.leaseAcc || 0; for (let i = 0; i < 3; i++) waitDay(); return [state.land.map((l) => l.wait), state.leaseAcc || 0, a, Math.round(c - state.cash) === Math.round(Math.round(dailyOverhead() * OFFSEASON_DAYS * OFFSEASON_RATE) / state.sum.days.length) * 3]; })()`);
+  eq([sc[0], sc[1] === sc[2], sc[3]], [[0, 0, 0], true, true], 'three summer nights: permits through, no rent, only the summer upkeep');
+  // a deal still waiting when the summer ends comes through with the new season
+  await g.ev(`(() => { state.cash = 5e6; landTake('W1', 'lease'); waitDay(); summerEnd(); $('report').hidden = true; })()`);
+  eq(await g.ev(`[state.summer, state.land.find((l) => l.id === 'W1').wait]`), [false, 0], 'and the next season finishes the rest');
   eq(g.errors, [], 'no page errors');
   await g.page.close();
 
