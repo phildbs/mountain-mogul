@@ -61,6 +61,18 @@ export default async function ({ browser, url }) {
   eq(await viewer.evaluate(() => window.viewer.rows), 12, 'viewer shows three lodge sizes in four themes');
   eq(await viewer.locator('#themes button').count(), 4, 'viewer offers every theme');
   await viewer.click('#eve'); await viewer.selectOption('#pick', 'all');
+  await viewer.selectOption('#pick', 'decor');
+  eq(await viewer.evaluate(() => document.querySelectorAll('.tag:not(.miss)').length >= 8), true, 'viewer shows the decor (chains and the trail map only in the game)');
+  // prototypes (prototypes.js, on the prototypes branch only): every one builds, in winter and summer
+  if (await viewer.evaluate(() => !!document.querySelector('#pick option[value=protos]'))) {
+    await viewer.selectOption('#pick', 'protos');
+    const n = await viewer.evaluate(() => document.querySelectorAll('#pick option[value^="p:"]').length);
+    eq(await viewer.evaluate(() => document.querySelectorAll('.tag.miss').length), 0, 'every prototype builds');
+    assert(await viewer.evaluate(() => window.viewer.rows) >= n * 2, 'each prototype stands beside a guest');
+    await viewer.click('#sum'); for (const h of ['2', '0']) await viewer.click(`#hues button[data-h="${h}"]`);
+    await viewer.selectOption('#pick', 'p:gate'); await viewer.fill('#rname', 'Juniper Peak');
+    assert((await viewer.evaluate(() => location.href)).includes('name=Juniper'), 'the resort name is kept in the link');
+  }
   eq(viewerErrors, [], 'viewer has no page errors');
   await viewer.close();
 }

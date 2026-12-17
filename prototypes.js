@@ -1,0 +1,313 @@
+/* Prototype buildings and decor: models only, held back for a later release.
+   The game never loads this file. building-preview.html runs it inside the same scope as the game's models
+   (Kit, bx, BM, accentMat and THREE are all there), so a prototype looks exactly as it would in the game.
+   To ship one: copy its model into index.html, give it a BTYPES entry, a BICON, a place in BGROUPS and a
+   CHANGES line, then take it out of here.
+
+   Each prototype: name, status ('idea', 'looks right' or 'ready to ship'), note (what it is and what's still open),
+   w and d (its footprint, as in BTYPES), tiers (shapes, one row each in the viewer), hues (colour choices, saved
+   as B.hue like string lights and fences) and model(tier, b), where b = { hue, summer, name }.
+
+   Status, Dec 17, 2026 (Phil picked these six from the brainstorm):
+   gate       Entrance arch     idea   the resort's own name on it, from the "More decorations" thread
+   flags      Flags and banners idea   flag row or banner poles, three colour sets
+   snowman    Snowman           idea   melts to a puddle in summer
+   icesculpt  Ice sculpture     idea   snowflake or bear, lit from below after dark; melts in summer
+   fountain   Fountain          idea   frozen with icicles in winter, running in summer
+   igloo      Igloo             idea   could later seat a few guests like a fire pit; melts in summer
+   statue     Skier statue      idea   bronze, stone or gold */
+
+// Materials only prototypes use. Flags and banners are thin, so both sides draw.
+const PROTO_ICE = new THREE.MeshLambertMaterial({ color: 0xcfeeff, emissive: 0x1d3a52, transparent: true, opacity: 0.78 });
+const PROTO_WATER = new THREE.MeshLambertMaterial({ color: 0x6fb6e0, emissive: 0x16344a, transparent: true, opacity: 0.62 });
+PROTO_WATER.userData.noShadow = true;
+const PROTO_UPLIGHT = new THREE.MeshBasicMaterial({ color: 0x9fd8ff });
+const PROTO_PUDDLE = new THREE.MeshLambertMaterial({ color: 0x9cc4dc, transparent: true, opacity: 0.7 });
+PROTO_PUDDLE.userData.noShadow = true;
+const PROTO_SNOW = BM.snow, PROTO_COAL = accentMat(0x1f2226), PROTO_CARROT = accentMat(0xf07c1e);
+const protoCloth = new Map();
+function protoClothMat(c) {
+  if (!protoCloth.has(c)) protoCloth.set(c, new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide }));
+  return protoCloth.get(c);
+}
+
+// A box from one point to another (limbs, poles, branches), so a pose is written as joints.
+const _pa = new THREE.Vector3(), _pb = new THREE.Vector3(), _pq = new THREE.Quaternion(), _pe = new THREE.Euler(), _up = new THREE.Vector3(0, 1, 0);
+function protoLimb(k, mat, a, b, t) {
+  _pa.set(...a); _pb.set(...b);
+  const L = _pa.distanceTo(_pb), dir = _pb.clone().sub(_pa).normalize();
+  _pe.setFromQuaternion(_pq.setFromUnitVectors(_up, dir));
+  k.add(bx(t, L, t), mat, (_pa.x + _pb.x) / 2, (_pa.y + _pb.y) / 2, (_pa.z + _pb.z) / 2, _pe.x, _pe.y, _pe.z);
+}
+// Meltwater for winter-only pieces in summer: a flat puddle, with what was left behind.
+function protoPuddle(k, r) {
+  k.add(new THREE.CylinderGeometry(r, r * 1.05, 0.01, 20), PROTO_PUDDLE, 0, 0.006, 0);
+}
+
+// The resort's name, painted on a long board. Redrawn once the display font has loaded, as the game's signs are.
+const PROTO_SIGNS = new Map();
+const GATE_STYLES = [
+  { label: 'Timber', bg: '#4a2f1d', ink: '#f4e6c8', edge: 'rgba(244,230,200,0.55)' },
+  { label: 'Resort red', bg: '#b8362a', ink: '#ffffff', edge: 'rgba(255,255,255,0.8)' },
+  { label: 'Pine green', bg: '#24563c', ink: '#ffffff', edge: 'rgba(255,255,255,0.8)' },
+];
+function drawGateSign(c, text, st) {
+  const g = c.getContext('2d');
+  g.fillStyle = st.bg; g.fillRect(0, 0, c.width, c.height);
+  g.strokeStyle = st.edge; g.lineWidth = 8; g.strokeRect(14, 14, c.width - 28, c.height - 28);
+  g.fillStyle = st.ink; g.textAlign = 'center'; g.textBaseline = 'middle';
+  let size = 110;
+  do { g.font = `800 ${size}px "Big Shoulders Display", "Arial Narrow", Arial, sans-serif`; size -= 3; } while (g.measureText(text).width > c.width - 90 && size > 30);
+  g.fillText(text, c.width / 2, c.height / 2 + 5);
+}
+function gateSignMat(text, hue) {
+  const st = GATE_STYLES[hue] || GATE_STYLES[0], key = text + '|' + st.label;
+  if (!PROTO_SIGNS.has(key)) {
+    const c = document.createElement('canvas'); c.width = 1024; c.height = 150;
+    drawGateSign(c, text, st);
+    const tex = new THREE.CanvasTexture(c); tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    PROTO_SIGNS.set(key, { c, tex, text, st, mat: new THREE.MeshBasicMaterial({ map: tex }) });
+  }
+  return PROTO_SIGNS.get(key).mat;
+}
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => {
+  for (const s of PROTO_SIGNS.values()) { drawGateSign(s.c, s.text, s.st); s.tex.needsUpdate = true; }
+});
+
+// 1. Entrance arch: stone pillars, a log beam with a little snowy roof, and the resort's name hung beneath.
+function protoGate(tier, b) {
+  const k = new Kit(), name = ((b && b.name) || 'Mountain Mogul').toUpperCase(), hue = (b && b.hue) || 0;
+  for (const s of [-1, 1]) {
+    k.add(bx(0.38, 1.5, 0.38), BM.stone, s * 1.85, 0.75, 0);
+    k.add(bx(0.46, 0.08, 0.46), BM.dark, s * 1.85, 1.54, 0);
+    k.add(bx(0.4, 0.05, 0.4), PROTO_SNOW, s * 1.85, 1.6, 0);
+    k.add(bx(0.12, 0.16, 0.12), BM.glow, s * 1.85, 1.28, 0.22); // lanterns on the front of each pillar
+    k.add(bx(0.16, 0.03, 0.16), BM.dark, s * 1.85, 1.37, 0.22);
+  }
+  k.add(new THREE.CylinderGeometry(0.1, 0.1, 4.3, 8), BM.log, 0, 1.68, 0, 0, 0, Math.PI / 2);
+  for (const s of [-1, 1]) { // the little roof over the beam
+    k.add(bx(4.5, 0.05, 0.42), BM.roof, 0, 1.86, s * 0.17, s * 0.55);
+    k.add(bx(4.4, 0.05, 0.34), PROTO_SNOW, 0, 1.9, s * 0.16, s * 0.55);
+  }
+  for (const x of [-1.1, 1.1]) k.add(bx(0.03, 0.22, 0.03), BM.dark, x, 1.5, 0); // chains for the sign
+  k.add(bx(2.9, 0.42, 0.07), BM.wood, 0, 1.2, 0);
+  for (const r of [0, Math.PI]) k.add(new THREE.PlaneGeometry(2.8, 0.36).rotateY(r), gateSignMat(name, hue), 0, 1.2, r ? -0.037 : 0.037);
+  return k;
+}
+
+// 2. Flags and banners. Flags ripple a little so they don't read as boards.
+const FLAG_SETS = [
+  { label: 'Resort colours', cols: [0xd94f2a, 0xf2f2f2, 0x2a6fd9] },
+  { label: 'Alpine', cols: [0xd42a2a, 0xf2f2f2, 0xd42a2a] },
+  { label: 'Bright', cols: [0xf2c230, 0x2f9e6a, 0x8a4fd1] },
+];
+function flagGeo(w, h, ripple) {
+  const g = new THREE.PlaneGeometry(w, h, 10, 1), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const u = (p.getX(i) + w / 2) / w; p.setZ(i, Math.sin(u * Math.PI * 1.6) * ripple * u); }
+  g.translate(w / 2, 0, 0); g.computeVertexNormals();
+  return g;
+}
+function protoFlags(tier, b) {
+  const k = new Kit(), cols = (FLAG_SETS[(b && b.hue) || 0] || FLAG_SETS[0]).cols;
+  if (tier === 1) { // banner poles: two posts with tall banners on arms, like a village street
+    for (let i = 0; i < 2; i++) {
+      const x = i ? 0.7 : -0.7, c = cols[i ? 2 : 0];
+      k.add(new THREE.CylinderGeometry(0.035, 0.05, 1.9, 6), BM.dark, x, 0.95, 0);
+      k.add(new THREE.SphereGeometry(0.05, 8, 6), BM.dark, x, 1.92, 0);
+      for (const y of [1.78, 1.02]) k.add(bx(0.38, 0.025, 0.025), BM.dark, x + 0.19, y, 0);
+      k.add(flagGeo(0.32, 0.76, 0.02), protoClothMat(c), x + 0.04, 1.4, 0, 0, 0, 0);
+      k.add(bx(0.32, 0.12, 0.012), protoClothMat(cols[1]), x + 0.2, 1.68, 0.005); // a white band at the top
+    }
+    return k;
+  }
+  // a row of three flagpoles on a low stone base
+  k.add(bx(1.7, 0.1, 0.34), BM.stone, 0, 0.05, 0);
+  cols.forEach((c, i) => {
+    const x = (i - 1) * 0.6, h = i === 1 ? 2.2 : 1.95;
+    k.add(new THREE.CylinderGeometry(0.022, 0.03, h, 6), BM.steel, x, 0.1 + h / 2, 0);
+    k.add(new THREE.SphereGeometry(0.04, 8, 6), accentMat(0xd8b24a), x, 0.12 + h, 0);
+    k.add(flagGeo(0.56, 0.36, 0.05), protoClothMat(c), x + 0.02, h - 0.12, 0);
+  });
+  return k;
+}
+
+// 3. Snowman: three balls, a hat, a scarf in the picked colour. In summer, a puddle with the hat and carrot in it.
+const SCARVES = [{ label: 'Red scarf', c: 0xd94f2a }, { label: 'Blue scarf', c: 0x2a6fd9 }, { label: 'Green scarf', c: 0x2f9e6a }];
+function protoSnowman(tier, b) {
+  const k = new Kit(), scarf = accentMat((SCARVES[(b && b.hue) || 0] || SCARVES[0]).c);
+  if (b && b.summer) {
+    protoPuddle(k, 0.42);
+    k.add(new THREE.CylinderGeometry(0.1, 0.1, 0.14, 12), PROTO_COAL, 0.12, 0.05, 0.05, 1.3, 0, 0.3); // the hat, tipped over
+    k.add(new THREE.ConeGeometry(0.025, 0.12, 8), PROTO_CARROT, -0.15, 0.02, 0.08, 0, 0, Math.PI / 2);
+    k.add(bx(0.38, 0.015, 0.06), scarf, -0.05, 0.015, -0.15, 0, 0.4, 0);
+    for (const [x, z] of [[0.02, 0.2], [-0.1, -0.02], [0.2, -0.12]]) k.add(new THREE.SphereGeometry(0.018, 6, 4), PROTO_COAL, x, 0.015, z);
+    return k;
+  }
+  const balls = [[0.26, 0.24], [0.19, 0.62], [0.14, 0.9]]; // radius, centre height
+  for (const [r, y] of balls) k.add(new THREE.SphereGeometry(r, 16, 12), PROTO_SNOW, 0, y, 0);
+  k.add(new THREE.CylinderGeometry(0.15, 0.15, 0.02, 16), PROTO_COAL, 0, 1.02, 0); // the hat
+  k.add(new THREE.CylinderGeometry(0.1, 0.1, 0.17, 16), PROTO_COAL, 0, 1.11, 0);
+  k.add(new THREE.CylinderGeometry(0.102, 0.102, 0.035, 16), scarf, 0, 1.05, 0);
+  k.add(new THREE.ConeGeometry(0.028, 0.16, 8), PROTO_CARROT, 0, 0.9, 0.2, Math.PI / 2, 0, 0);
+  for (const s of [-1, 1]) k.add(new THREE.SphereGeometry(0.018, 6, 4), PROTO_COAL, s * 0.05, 0.95, 0.125);
+  for (let i = 0; i < 5; i++) { const a = (i - 2) * 0.28; k.add(new THREE.SphereGeometry(0.014, 6, 4), PROTO_COAL, Math.sin(a) * 0.11, 0.84 - Math.cos(a) * 0.02 + Math.abs(i - 2) * 0.012, 0.09 + Math.cos(a) * 0.03); } // a smile
+  for (const y of [0.55, 0.66, 0.36]) k.add(new THREE.SphereGeometry(0.022, 6, 4), PROTO_COAL, 0, y, (y > 0.5 ? 0.19 : 0.25) - (y === 0.66 ? 0.01 : 0));
+  k.add(new THREE.TorusGeometry(0.13, 0.035, 6, 16), scarf, 0, 0.77, 0, Math.PI / 2, 0, 0); // the scarf, with a tail
+  k.add(bx(0.07, 0.22, 0.025), scarf, 0.07, 0.66, 0.15, 0.2, 0, 0.15);
+  for (const s of [-1, 1]) { // stick arms with a twig each
+    protoLimb(k, BM.dark, [s * 0.17, 0.66, 0], [s * 0.46, 0.84, 0.02], 0.022);
+    protoLimb(k, BM.dark, [s * 0.38, 0.79, 0.01], [s * 0.42, 0.9, 0.04], 0.016);
+  }
+  return k;
+}
+
+// 4. Ice sculpture on a plinth of ice blocks, lit from below. Blue light all day reads as glass; it shows best at dusk.
+function protoIce(tier, b) {
+  const k = new Kit();
+  if (b && b.summer) { protoPuddle(k, 0.6); k.add(bx(0.3, 0.06, 0.24), PROTO_ICE, 0.1, 0.03, -0.05, 0, 0.3, 0); return k; }
+  for (let i = 0; i < 4; i++) k.add(bx(0.38, 0.26, 0.38), PROTO_ICE, (i % 2 - 0.5) * 0.4, 0.13, (Math.floor(i / 2) - 0.5) * 0.4);
+  for (const [x, z] of [[-0.5, 0.5], [0.5, 0.5], [-0.5, -0.5], [0.5, -0.5]]) k.add(bx(0.07, 0.03, 0.07), PROTO_UPLIGHT, x, 0.015, z);
+  const y = 0.26;
+  if (tier === 1) { // a bear sitting up
+    k.add(new THREE.SphereGeometry(0.3, 14, 10).scale(1, 1.15, 0.9), PROTO_ICE, 0, y + 0.32, 0);
+    k.add(new THREE.SphereGeometry(0.19, 14, 10), PROTO_ICE, 0, y + 0.78, 0.04);
+    k.add(new THREE.SphereGeometry(0.09, 10, 8).scale(1, 0.8, 1.2), PROTO_ICE, 0, y + 0.74, 0.21);
+    for (const s of [-1, 1]) {
+      k.add(new THREE.SphereGeometry(0.065, 8, 6), PROTO_ICE, s * 0.13, y + 0.94, 0.02);
+      k.add(new THREE.SphereGeometry(0.1, 10, 8).scale(0.9, 1.4, 0.9), PROTO_ICE, s * 0.22, y + 0.38, 0.18); // front paws
+      k.add(new THREE.SphereGeometry(0.12, 10, 8).scale(1, 0.7, 1.3), PROTO_ICE, s * 0.17, y + 0.08, 0.2); // feet
+    }
+    return k;
+  }
+  // a big six-pointed snowflake standing up, facing the front
+  k.push(0, y + 0.72, 0);
+  k.add(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 6).rotateX(Math.PI / 2), PROTO_ICE);
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3, c = Math.cos(a), s = Math.sin(a);
+    protoLimb(k, PROTO_ICE, [0, 0, 0], [s * 0.62, c * 0.62, 0], 0.07);
+    for (const [r, l] of [[0.3, 0.17], [0.47, 0.12]]) for (const t of [-1, 1]) {
+      const b2 = a + t * 0.8;
+      protoLimb(k, PROTO_ICE, [s * r, c * r, 0], [s * r + Math.sin(b2) * l, c * r + Math.cos(b2) * l, 0], 0.05);
+    }
+  }
+  k.pop();
+  k.add(bx(0.12, 0.12, 0.1), PROTO_ICE, 0, y + 0.06, 0); // its stand
+  return k;
+}
+
+// 5. Fountain: a round stone basin with a bowl on a column. Winter: frozen over, icicles, snow on the rims.
+// Summer: water in the basin and a sheet falling from the bowl, with a jet on top.
+function protoFountain(tier, b) {
+  const k = new Kit(), summer = b && b.summer;
+  k.add(new THREE.CylinderGeometry(0.95, 1.0, 0.3, 24, 1, true), BM.stone, 0, 0.15, 0);
+  k.add(new THREE.CylinderGeometry(0.85, 0.85, 0.3, 24, 1, true), BM.stone, 0, 0.15, 0);
+  k.add(new THREE.RingGeometry(0.85, 0.97, 24).rotateX(-Math.PI / 2), BM.stone, 0, 0.3, 0);
+  k.add(new THREE.CylinderGeometry(0.86, 0.86, 0.02, 24), summer ? PROTO_WATER : PROTO_ICE, 0, summer ? 0.24 : 0.22, 0);
+  k.add(new THREE.CylinderGeometry(0.12, 0.16, 0.75, 10), BM.stone, 0, 0.5, 0);
+  k.add(new THREE.CylinderGeometry(0.42, 0.14, 0.16, 18), BM.stone, 0, 0.92, 0); // the bowl
+  k.add(new THREE.CylinderGeometry(0.06, 0.09, 0.22, 8), BM.stone, 0, 1.08, 0);
+  k.add(new THREE.SphereGeometry(0.08, 10, 8), BM.stone, 0, 1.22, 0);
+  if (summer) { // a jet that falls back into the bowl, and streams spilling from the bowl into the basin
+    k.add(new THREE.CylinderGeometry(0.4, 0.4, 0.02, 18), PROTO_WATER, 0, 0.99, 0);
+    k.add(new THREE.CylinderGeometry(0.018, 0.025, 0.3, 6), PROTO_WATER, 0, 1.42, 0);
+    const arc = (a, r0, y0, r1, y1, up, t) => new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(Math.sin(a) * r0, y0, Math.cos(a) * r0), new THREE.Vector3(Math.sin(a) * (r0 + r1) * 0.55, Math.max(y0, y1) + up, Math.cos(a) * (r0 + r1) * 0.55),
+      new THREE.Vector3(Math.sin(a) * r1, y1, Math.cos(a) * r1)), 8, t, 5);
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * Math.PI * 2;
+      k.add(arc(a, 0.02, 1.56, 0.3, 1.0, 0.1, 0.014), PROTO_WATER); // the jet's crown
+      k.add(arc(a + 0.39, 0.42, 0.98, 0.66, 0.25, 0.04, 0.03), PROTO_WATER); // spilling over the bowl
+    }
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2 + 0.39; k.add(new THREE.TorusGeometry(0.05, 0.012, 4, 10), PROTO_WATER, Math.sin(a) * 0.66, 0.25, Math.cos(a) * 0.66, Math.PI / 2, 0, 0); } // ripples
+    return k;
+  }
+  k.add(new THREE.CylinderGeometry(0.4, 0.4, 0.06, 18), PROTO_SNOW, 0, 1.02, 0);
+  k.add(new THREE.SphereGeometry(0.1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), PROTO_SNOW, 0, 1.28, 0);
+  k.add(new THREE.RingGeometry(0.86, 0.96, 24).rotateX(-Math.PI / 2), PROTO_SNOW, 0, 0.31, 0);
+  for (let i = 0; i < 18; i++) { // icicles hanging from the bowl's rim, longer and shorter
+    const a = i / 18 * Math.PI * 2, l = 0.1 + ((i * 7) % 5) * 0.045;
+    k.add(new THREE.ConeGeometry(0.025, l, 5).rotateX(Math.PI), PROTO_ICE, Math.sin(a) * 0.4, 0.84 - l / 2, Math.cos(a) * 0.4);
+  }
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + 0.3; k.add(new THREE.SphereGeometry(0.14, 8, 6).scale(1.4, 0.4, 1), PROTO_SNOW, Math.sin(a) * 0.55, 0.24, Math.cos(a) * 0.55, 0, a, 0); }
+  return k;
+}
+
+// 6. Igloo: a dome of snow blocks with an entrance tunnel at the front and a warm glow inside.
+function protoIgloo(tier, b) {
+  const k = new Kit();
+  if (b && b.summer) { protoPuddle(k, 0.8); for (let i = 0; i < 4; i++) k.add(bx(0.18, 0.06, 0.12), PROTO_SNOW, Math.sin(i * 1.7) * 0.4, 0.03, Math.cos(i * 1.7) * 0.4, 0, i, 0); return k; }
+  const R = 0.72, rows = 6;
+  for (let r = 0; r < rows; r++) {
+    const e = (r + 0.5) / rows * (Math.PI / 2) * 0.92, ring = Math.cos(e) * R, n = Math.max(5, Math.round(ring * 2 * Math.PI / 0.26));
+    for (let i = 0; i < n; i++) {
+      const a = (i + (r % 2) * 0.5) / n * Math.PI * 2;
+      if (r < 2 && Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < 0.32) continue; // the doorway
+      k.push(Math.sin(a) * ring, Math.sin(e) * R, Math.cos(a) * ring, a);
+      k.add(bx(ring * 2 * Math.PI / n - 0.015, R * Math.PI / 2 / rows - 0.015, 0.14), PROTO_SNOW, 0, 0, 0, -e);
+      k.pop();
+    }
+  }
+  k.add(new THREE.CylinderGeometry(0.12, 0.12, 0.06, 10), PROTO_SNOW, 0, R + 0.01, 0);
+  k.add(new THREE.SphereGeometry(R - 0.08, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), BM.dark, 0, 0, 0); // the inside, dark
+  for (let r = 0; r < 3; r++) for (let i = 0; i < 5; i++) { // the tunnel: half-rings of blocks, close together
+    const a = (i + 0.5) / 5 * Math.PI, z = 0.68 + r * 0.17;
+    k.add(bx(0.17, 0.12, 0.16), PROTO_SNOW, Math.cos(a) * 0.3, Math.sin(a) * 0.3, z, 0, 0, a - Math.PI / 2);
+  }
+  k.add(new THREE.CircleGeometry(0.25, 12, 0, Math.PI), BM.glow, 0, 0, 0.95); // lit inside: dim glass by day, warm after dusk, like the game's windows
+  return k;
+}
+
+// 7. Skier statue: a racer in a tuck on a stone plinth with a plaque.
+const STATUE_FINISH = [{ label: 'Bronze', c: 0x8a6a3e }, { label: 'Weathered copper', c: 0x5f8f7c }, { label: 'Gold', c: 0xd8b24a }];
+function protoStatue(tier, b) {
+  const k = new Kit(), m = accentMat((STATUE_FINISH[(b && b.hue) || 0] || STATUE_FINISH[0]).c);
+  k.add(bx(0.8, 0.1, 0.8), BM.stone, 0, 0.05, 0);
+  k.add(bx(0.62, 0.36, 0.62), BM.stone, 0, 0.28, 0);
+  k.add(bx(0.7, 0.06, 0.7), BM.stone, 0, 0.49, 0);
+  k.add(bx(0.32, 0.12, 0.01), accentMat(0xc7a24a), 0, 0.29, 0.315); // plaque
+  k.push(0, 0.52, -0.05);
+  const S = 2.0, P = (x, y, z) => [x * S, y * S, z * S]; // joints, written at a guest's size and scaled up
+  for (const s of [-1, 1]) {
+    k.add(bx(0.035 * S, 0.012 * S, 0.5 * S), m, s * 0.05 * S, 0.006 * S, 0.02 * S); // skis, tips turned up
+    k.add(bx(0.035 * S, 0.012 * S, 0.05 * S), m, s * 0.05 * S, 0.02 * S, 0.28 * S, -0.6);
+    k.add(bx(0.045 * S, 0.05 * S, 0.07 * S), m, s * 0.05 * S, 0.035 * S, 0.01 * S); // boots
+    protoLimb(k, m, P(s * 0.05, 0.05, 0.01), P(s * 0.055, 0.16, 0.09), 0.04 * S); // shins
+    protoLimb(k, m, P(s * 0.055, 0.16, 0.09), P(s * 0.045, 0.24, -0.02), 0.048 * S); // thighs
+    protoLimb(k, m, P(s * 0.08, 0.38, 0.08), P(s * 0.1, 0.29, 0.15), 0.032 * S); // upper arms
+    protoLimb(k, m, P(s * 0.1, 0.29, 0.15), P(s * 0.08, 0.27, 0.22), 0.03 * S); // forearms
+    protoLimb(k, m, P(s * 0.08, 0.27, 0.22), P(s * 0.14, 0.32, -0.14), 0.01 * S); // poles, tucked under the arms
+  }
+  protoLimb(k, m, P(0, 0.24, -0.03), P(0, 0.4, 0.09), 0.1 * S); // body, leaning into the tuck
+  k.add(new THREE.SphereGeometry(0.045 * S, 12, 10), m, ...P(0, 0.45, 0.13)); // helmet
+  k.pop();
+  return k;
+}
+
+const PROTOS = {
+  gate: { name: 'Entrance arch', status: 'idea', w: 4.4, d: 0.6, hues: GATE_STYLES.map((s) => s.label), model: protoGate,
+    note: 'Your resort’s name over the way in, from the “More decorations” thread. Type a name below to see it on the sign.' },
+  flags: { name: 'Flags and banners', status: 'idea', w: 1.8, d: 0.4, hues: FLAG_SETS.map((s) => s.label), model: protoFlags,
+    tiers: [{ label: 'Flag row', w: 1.8, d: 0.4 }, { label: 'Banner poles', w: 1.8, d: 0.4 }],
+    note: 'Three flagpoles for the base, or banner poles to line a street. Pick the colours on its card.' },
+  snowman: { name: 'Snowman', status: 'idea', w: 0.6, d: 0.6, hues: SCARVES.map((s) => s.label), model: protoSnowman,
+    note: 'Melts to a puddle (hat, carrot and scarf left behind) when summer comes.' },
+  icesculpt: { name: 'Ice sculpture', status: 'idea', w: 1.0, d: 1.0, model: protoIce,
+    tiers: [{ label: 'Snowflake', w: 1.0, d: 1.0 }, { label: 'Bear', w: 1.0, d: 1.0 }],
+    note: 'Clear ice on a plinth of blocks, lit blue from below. Best seen in the evening. Melts in summer.' },
+  fountain: { name: 'Fountain', status: 'idea', w: 2.0, d: 2.0, model: protoFountain,
+    note: 'Frozen over with icicles in winter, running in summer. Try the Summer button.' },
+  igloo: { name: 'Igloo', status: 'idea', w: 1.6, d: 2.0, model: protoIgloo,
+    note: 'Snow blocks with a lantern inside. Later it could seat a few guests, like a fire pit. Melts in summer.' },
+  statue: { name: 'Skier statue', status: 'idea', w: 0.8, d: 0.8, hues: STATUE_FINISH.map((s) => s.label), model: protoStatue,
+    note: 'A racer in a tuck on a stone plinth, for the village square.' },
+};
+
+// A guest beside each prototype, for scale (the game's guests are about this tall).
+function protoGuest() {
+  const k = new Kit(), coat = accentMat(0x2a6fd9);
+  for (const s of [-1, 1]) k.add(bx(0.05, 0.2, 0.06), BM.dark, s * 0.035, 0.1, 0);
+  k.add(bx(0.13, 0.16, 0.08), coat, 0, 0.28, 0);
+  k.add(new THREE.SphereGeometry(0.045, 10, 8), accentMat(0xe8c4a0), 0, 0.4, 0);
+  k.add(new THREE.SphereGeometry(0.047, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), accentMat(0xd94f2a), 0, 0.41, 0);
+  return k;
+}

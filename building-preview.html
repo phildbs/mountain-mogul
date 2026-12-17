@@ -24,16 +24,24 @@ select { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius
 .tag { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); background: #fffe; border-radius: 8px; padding: 3px 7px; font-size: 11px; font-weight: 600; white-space: nowrap; box-shadow: 0 1px 4px #0002; }
 .tag small { display: block; font-weight: 500; color: var(--ink-2); }
 .tag.miss { background: #fff9; color: var(--ink-2); font-style: italic; }
+input[type=text] { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+.proto { display: inline-block; background: #e8a33a; color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 10px; font-weight: 700; text-transform: uppercase; margin-left: 4px; }
 #err { position: absolute; bottom: 10px; left: 10px; right: 10px; background: #fee; color: #900; padding: 10px; border-radius: 10px; display: none; white-space: pre-wrap; }
 </style>
 </head><body>
 <div id="ui">
-  <div class="top"><h1>Building styles</h1><button id="fold" aria-label="Fold the panel">–</button></div>
+  <div class="top"><h1>Buildings and decor</h1><button id="fold" aria-label="Fold the panel">–</button></div>
   <div class="body">
     <div class="lbl">Building</div>
     <select id="pick"></select>
-    <div class="lbl">Themes side by side</div>
-    <div class="chips" id="themes"></div>
+    <div id="themed"><div class="lbl">Themes side by side</div>
+    <div class="chips" id="themes"></div></div>
+    <div id="pctl" hidden>
+      <div class="lbl">Season</div>
+      <div class="chips"><button id="win" aria-pressed="true">Winter</button><button id="sum" aria-pressed="false">Summer</button></div>
+      <div id="huebox"><div class="lbl">Colour</div><div class="chips" id="hues"></div></div>
+      <div id="namebox"><div class="lbl">Resort name</div><input type="text" id="rname" maxlength="28" value="Mountain Mogul"></div>
+    </div>
     <div class="lbl">Light</div>
     <div class="chips"><button id="day" aria-pressed="true">Day</button><button id="eve" aria-pressed="false">Evening</button></div>
     <p class="help" id="count"></p>
@@ -53,7 +61,8 @@ document.body.prepend(renderer.domElement);
 const $ = (id) => document.getElementById(id);
 const fail = (e) => { $('err').style.display = 'block'; $('err').textContent = 'Could not load the buildings: ' + (e && e.message || e); };
 
-fetch('index.html').then((r) => r.text()).then((src) => {
+// Prototypes (prototypes.js, only on the prototypes branch) run in the same scope, after the game's models.
+Promise.all([fetch('index.html').then((r) => r.text()), fetch('prototypes.js').then((r) => (r.ok ? r.text() : '')).catch(() => '')]).then(([src, protoSrc]) => {
   const a = src.indexOf('const BTYPES = {'), b0 = src.indexOf('function setBTheme('), b = src.indexOf('\n', b0);
   if (a < 0 || b0 < 0) throw new Error('index.html has changed shape: BTYPES or setBTheme is missing');
   const STEEL = new THREE.MeshLambertMaterial({ color: 0x6b7380 }); // as in index.html
@@ -67,7 +76,7 @@ fetch('index.html').then((r) => r.text()).then((src) => {
   };
   for (let tries = 0; ; tries++) {
     try {
-      const G = new Function('THREE', 'renderer', 'STEEL', 'DEV', 'SUMMER_ON', 'GROOM_ON', extra.join('') + src.slice(a, b) + "\nreturn { BTYPES, BGROUPS, MODELS, THEMES, BM, groomer: typeof modelGroomer === 'function' ? modelGroomer : null, porta: typeof modelPorta === 'function' ? modelPorta : null, garageLayout: typeof garageLayout === 'function' ? garageLayout : null };")(THREE, renderer, STEEL, false, true, true); // the viewer shows hidden buildings too (summer, the grooming fleet)
+      const G = new Function('THREE', 'renderer', 'STEEL', 'DEV', 'SUMMER_ON', 'GROOM_ON', extra.join('') + src.slice(a, b) + '\n' + protoSrc + "\nreturn { PROTOS: typeof PROTOS === 'object' ? PROTOS : null, protoGuest: typeof protoGuest === 'function' ? protoGuest : null, BTYPES, BGROUPS, MODELS, THEMES, BM, groomer: typeof modelGroomer === 'function' ? modelGroomer : null, porta: typeof modelPorta === 'function' ? modelPorta : null, garageLayout: typeof garageLayout === 'function' ? garageLayout : null };")(THREE, renderer, STEEL, false, true, true); // the viewer shows hidden buildings too (summer, the grooming fleet)
       return start(G);
     } catch (e) {
       const m = e instanceof ReferenceError && /^(\w+) is not defined/.exec(e.message), more = m && tries < 20 && grab(m[1]);
@@ -77,7 +86,7 @@ fetch('index.html').then((r) => r.text()).then((src) => {
   }
 }).catch(fail);
 
-function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout, porta }) {
+function start({ PROTOS, protoGuest, BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout, porta }) {
   // Event setups (4.36): temporary pieces rented for an event day. They look the same in every theme, so they get
   // their own list and aren't counted with the buildings. The portable toilets stand in for a restroom in the game.
   if (porta) { MODELS.porta = porta; BTYPES.porta = { name: 'Portable toilets', w: 1.7, d: 0.6 }; }
@@ -86,7 +95,12 @@ function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout, por
   const WIN_ON = 0xffcf7a, WIN_DAY = 0x93b3cc; // as in index.html
   const q = new URLSearchParams(location.search);
   const types = BGROUPS.filter(([k]) => k !== 'decor').flatMap(([, , list]) => list).filter((t) => MODELS[t]);
-  let picked = q.get('b') && (types.includes(q.get('b')) || q.get('b') === 'events') ? q.get('b') : 'all';
+  // Decor looks the same in every theme, so like event setups it's shown once. Prototypes are 'p:<key>'.
+  const decor = (BGROUPS.find(([k]) => k === 'decor') || [, , []])[2].filter((t) => MODELS[t] && BTYPES[t]);
+  const protoKeys = PROTOS ? Object.keys(PROTOS) : [];
+  const okPick = (v) => v && (types.includes(v) || ['all', 'events', 'decor'].includes(v) || (v === 'protos' && PROTOS) || (v.startsWith('p:') && protoKeys.includes(v.slice(2))));
+  let picked = okPick(q.get('b')) ? q.get('b') : PROTOS ? 'protos' : 'all';
+  const proto = { summer: q.get('season') === 'summer', hue: +q.get('hue') || 0, name: q.get('name') || 'Mountain Mogul' };
   let shown = (q.get('t') || 'classic,retro').split(',').filter((k) => THEMES[k]);
   if (!shown.length) shown = ['classic'];
   let evening = false;
@@ -104,9 +118,12 @@ function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout, por
 
   // the pickers
   const name = (t) => BTYPES[t].name, evSet = () => picked === 'events';
-  $('pick').innerHTML = `<option value="all">All buildings</option>` + BGROUPS.filter(([k]) => k !== 'decor').map(([, label, list]) =>
+  const pMode = () => picked === 'protos' || picked.startsWith('p:'), single = () => evSet() || pMode() || picked === 'decor';
+  $('pick').innerHTML = (PROTOS ? `<optgroup label="Prototypes (not in the game yet)"><option value="protos">All prototypes (${protoKeys.length})</option>${protoKeys.map((k) => `<option value="p:${k}">${PROTOS[k].name}</option>`).join('')}</optgroup>` : '') +
+    `<option value="all">All buildings</option>` + BGROUPS.filter(([k]) => k !== 'decor').map(([, label, list]) =>
     `<optgroup label="${label}">${list.filter((t) => MODELS[t]).map((t) => `<option value="${t}">${name(t)}</option>`).join('')}</optgroup>`).join('') +
-    (evTypes.length ? `<optgroup label="Event setups"><option value="events">All event setups (${evTypes.length})</option></optgroup>` : '');
+    (evTypes.length ? `<optgroup label="Event setups"><option value="events">All event setups (${evTypes.length})</option></optgroup>` : '') +
+    (decor.length ? `<optgroup label="Decor"><option value="decor">All decor in the game (${decor.length})</option></optgroup>` : '');
   $('pick').value = picked;
   $('pick').onchange = (e) => { picked = e.target.value; build(true); };
   const drawThemes = () => {
@@ -123,6 +140,23 @@ function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout, por
     scene.background = new THREE.Color(on ? 0x34406a : 0xc9d6e2);
     hemi.intensity = on ? 0.5 : 0.7; hemi.color.setHex(on ? 0x9fb0d8 : 0xffffff); sun.intensity = on ? 0.12 : 0.8;
   };
+  const season = (on) => { proto.summer = on; $('win').setAttribute('aria-pressed', !on); $('sum').setAttribute('aria-pressed', on); };
+  $('win').onclick = () => { season(false); build(); }; $('sum').onclick = () => { season(true); build(); };
+  $('hues').onclick = (e) => { const h = e.target.dataset && e.target.dataset.h; if (h == null) return; proto.hue = +h; build(); };
+  $('rname').value = proto.name;
+  $('rname').oninput = (e) => { proto.name = e.target.value.trim() || 'Mountain Mogul'; build(); };
+  // which controls show: themes for buildings; season, colour and name for prototypes
+  const controls = () => {
+    $('themed').hidden = single(); $('pctl').hidden = !pMode();
+    const ks = picked === 'protos' ? protoKeys : pMode() ? [picked.slice(2)] : [];
+    const most = Math.max(0, ...ks.map((k) => (PROTOS[k].hues || []).length));
+    const labels = ks.length === 1 ? PROTOS[ks[0]].hues || [] : Array.from({ length: most }, (_, i) => `Choice ${i + 1}`);
+    if (proto.hue >= labels.length) proto.hue = 0;
+    $('huebox').hidden = !labels.length;
+    $('hues').innerHTML = labels.map((l, i) => `<button data-h="${i}" aria-pressed="${i === proto.hue}">${l}</button>`).join('');
+    $('namebox').hidden = !ks.includes('gate');
+  };
+  season(proto.summer);
   $('day').onclick = () => light(false); $('eve').onclick = () => light(true);
   $('fold').onclick = () => { const f = $('ui').classList.toggle('folded'); $('fold').textContent = f ? '+' : '–'; };
 
@@ -153,15 +187,17 @@ function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout, por
     scene.remove(root); root.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
     root = new THREE.Group(); scene.add(root);
     $('tags').innerHTML = ''; tags = [];
-    const list = picked === 'all' ? types : evSet() ? evTypes : [picked], rows = [], tall = innerWidth < innerHeight;
-    for (const t of list) for (let i = 0; i < (evSet() ? 1 : BTYPES[t].tiers?.length || 1); i++) rows.push([t, i]);
+    controls();
+    if (single()) return buildSingle(fly);
+    const list = picked === 'all' ? types : [picked], rows = [], tall = innerWidth < innerHeight;
+    for (const t of list) for (let i = 0; i < (BTYPES[t].tiers?.length || 1); i++) rows.push([t, i]);
     // each building is spaced by its own size, so a big hotel doesn't spread the café row out
     const boxes = []; let run = 0;
     rows.forEach(([t, i], r) => {
       const spec = BTYPES[t].tiers?.[i] || BTYPES[t], gx = spec.w + 3, gz = spec.d + 3.5;
-      (evSet() ? shown.slice(0, 1) : shown).forEach((k, c) => {
-        const x = tall ? run + gx / 2 : (c - (shown.length - 1) / 2) * gx, z = tall ? c * gz : run + gz / 2, fn = evSet() ? MODELS[t] : THEMES[k].models[t];
-        const label = `${(evSet() && evName[t]) || name(t)}${BTYPES[t].tiers ? ' · ' + BTYPES[t].tiers[i].label : ''}`;
+      shown.forEach((k, c) => {
+        const x = tall ? run + gx / 2 : (c - (shown.length - 1) / 2) * gx, z = tall ? c * gz : run + gz / 2, fn = THEMES[k].models[t];
+        const label = `${name(t)}${BTYPES[t].tiers ? ' · ' + BTYPES[t].tiers[i].label : ''}`;
         boxes.push({ r, x, z, w: spec.w, d: spec.d });
         let top = 0.6;
         if (fn) {
@@ -174,23 +210,61 @@ function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout, por
           }
         }
         const el = document.createElement('div'); el.className = 'tag' + (fn ? '' : ' miss');
-        el.innerHTML = fn ? `${label}<small>${evSet() ? 'Event day only · every theme' : THEMES[k].label}</small>` : `No ${THEMES[k].label.toLowerCase()} version yet<small>${label}</small>`;
+        el.innerHTML = fn ? `${label}<small>${THEMES[k].label}</small>` : `No ${THEMES[k].label.toLowerCase()} version yet<small>${label}</small>`;
         $('tags').appendChild(el); tags.push({ el, p: new THREE.Vector3(x, top, z) });
       });
       run += tall ? gx : gz;
     });
     const n = types.filter((t) => shown.every((k) => THEMES[k].models[t])).length;
-    if (evSet()) $('count').textContent = 'Rented for an event day: shown as blueprints until then, gone the morning after.';
-    else $('count').textContent = shown.length > 1 ? `${n} of ${types.length} buildings come in all the themes shown.` : `${types.filter((t) => THEMES[shown[0]].models[t]).length} of ${types.length} buildings come in ${THEMES[shown[0]].label}.`;
+    $('count').textContent = shown.length > 1 ? `${n} of ${types.length} buildings come in all the themes shown.` : `${types.filter((t) => THEMES[shown[0]].models[t]).length} of ${types.length} buildings come in ${THEMES[shown[0]].label}.`;
+    finish(boxes, fly && (picked === 'all' ? boxes.filter((b) => b.r < 3) : boxes));
+  }
+  // Event setups, decor and prototypes: one of each (every tier), in a row, the same in every theme.
+  // Prototypes stand beside a guest for scale.
+  function buildSingle(fly) {
+    const tall = innerWidth < innerHeight, items = [];
+    if (evSet()) for (const t of evTypes) items.push({ w: BTYPES[t].w, d: BTYPES[t].d, make: () => MODELS[t](0), label: evName[t] || name(t), sub: 'Event day only · every theme' });
+    else if (picked === 'decor') for (const t of decor) items.push({ w: BTYPES[t].w, d: BTYPES[t].d, make: () => MODELS[t](0, {}), label: name(t), sub: 'In the game · every theme' });
+    else for (const k of picked === 'protos' ? protoKeys : [picked.slice(2)]) {
+      const P = PROTOS[k];
+      (P.tiers || [P]).forEach((T, i) => items.push({ w: T.w, d: T.d, guest: true, make: () => P.model(i, { hue: proto.hue, summer: proto.summer, name: proto.name }),
+        label: P.name + (P.tiers ? ' · ' + T.label : ''), sub: `<span class="proto">${P.status}</span> Prototype` }));
+    }
+    const boxes = []; let run = 0;
+    items.forEach((it, r) => {
+      const gap = it.guest ? 1.6 : 1.2, step = (tall ? it.w : it.d) + gap + (tall ? 0 : 1.2);
+      const x = tall ? run + step / 2 : 0, z = tall ? 0 : run + step / 2;
+      let g = null, top = 0.6;
+      try { g = it.make().build(); } catch (e) { /* needs the running game (the trail map board draws your own trails) */ }
+      if (g) {
+        g.position.set(x, 0, z); top = new THREE.Box3().setFromObject(g).max.y + 0.3;
+        g.traverse((o) => { if (o.isMesh) o.userData.at = { x, z, w: it.w, d: it.d }; });
+        root.add(g);
+      }
+      if (it.guest && protoGuest) { const p = protoGuest().build(); p.position.set(x + it.w / 2 + 0.35, 0, z + 0.2); root.add(p); }
+      boxes.push({ r, x, z, w: it.w + (it.guest ? 1 : 0), d: it.d });
+      const el = document.createElement('div'); el.className = 'tag' + (g ? '' : ' miss');
+      el.innerHTML = g ? `${it.label}<small>${it.sub}</small>` : `${it.label}<small>Only shown in the game</small>`;
+      $('tags').appendChild(el); tags.push({ el, p: new THREE.Vector3(x, top, z) });
+      run += step;
+    });
+    const one = pMode() && picked !== 'protos' && PROTOS[picked.slice(2)];
+    $('count').textContent = evSet() ? 'Rented for an event day: shown as blueprints until then, gone the morning after.'
+      : picked === 'decor' ? `${decor.length} decor pieces, the same in every theme.`
+      : one ? one.note : `${protoKeys.length} prototypes, held back for a later release. Pick one for its notes. A guest stands beside each for scale.`;
+    finish(boxes, fly && (picked === 'protos' || picked === 'decor' ? boxes.filter((b) => b.r < 3) : boxes));
+  }
+  function finish(boxes, frame) {
     const all = bounds(boxes);
     sun.target.position.copy(all.mid); sun.position.set(all.mid.x - 20, 40, all.mid.z + 25);
     const sc = sun.shadow.camera, half = all.size / 2 + 6; sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.far = 200; sc.updateProjectionMatrix();
-    if (fly) {
-      // one building: frame every size; all buildings: the first few, then drag along from there
-      view.yaw = tall ? 0.15 : 0.45;
-      frameOn(bounds(picked === 'all' ? boxes.filter((b) => b.r < 3) : boxes));
+    if (frame) {
+      // one building: frame every size; a long list: the first few, then drag along from there
+      view.yaw = innerWidth < innerHeight ? 0.15 : 0.45;
+      frameOn(bounds(frame));
     }
-    const u = new URL(location.href); u.searchParams.set('b', picked); u.searchParams.set('t', shown.join(',')); history.replaceState(null, '', u);
+    const u = new URL(location.href); u.searchParams.set('b', picked); u.searchParams.set('t', shown.join(','));
+    for (const [k, v] of [['season', proto.summer && 'summer'], ['hue', proto.hue || ''], ['name', proto.name !== 'Mountain Mogul' && proto.name]]) v && pMode() ? u.searchParams.set(k, v) : u.searchParams.delete(k); history.replaceState(null, '', u);
   }
 
   // orbit, zoom and pan with mouse or fingers
@@ -251,7 +325,7 @@ function start({ BTYPES, BGROUPS, MODELS, THEMES, BM, groomer, garageLayout, por
   }
   drawThemes(); light(false); build(true);
   view.target.copy(view.goal.target); view.dist = view.goal.dist; view.goal = null;
-  window.viewer = { build, light, get rows() { return root.children.length; } }; // for the tests
+  window.viewer = { build, light, view, get rows() { return root.children.length; } }; // for the tests
   requestAnimationFrame(frame);
 }
 </script>
