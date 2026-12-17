@@ -249,15 +249,16 @@ function protoDome(tier, b) {
   r2.forEach((p, j) => { strut(p, r1[(2 * j + 9) % 10]); strut(p, r1[2 * j]); strut(p, top); });
   k.add(new THREE.SphereGeometry(R * 1.005, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2), DOME_COVER, 0, skirt, 0);
   k.add(new THREE.CylinderGeometry(R, R, skirt, 24, 1, true), frame, 0, skirt / 2, 0); // the white skirt round the bottom
-  // the door: an upright white frame just in front of the dome, tied back to it at the top, with a frosted zip-up flap
-  const dz = R + 0.04, dw = 0.36, dh = 0.52;
-  for (const s of [-1, 1]) { k.add(bx(0.04, dh, 0.04), frame, s * dw / 2, dh / 2, dz); strut([s * dw / 2, dh, dz], [s * dw / 2 * 0.8, dh + 0.02, R * 0.72]); }
-  k.add(bx(dw + 0.04, 0.05, 0.05), frame, 0, dh + 0.01, dz);
-  k.add(bx(dw + 0.12, 0.012, 0.16), accentMat(0x4a5566), 0, 0.006, dz + 0.1); // a mat at the door
-  k.add(new THREE.PlaneGeometry(dw - 0.04, dh - 0.02), DOOR_FLAP, 0, dh / 2, dz);
-  for (const s of [-1, 1]) k.add(bx(0.008, dh - 0.12, 0.006), BM.dark, s * 0.11, (dh - 0.1) / 2, dz + 0.012); // the zip, an upside-down U
-  k.add(bx(0.23, 0.008, 0.006), BM.dark, 0, dh - 0.1, dz + 0.012);
-  k.add(bx(0.02, 0.04, 0.01), accentMat(0xd94f2a), 0.11, 0.2, dz + 0.018); // its pull tab
+  // the way in, igloo style: a short clear tunnel on white hoops, with a frosted zip-up door at its end
+  const tw = 0.22, th = 0.44, z0 = R * 0.8, z1 = R + 0.2, sy = th / tw;
+  const hoop = (z, t) => k.add(new THREE.TorusGeometry(tw, t, 4, 18, Math.PI).scale(1, sy, 1), frame, 0, skirt * 0.5, z);
+  hoop(z1, 0.022); hoop((z0 + z1) / 2 + 0.06, 0.016);
+  k.add(new THREE.CylinderGeometry(tw, tw, z1 - z0, 18, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).scale(1, sy, 1), DOME_COVER, 0, skirt * 0.5, (z0 + z1) / 2);
+  for (const sx of [-1, 1]) k.add(bx(0.03, skirt, z1 - z0), frame, sx * tw, skirt / 2, (z0 + z1) / 2); // the skirt carries on along the tunnel
+  k.add(new THREE.CircleGeometry(tw - 0.01, 18, 0, Math.PI).scale(1, sy, 1), DOOR_FLAP, 0, skirt * 0.5, z1);
+  k.add(new THREE.TorusGeometry(tw * 0.62, 0.005, 3, 16, Math.PI).scale(1, sy, 1), BM.dark, 0, skirt * 0.5, z1 + 0.01); // the zip, round the door
+  k.add(bx(0.022, 0.045, 0.01), accentMat(0xd94f2a), tw * 0.62, skirt * 0.5 + 0.1, z1 + 0.015); // its pull tab
+  k.add(bx(0.5, 0.012, 0.18), accentMat(0x4a5566), 0, 0.006, z1 + 0.12); // a mat at the door
   // a picnic table inside, with its seats, and a lantern on it
   const t = modelPicnic();
   for (const [g, m] of t.parts) k.parts.push([g, m]);
@@ -311,7 +312,7 @@ const PROTOS = {
   fountain: { name: 'Fountain', status: 'idea', w: 2.0, d: 2.0, model: protoFountain,
     note: 'Frozen over with icicles in winter, running in summer. Try the Summer button.' },
   dome: { name: 'Warming hut', status: 'idea', w: 1.6, d: 1.6, model: protoDome,
-    note: 'A clear dome with a zip-up door, a picnic table and fairy lights inside, from Phil’s photo. Seats six. Later it could warm guests up like a fire pit, and stay up in summer.' },
+    note: 'A clear dome with an igloo-style tunnel and zip-up door, a picnic table and fairy lights inside, from Phil’s photo. Seats six. Later it could warm guests up like a fire pit, and stay up in summer.' },
   statue: { name: 'Skier statue', status: 'idea', w: 0.8, d: 0.8, hues: STATUE_FINISH.map((s) => s.label), model: protoStatue,
     note: 'A racer in a tuck on a stone plinth, for the village square.' },
 };
