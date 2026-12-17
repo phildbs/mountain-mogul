@@ -2545,11 +2545,15 @@ window.mmBootTrouble = function (why) {
   var L = document.getElementById('loading');
   if (!L || L.getAttribute('data-trouble') || L.hasAttribute('data-hold')) return; // kept up on purpose: the game is up, it's the resort or match still loading
   L.setAttribute('data-trouble', why);
+  // noted in this launch's marker, so a report of a launch that never finished says the player was shown this box
+  window.mmBootWhy = why;
+  try { var m = JSON.parse(localStorage.getItem('mm.booting') || 'null'); if (m) { m.trouble = why; localStorage.setItem('mm.booting', JSON.stringify(m)); } } catch (e) { /* ignore */ }
   var low = false; try { low = localStorage.getItem('mm.gfx') === 'low'; } catch (e) { /* ignore */ }
   var box = document.createElement('div');
   box.className = 'boot-trouble';
   box.innerHTML = '<p>' + (why === 'gl'
       ? 'Your browser couldn’t start the 3D view. This usually follows a graphics crash: the browser pauses 3D for a little while.'
+      : why === 'files' ? 'Part of the game didn’t download. A dropped connection or a school or office network filter can do this.'
       : 'This is taking longer than it should.') + '</p>'
     + '<p class="small">If it keeps happening, close the browser completely (swipe it away) and open the game again.' + (low ? '' : ' Low graphics is lighter on older phones.') + '</p>'
     + '<div class="row"><button type="button" id="bootRetry">Try again</button>' + (low ? '' : '<button type="button" id="bootLow">Low graphics</button>') + '</div>'
@@ -2615,6 +2619,14 @@ const pickTool = (name) => (isPhone() ? `Tap <b>Build</b>, then <b>${name}</b>.`
 // Reports wait in localStorage until they're sent, so a crash that stops the game before it gets online
 // (or kills the page outright) is still reported on the next visit that does.
 const ERRQ_KEY = 'mm.errq', ALIVE_KEY = 'mm.alive', BOOT_MARK = 'mm.booting';
+// How far this launch got, kept in the launch's note so a launch that never finishes says where it stopped (and whether
+// the page was switched away meanwhile: a hidden page waits to draw its first frame before it builds the mountain).
+const bootMark = { t: Date.now(), stage: '' };
+function bootStage(stage) {
+  bootMark.stage = stage; if (document.hidden) bootMark.away = true; if (window.mmBootWhy) bootMark.trouble = window.mmBootWhy;
+  try { localStorage.setItem(BOOT_MARK, JSON.stringify(bootMark)); } catch (e) { /* ignore */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && bootMark.stage && bootMark.stage !== 'done') bootStage(bootMark.stage); });
 const readJSON = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
 // Display preferences belong to this device, independently of resorts and online saves.
 const savedUnits = readJSON('mm.units');
@@ -2643,9 +2655,11 @@ function noteError(message, source, ctx) {
     if (recent(a)) noteError('The page closed unexpectedly while playing', '', a);
     else if (recent(b)) noteError('The last launch didn’t finish loading', '', b);
     localStorage.removeItem(ALIVE_KEY);
-    localStorage.setItem(BOOT_MARK, JSON.stringify({ t: Date.now() }));
   } catch (e) { /* ignore */ }
+  bootStage('script');
 })();
+// The 3D library didn't load (53 reports in a week, nearly all Chromebooks, Dec 17): say so now, not after 20 seconds.
+if (typeof THREE === 'undefined') { bootStage('files'); window.mmBootTrouble('files'); }
 const clearAlive = () => { try { localStorage.removeItem(ALIVE_KEY); } catch (e) { /* ignore */ } };
 addEventListener('pagehide', clearAlive);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') clearAlive(); });
@@ -3800,6 +3814,7 @@ const NO_RENDER = !!window.__mmNoRender;
 // likely to crash its graphics. Low, picked in the menu or switched on after repeated graphics crashes,
 // also drops shadows and edge smoothing.
 const GFX = (() => { try { if (localStorage.getItem('mm.gfx') === 'low') return 'low'; } catch (e) { /* ignore */ } return isCoarse ? 'phone' : 'full'; })();
+bootStage('3d');
 let renderer;
 try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: GFX !== 'low', alpha: true, powerPreference: GFX === 'full' ? 'high-performance' : 'default' });
@@ -3815,7 +3830,10 @@ try {
 try { sessionStorage.removeItem('mm.glRetry'); } catch (e) { /* ignore */ }
 // How sharp the picture is drawn: up to twice the screen's pixels on a computer. A computer whose graphics can't keep up
 // is turned down (perfWatch), and that's remembered (mm.dpr) so the next visit starts there.
-const DPR_MAX = Math.min(window.devicePixelRatio || 1, { full: 2, phone: 1.25, low: 1 }[GFX]);
+// Tablets draw at the screen's own size: an iPad's screen is several phones' worth of pixels, and 1,180-wide iPads made
+// most graphics resets and most pages Safari closed mid-game (Dec 9 to 17, Health).
+const TABLET = isCoarse && Math.min(screen.width || 0, screen.height || 0) >= 600;
+const DPR_MAX = Math.min(window.devicePixelRatio || 1, { full: 2, phone: TABLET ? 1 : 1.25, low: 1 }[GFX]);
 const PR_U = { value: 1 }, glowMats = []; // point sprites are sized in screen pixels, so they follow it
 function setDpr(v, start) {
   renderer.setPixelRatio(v); PR_U.value = v;
@@ -3869,7 +3887,7 @@ function reloadSame() {
 function crumbs() {
   return { t: Date.now(), v: VERSION, gfx: GFX, mt: MOUNTAIN.id, phase: state.phase, tool: state.tool, started: !!state.started,
     view: Math.round(cam.viewH), az: +cam.az.toFixed(2), sheet: selected ? selected.kind : null, speed: state.speed,
-    w: innerWidth, h: innerHeight, dpr: devicePixelRatio, trails: world.trails.length, lifts: world.lifts.length };
+    w: innerWidth, h: innerHeight, dpr: devicePixelRatio, pr: PR_U.value, tab: TABLET || undefined, trails: world.trails.length, lifts: world.lifts.length, blds: world.buildings.length };
 }
 setInterval(() => {
   if (state.started && document.visibilityState === 'visible') try { localStorage.setItem(ALIVE_KEY, JSON.stringify(crumbs())); } catch (e) { /* ignore */ }
@@ -3884,7 +3902,7 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff3e2, 0.78);
 sun.position.set(-190, 270, 130);
 sun.castShadow = true;
-const SM = { full: 4096, phone: 2048, low: 1024 }[GFX];
+const SM = { full: 4096, phone: TABLET ? 1024 : 2048, low: 1024 }[GFX]; // shadows follow the view up close (fitShadow), so a smaller map still looks sharp
 sun.shadow.mapSize.set(SM, SM);
 Object.assign(sun.shadow.camera, { left: -150, right: 150, top: 150, bottom: -150, near: 10, far: 900 });
 sun.shadow.bias = -0.0004;
@@ -5024,7 +5042,42 @@ function checkStale(sv) {
   $('updateBar').querySelector('span').textContent = `This resort was saved by version ${sv.gv}, newer than this page. Reload to keep playing: progress here isn’t saved.`;
   $('updateBar').hidden = false;
 }
+// Buildings and lifts a save has that this page can't build: a newer version's. A rink or pool saved by 4.70 stopped
+// 4.69's load part-way (Dec 16, Health), so it's checked before anything on screen changes.
+function unknownParts(w) {
+  const out = new Set();
+  if (!w || typeof w !== 'object') return out;
+  for (const B of w.buildings || []) if (B && B.type !== 'parking' && !(BTYPES[B.type] && (B.porta || modelFor(B.type, B.temp ? undefined : B.style)))) out.add(String(B.type));
+  for (const L of w.lifts || []) if (L && !LIFT_TYPES[L.type]) out.add(String(L.type));
+  for (const p of w.plans || []) if (p && p.kind === 'lift' && !LIFT_TYPES[p.type]) out.add(String(p.type));
+  return out;
+}
+const withoutParts = (w, odd) => ({ ...w, buildings: (w.buildings || []).filter((B) => !(B && odd.has(String(B.type)))),
+  lifts: (w.lifts || []).filter((L) => !(L && odd.has(String(L.type)))), plans: (w.plans || []).filter((p) => !(p && p.kind === 'lift' && odd.has(String(p.type)))) });
+const NEWER_TRY = 'mm.newerTry';
 function applySave(sv) {
+  const odd = sv && sv.world ? unknownParts(sv.world) : null;
+  if (odd && odd.size) {
+    noteError('A save has parts this version can’t build', '', { parts: [...odd].slice(0, 6), gv: typeof sv.gv === 'string' ? sv.gv : null, visiting: !!visiting });
+    // Your own resort: fetch the newest version of the game once (a page left open, or an old copy in the browser's cache).
+    let tried = 0; try { tried = +sessionStorage.getItem(NEWER_TRY) || 0; } catch (e) { /* ignore */ }
+    if (!visiting && !practice && Date.now() - tried > 600000) {
+      leaving = true; // nothing here may be saved over it on the way
+      try {
+        sessionStorage.setItem(NEWER_TRY, String(Date.now()));
+        sessionStorage.setItem(BOOT_KEY, JSON.stringify({ then: state.started || BOOT.then === 'start' ? 'start' : null, mt: MOUNTAIN.id }));
+      } catch (e) { /* ignore */ }
+      const u = new URL(location.href); u.searchParams.set('u', Date.now()); location.replace(u.href);
+      return;
+    }
+    // Still missing after that: show the resort without them and save nothing, so the save keeps them for a newer page.
+    if (!visiting && !practice) {
+      staleFor = staleFor || (typeof sv.gv === 'string' ? sv.gv : 'newer'); updateOffered = staleFor;
+      $('updateBar').querySelector('span').textContent = 'This resort has things from a newer version of the game that this page doesn’t have yet, so it’s shown without them and nothing is saved. Your resort is safe: reload in a few minutes.';
+      $('updateBar').hidden = false;
+    }
+    sv = { ...sv, world: withoutParts(sv.world, odd) };
+  }
   checkStale(sv);
   sv = nearTreeSave(oldRoadSave(sv));
   { const s =!visiting && !practice && sv && activeSlot(); if (s) s.baseAt = sv.savedAt || s.savedAt || 0; } // how old the resort now on screen is (see onlineIsAhead); online copies have savedAt 0 and their time on the slot
@@ -5910,8 +5963,9 @@ const groundKeep = (idx) => creekKeep(idx) * roadKeep(idx);
 
 function analyzeTrail(samples) {
   const n = samples.length;
-  const res = { len: 0, vert: 0, maxGrade: 0, avgGrade: 0, rating: 0, problems: [], bad: new Set() };
-  if (n < 2) return res;
+  const res = { len: 0, vert: 0, maxGrade: 0, avgGrade: 0, rating: 0, problems: [], bad: new Set(), bridges: [], roadBridges: [] };
+  // two points on top of each other make one sample: too short to judge, and evalTrail still reads the bridge lists (froze the game, Health)
+  if (n < 2) { res.problems.push('The trail is too short. Move the point further away.'); return res; }
   for (let i = 1; i < n; i++) res.len += distXZ(samples[i], samples[i - 1]);
   res.vert = samples[0].y - samples[n - 1].y;
   let uphill = false, cliff = false, outside = false, wet = false;
@@ -8791,6 +8845,9 @@ function asBuiltAnalysis(pts, reversed, hw, earth, approach, ws) {
 function evalTrail(pts, width, allowPlans, grade, ws) {
   if (!validWs(ws)) ws = null;
   let samples = trailSamples(pts, TRAIL_WIDTHS[width].hw, ws);
+  // points on top of each other: nothing to judge or build yet (the draft waits for the point to move)
+  if (samples.length < 2) return { an: analyzeTrail(samples), reversed: false, treeSet: new Set(), grading: 0, cost: 0, from: null, to: null, samples, hw: ws ? Math.max(...ws) : TRAIL_WIDTHS[width].hw,
+    uphill: false, earth: null, approach: null, bridges: 0, roadBridges: 0, bridgeCost: 0, lotWarn: null, short: true };
   let reversed = false;
   if (samples[0].y < samples[samples.length - 1].y) { samples.reverse(); reversed = true; }
   let an = analyzeTrail(samples);
@@ -9502,6 +9559,7 @@ function recomputeTrailDraft() {
   if (draft.pts.length < 2) { draft.info = null; return; }
   const info = draft.movingTrail ? evalTrailMove(draft.movingTrail, draft.pts, draft.width, draft.grade, draft.ws) : evalTrail(draft.pts, draft.width, planning(), draft.grade);
   draft.info = info;
+  if (info.samples.length < 2) return; // too short to draw
   const mat = trailMaterial();
   mat.color.set(0xffd8c9);
   draftMesh = new THREE.Mesh(ribbonGeometry(info.samples, info.hw, ratingTint(info.an.rating), info.an.bad, edgeMask(surfaceIndex(), null)), mat);
@@ -31717,7 +31775,8 @@ async function cloudSave(manual, forReferral = false) {
       writeSlots();
       CLOUD.own = (CLOUD.own || []).filter((m) => m.id !== slot.id).concat({ ...summary, id: slot.id, photo, public: listed(), updatedAt: Date.parse(sentAt) });
     }
-    CLOUD.error = ''; upStreak = null;
+    CLOUD.error = ''; upStreak = null; CLOUD.permRetry = false;
+    if (slot.full) { delete slot.full; writeSlots(); }
     if (slot.pendSince) { delete slot.pendSince; writeSlots(); } // online now has everything this device has
     if (slot.season && slot.pc && !slot.pc.sent) pcSend(slot); // a People's Choice photo taken before the resort was online
     if (manual) toast(cmpOn() ? (listed() ? `Saved. Your resort is in the ${cmpDef().name} standings.` : `Saved. Make your resort public to appear in the ${cmpDef().name} standings.`) : listed() ? 'Saved. Your resort is on the leaderboards.' : CLOUD.guest ? 'Saved. Sign in on the title screen to join the leaderboards.' : 'Saved privately online.');
@@ -31726,11 +31785,20 @@ async function cloudSave(manual, forReferral = false) {
   } catch (e) {
     const full = /mountain_limit/.test(String(e && e.message)), sz = /season_(locked|rewind|entry|closed|rules)/.exec(String(e && e.message));
     if (e && /save_size/.test(String(e.message))) e = { code: 'too_big' }; // the database's own size check
+    // Turned away as if signed out: this tab's sign-in was lost (signed out in another tab, or another tab renewed it first),
+    // so the save went as a visitor. It used to tell players to run the database setup (6 players, Dec 9 to 16, Health).
+    const perm = !full && !sz && (String(e && e.code) === '42501' || /permission denied|row-level security/i.test(String(e && e.message)));
+    if (perm && !CLOUD.permRetry) {
+      CLOUD.permRetry = true;
+      try { const r = await CLOUD.sb.auth.refreshSession(); if (r && r.data && r.data.session && r.data.session.user && r.data.session.user.id === uploadUid) CLOUD.lastUp = 0; } catch (err) { /* stays signed out */ }
+    }
+    if (full !== !!slot.full) { if (full) slot.full = true; else delete slot.full; writeSlots(); }
     if (e && e.code === 'too_big' && CLOUD.bigWarned !== slot.id) { CLOUD.bigWarned = slot.id; toast(`${state.resortName} is too big to save online, so its newest progress is only in this browser. Don’t sign out or clear this site’s data, and please tell us through Feedback.`, true); noteError('A resort was too big to save online', '', { len: lastFitLen }); }
     CLOUD.error = e && e.code === 'too_big' ? 'Your resort is too big to save online right now.'
       : /invitation_pending/.test(String(e && e.message)) ? 'Your invitation is waiting for a connection. Your resort is safe on this device and will save online when it connects.'
       : /referral_save_conflict/.test(String(e && e.message)) ? 'A referral reward changed online. Retry saving to bring it into this resort.'
-      : full ? `Your account already has ${MAX_MOUNTAINS} mountains online, so this one only saves on this device. Delete one on the title screen to make room.`
+      : full ? `Your account already has ${MAX_MOUNTAINS} mountains online, so this one only saves in this browser. Delete one you no longer play on the title screen and this one saves online.`
+      : perm ? 'This tab lost its sign-in, so the server turned the save away. Reload the page to sign in again: your progress is safe in this browser.'
       : sz ? (sz[1] === 'locked' || sz[1] === 'closed' ? 'The season has closed. Changes made after the cutoff stay on this device and don’t count.'
         : sz[1] === 'rewind' ? 'A newer copy of your season resort is saved online, so this older one can’t replace it. Go back to the title screen and press Continue.'
         : sz[1] === 'entry' ? 'You already have a resort in this season online. Go back to the title screen to carry on with it.'
@@ -35330,6 +35398,14 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.72.1', date: 'Dec 17, 2026', title: 'Steadier on iPads, and safer saves', small: true, items: [
+    'iPads and other tablets draw the game a little lighter, so Safari and the graphics chip are less likely to close or reset it in the middle of a day.',
+    'Fixed: opening a resort saved by a newer version (with a skating rink or pool, say) in an older copy of the game could stop it loading part-way. The game now fetches the newest version first, and if it still can’t show something, it opens your resort without it and saves nothing over it.',
+    'Fixed: placing a trail’s second point right on top of the first could freeze the game. It now says the trail is too short.',
+    'When a tab loses its sign-in, a save that’s turned away now says so plainly (reload to sign in again) and tries once more, instead of showing a message meant for the developer.',
+    'A mountain that can’t save online because your account already has five there now says so on its card.',
+    'If part of the game doesn’t download (a dropped connection or a school network filter), the loading screen says so straight away, with Try again.',
+  ] },
   { v: '4.72.0', date: 'Dec 17, 2026', title: 'European trail signs', sum: 'Prefer blue, red and black runs? Turn on European trail signs in Menu › Settings › Trail signs.', items: [
     'European trail signs: in Menu › Settings, Trail signs switches green, blue, black and double black to blue, red, black and two black discs for experts. Thanks, Plattiiii!',
     'Trails, the map board, labels, the steepness map and messages all follow your choice. Your trails, their signs and your guests stay exactly the same.',
@@ -37250,7 +37326,7 @@ function slotRows() {
   const rows = new Map();
   for (const s of slots.list) {
     rows.set(s.id, { id: s.id, mt: slotMt(s), name: s.name || 'Juniper Ridge', when: s.when, here: true, sum: s.sum, savedAt: s.savedAt, season: s.season || null,
-      foreign: !!(s.owner && CLOUD.uid && s.owner !== CLOUD.uid), newer: onlineIsNewer(s), photo: s.photo, behind: pendingFor(s) > BEHIND_WARN });
+      foreign: !!(s.owner && CLOUD.uid && s.owner !== CLOUD.uid), newer: onlineIsNewer(s), photo: s.photo, behind: pendingFor(s) > BEHIND_WARN, full: !!s.full && s.owner === CLOUD.uid });
   }
   for (const m of CLOUD.own || []) {
     const row = rows.get(m.id);
@@ -38088,7 +38164,7 @@ function slotCard(r, active) {
       <div class="actions"><button class="btn" data-slot="fileLoad" data-id="${r.id}">Choose a file</button><button class="link" data-slot="fileSave" data-id="${r.id}">Save it to a file first</button><button class="link" data-slot="fileNo">Keep it</button></div></div></article>`;
   }
   const dup = r.foreign && ownCopyOf(r);
-  const badge = dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.online ? 'Saved online' : r.newer ? 'Newer save online' : r.behind ? 'Newest progress only on this device' : CLOUD.ready && !CLOUD.guest ? 'Saved online' : 'On this device';
+  const badge = dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.online ? 'Saved online' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${MAX_MOUNTAINS} mountains already online` : r.behind ? 'Newest progress only on this device' : CLOUD.ready && !CLOUD.guest ? 'Saved online' : 'On this device';
   const facts = [
     sum.cash != null && `<div><dt>Cash</dt><dd>${cashWord(sum.cash)}</dd></div>`,
     sum.lifts != null && `<div><dt>Lifts · trails</dt><dd>${sum.lifts} · ${sum.trails}</dd></div>`,
@@ -38109,7 +38185,7 @@ function slotCard(r, active) {
       <p class="sc-when">${esc(r.when || sum.when || 'Not started yet')}${r.savedAt ? ` · <span>played ${ago(r.savedAt)}</span>` : ''}</p>${r.foreign ? '' : socialLine(r.id)}
       ${facts ? `<dl class="sc-facts">${facts}</dl>` : ''}
       <div class="actions">${play}${(live ? state.sandbox : sum.sandbox) ? '<span class="goal-link static">Sandbox · unlimited money</span>' : `${live ? '<button class="link goal-link" data-slot="goals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`}</div>
-      <div class="sc-foot"><span class="sc-badge${r.behind ? ' warn' : ''}">${esc(badge)}</span>${r.season && SEASONS[r.season] ? `<span class="sc-badge cmp">${esc(SEASONS[r.season].name)}</span>` : ''}${isMapId(r.mt) ? '<span class="sc-badge">Hand-shaped</span>' : isCustomId(r.mt) && parseRecipe(r.mt.slice(2)) ? `<span class="sc-badge">Code ${esc(prettyCode(parseRecipe(r.mt.slice(2))))}</span>` : ''}${slotMore === r.id ? `<button class="link" data-slot="more" data-id="${r.id}">Cancel</button>` : `<button class="link more" data-slot="more" data-id="${r.id}" aria-label="More options for ${esc(r.name)}" title="More">⋯</button>`}</div>
+      <div class="sc-foot"><span class="sc-badge${r.behind || r.full ? ' warn' : ''}">${esc(badge)}</span>${r.season && SEASONS[r.season] ? `<span class="sc-badge cmp">${esc(SEASONS[r.season].name)}</span>` : ''}${isMapId(r.mt) ? '<span class="sc-badge">Hand-shaped</span>' : isCustomId(r.mt) && parseRecipe(r.mt.slice(2)) ? `<span class="sc-badge">Code ${esc(prettyCode(parseRecipe(r.mt.slice(2))))}</span>` : ''}${slotMore === r.id ? `<button class="link" data-slot="more" data-id="${r.id}">Cancel</button>` : `<button class="link more" data-slot="more" data-id="${r.id}" aria-label="More options for ${esc(r.name)}" title="More">⋯</button>`}</div>
       ${slotMore === r.id ? `<div class="sc-opts">${r.foreign ? '' : `<button class="link" data-slot="fileSave" data-id="${r.id}">Save to a file</button>${r.season ? '' : `<button class="link" data-slot="fileAsk" data-id="${r.id}">Load a file here</button>`}`}<button class="link danger-link" data-slot="del" data-id="${r.id}">Delete this mountain</button></div>` : ''}
     </div></article>`;
 }
@@ -38137,7 +38213,7 @@ function heroCard(r, n) {
   const max = (GOALS[isCustomId(r.mt) ? 'custom' : r.mt] || []).length || 5;
   const level = r.name !== M.name ? `${M.level} · ${M.name}` : `${M.level} mountain`;
   const dup = r.foreign && ownCopyOf(r);
-  const warn = dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.newer ? 'Newer save online' : r.behind ? 'Newest progress only on this device' : '';
+  const warn = dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${MAX_MOUNTAINS} mountains already online` : r.behind ? 'Newest progress only on this device' : '';
   const play = live ? `<button class="btn play" id="startBtn">${has ? 'Play' : 'Start building'}</button>` : `<button class="btn play" data-slot="play" data-id="${r.id}">Play</button>`;
   const goals = (live ? state.sandbox : sum.sandbox) ? '<span class="goal-link static">Sandbox · unlimited money</span>'
     : `${live ? '<button class="link goal-link" id="mGoals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`;
@@ -38145,7 +38221,7 @@ function heroCard(r, n) {
     <div class="eyebrow"><i class="diff-dot" style="background:${M.dot}"></i><span ${live ? 'id="mLevel"' : ''}>${esc(level)}</span></div>
     <h2 ${live ? 'id="mName"' : ''}>${esc(r.name)}${sizeTag(M.size)}</h2>
     <p class="sc-when">${esc(r.when || sum.when || 'Not started yet')}${r.savedAt ? ` · <span>played ${ago(r.savedAt)}</span>` : ''}</p>${r.foreign ? '' : socialLine(r.id)}
-    ${warn ? `<span class="sc-badge${r.behind ? ' warn' : ''}">${esc(warn)}</span>` : ''}
+    ${warn ? `<span class="sc-badge${r.behind || r.full ? ' warn' : ''}">${esc(warn)}</span>` : ''}
     <div class="hero-row">${goals}${live && has ? lookPicker() : ''}</div>
     <div class="actions">${play}<button class="btn secondary mine" data-slot="mine">Your mountains${n > 1 ? ` <i>${n}</i>` : ''}</button></div>
   </article>`;
@@ -38850,6 +38926,7 @@ function frame(now) {
    BOOT
    ===================================================================== */
 function start(hot) {
+  bootStage('mountain');
   generate(MOUNTAIN);
   snapshotTerrain();
   initSun();
@@ -38863,6 +38940,7 @@ function start(hot) {
   buildPuffs();
   buildBrush();
   readSlots();
+  bootStage('resort');
   applySave(openLocal());
   if (activeSlot() && onThisMountain() && !loadSave()) { state.resortName = activeSlot().name; $('resortName').textContent = state.resortName; } // a new mountain, made before reloading onto it
   if (activeSlot() && !activeSlot().when) saveNow(); // fills in the list entry (also for saves from before multiple mountains)
@@ -38879,7 +38957,7 @@ function start(hot) {
     : (to === 'start' && activeSlot()) || to === 'tutorial' ? '' : null;
   if (hold != null) { const L = $('loading'); L.setAttribute('data-hold', ''); if (hold) L.querySelector('span').textContent = hold; setTimeout(dropCover, 20000); }
   else $('loading').remove();
-  try { localStorage.removeItem(BOOT_MARK); } catch (e) { /* ignore */ }
+  bootMark.stage = 'done'; try { localStorage.removeItem(BOOT_MARK); } catch (e) { /* ignore */ }
   if (readJSON('mm.gfxAuto')) {
     try { localStorage.removeItem('mm.gfxAuto'); } catch (e) { /* ignore */ }
     setTimeout(() => toast('Graphics were reset twice, so the game switched to Low graphics. Change it in the menu’s Settings.'), 1500);
@@ -38980,6 +39058,7 @@ function start(hot) {
 }
 
 function boot(data) {
+  bootStage('frame');
   // Let the loading label paint before the (synchronous) world generation.
   requestAnimationFrame(() => setTimeout(() => start(data || {}), 30));
 }
