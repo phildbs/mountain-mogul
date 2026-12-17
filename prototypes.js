@@ -14,7 +14,7 @@
    snowman    Snowman           idea   melts to a puddle in summer
    icesculpt  Ice sculpture     idea   snowflake or bear, lit from below after dark; melts in summer
    fountain   Fountain          idea   frozen with icicles in winter, running in summer
-   igloo      Igloo             idea   could later seat a few guests like a fire pit; melts in summer
+   dome       Warming hut       idea   clear geodesic dome with a table inside (replaced the igloo, Phil, Dec 17)
    statue     Skier statue      idea   bronze, stone or gold */
 
 // Materials only prototypes use. Flags and banners are thin, so both sides draw.
@@ -224,36 +224,41 @@ function protoFountain(tier, b) {
   k.add(new THREE.CylinderGeometry(0.4, 0.4, 0.06, 18), PROTO_SNOW, 0, 1.02, 0);
   k.add(new THREE.SphereGeometry(0.1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), PROTO_SNOW, 0, 1.28, 0);
   k.add(new THREE.RingGeometry(0.86, 0.96, 24).rotateX(-Math.PI / 2), PROTO_SNOW, 0, 0.31, 0);
-  for (let i = 0; i < 18; i++) { // icicles hanging from the bowl's rim, longer and shorter
-    const a = i / 18 * Math.PI * 2, l = 0.1 + ((i * 7) % 5) * 0.045;
-    k.add(new THREE.ConeGeometry(0.025, l, 5).rotateX(Math.PI), PROTO_ICE, Math.sin(a) * 0.4, 0.84 - l / 2, Math.cos(a) * 0.4);
+  for (let i = 0; i < 18; i++) { // icicles hanging from the bowl's rim, longer and shorter; their tops sit in the bowl's
+    // sloping underside (0.84 high at r 0.14, 1.0 at r 0.42), so they hang from it rather than float
+    const a = i / 18 * Math.PI * 2, l = 0.12 + ((i * 7) % 5) * 0.045, r = 0.39, top = 0.84 + (r - 0.14) / 0.28 * 0.16 + 0.01;
+    k.add(new THREE.ConeGeometry(0.026, l, 5).rotateX(Math.PI), PROTO_ICE, Math.sin(a) * r, top - l / 2, Math.cos(a) * r);
   }
   for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + 0.3; k.add(new THREE.SphereGeometry(0.14, 8, 6).scale(1.4, 0.4, 1), PROTO_SNOW, Math.sin(a) * 0.55, 0.24, Math.cos(a) * 0.55, 0, a, 0); }
   return k;
 }
 
-// 6. Igloo: a dome of snow blocks with an entrance tunnel at the front and a warm glow inside.
-function protoIgloo(tier, b) {
-  const k = new Kit();
-  if (b && b.summer) { protoPuddle(k, 0.8); for (let i = 0; i < 4; i++) k.add(bx(0.18, 0.06, 0.12), PROTO_SNOW, Math.sin(i * 1.7) * 0.4, 0.03, Math.cos(i * 1.7) * 0.4, 0, i, 0); return k; }
-  const R = 0.72, rows = 6;
-  for (let r = 0; r < rows; r++) {
-    const e = (r + 0.5) / rows * (Math.PI / 2) * 0.92, ring = Math.cos(e) * R, n = Math.max(5, Math.round(ring * 2 * Math.PI / 0.26));
-    for (let i = 0; i < n; i++) {
-      const a = (i + (r % 2) * 0.5) / n * Math.PI * 2;
-      if (r < 2 && Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < 0.32) continue; // the doorway
-      k.push(Math.sin(a) * ring, Math.sin(e) * R, Math.cos(a) * ring, a);
-      k.add(bx(ring * 2 * Math.PI / n - 0.015, R * Math.PI / 2 / rows - 0.015, 0.14), PROTO_SNOW, 0, 0, 0, -e);
-      k.pop();
-    }
-  }
-  k.add(new THREE.CylinderGeometry(0.12, 0.12, 0.06, 10), PROTO_SNOW, 0, R + 0.01, 0);
-  k.add(new THREE.SphereGeometry(R - 0.08, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), BM.dark, 0, 0, 0); // the inside, dark
-  for (let r = 0; r < 3; r++) for (let i = 0; i < 5; i++) { // the tunnel: half-rings of blocks, close together
-    const a = (i + 0.5) / 5 * Math.PI, z = 0.68 + r * 0.17;
-    k.add(bx(0.17, 0.12, 0.16), PROTO_SNOW, Math.cos(a) * 0.3, Math.sin(a) * 0.3, z, 0, 0, a - Math.PI / 2);
-  }
-  k.add(new THREE.CircleGeometry(0.25, 12, 0, Math.PI), BM.glow, 0, 0, 0.95); // lit inside: dim glass by day, warm after dusk, like the game's windows
+// 6. Warming hut: a clear geodesic dome (white frame, clear plastic, a white skirt) with a picnic table inside and
+// fairy lights along the frame, after Phil's photo (Dec 17). Lit warm after dusk. Stays up all year.
+const DOME_COVER = new THREE.MeshLambertMaterial({ color: 0xf4f8fb, emissive: 0x20262c, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
+DOME_COVER.userData.noShadow = true;
+function protoDome(tier, b) {
+  const k = new Kit(), R = 0.72, frame = BM.white, skirt = 0.07;
+  // rings of joints, each offset half a step from the one below, so the struts make triangles
+  const rings = [[0, 10, 0], [0.5, 10, 0.5], [0.98, 5, 0], [Math.PI / 2, 1, 0]].map(([e, n, off]) =>
+    Array.from({ length: n }, (_, j) => { const a = (j + off) / n * Math.PI * 2; return [Math.sin(a) * Math.cos(e) * R, skirt + Math.sin(e) * R, Math.cos(a) * Math.cos(e) * R]; }));
+  const strut = (p, q) => protoLimb(k, frame, p, q, 0.022), [r0, r1, r2, [top]] = rings;
+  for (const ring of [r0, r1, r2]) ring.forEach((p, j) => strut(p, ring[(j + 1) % ring.length]));
+  r1.forEach((p, j) => { strut(p, r0[j]); strut(p, r0[(j + 1) % 10]); });
+  r2.forEach((p, j) => { strut(p, r1[(2 * j + 9) % 10]); strut(p, r1[2 * j]); strut(p, top); });
+  k.add(new THREE.SphereGeometry(R * 1.005, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2), DOME_COVER, 0, skirt, 0);
+  k.add(new THREE.CylinderGeometry(R, R, skirt, 24, 1, true), frame, 0, skirt / 2, 0); // the white skirt round the bottom
+  for (const s of [-1, 1]) strut([s * 0.14, 0, R * 0.99], [s * 0.14, skirt + 0.42, R * 0.82]); // the door's zips
+  // a picnic table inside, with its seats, and a lantern on it
+  const t = modelPicnic();
+  for (const [g, m] of t.parts) k.parts.push([g, m]);
+  for (const st of t.seats) k.seat(st.x, st.y, st.z, st.yaw);
+  k.add(bx(0.06, 0.08, 0.06), BM.glow, 0.1, 0.26, 0);
+  // fairy lights along the lower rings
+  for (const ring of [r1, r2]) ring.forEach((p, j) => {
+    const q = ring[(j + 1) % ring.length];
+    for (let f = 0.2; f < 1; f += 0.3) k.add(bx(0.022, 0.022, 0.022), bulbMat(0xffd08a), p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f - 0.03, p[2] + (q[2] - p[2]) * f);
+  });
   return k;
 }
 
@@ -296,8 +301,8 @@ const PROTOS = {
     note: 'Clear ice on a plinth of blocks, lit blue from below. Best seen in the evening. Melts in summer.' },
   fountain: { name: 'Fountain', status: 'idea', w: 2.0, d: 2.0, model: protoFountain,
     note: 'Frozen over with icicles in winter, running in summer. Try the Summer button.' },
-  igloo: { name: 'Igloo', status: 'idea', w: 1.6, d: 2.0, model: protoIgloo,
-    note: 'Snow blocks with a lantern inside. Later it could seat a few guests, like a fire pit. Melts in summer.' },
+  dome: { name: 'Warming hut', status: 'idea', w: 1.6, d: 1.6, model: protoDome,
+    note: 'A clear dome with a picnic table and fairy lights inside, from Phil’s photo. Seats six. Later it could warm guests up like a fire pit, and stay up in summer.' },
   statue: { name: 'Skier statue', status: 'idea', w: 0.8, d: 0.8, hues: STATUE_FINISH.map((s) => s.label), model: protoStatue,
     note: 'A racer in a tuck on a stone plinth, for the village square.' },
 };
