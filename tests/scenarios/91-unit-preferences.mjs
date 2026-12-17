@@ -36,11 +36,11 @@ export default async function ({ browser, url }) {
     const fits=await g.ev(`(() => {const r=$('menu').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth;})()`);
     assert(fits, `menu fits the ${width}px viewport and scrolls as needed`);
     await g.ev('saveNow()'); await g.page.reload(); await g.reloaded();
-    eq(await g.ev('units'), {metric:true,celsius:true,clock24:false,euro:false,euSigns:false}, 'preferences survive reload');
+    eq(await g.ev('units'), {metric:true,celsius:true,clock24:false,euro:false,signs:'na'}, 'preferences survive reload');
     await g.click('#mTitle'); await g.click('[data-slot=new]'); await g.click('[data-slot=pick][data-mt=raven]'); await g.reloaded();
     eq(await g.ev('[MOUNTAIN.id,units.metric,units.celsius]'), ['raven',true,true], 'the same preferences follow the player to another resort');
     await g.ev(`localStorage.setItem('mm.units','broken-json')`); await g.page.reload(); await g.reloaded();
-    eq(await g.ev('units'), {metric:false,celsius:false,clock24:false,euro:false,euSigns:false}, 'invalid stored preferences fall back safely');
+    eq(await g.ev('units'), {metric:false,celsius:false,clock24:false,euro:false,signs:'na'}, 'invalid stored preferences fall back safely');
     const blocked=await g.ev(`(() => {const old=Storage.prototype.setItem;try {Storage.prototype.setItem=()=>{throw Error('blocked')};setUnits('metric',true);setUnits('celsius',true);return [inch(12),tempF(32)];}finally {Storage.prototype.setItem=old;}})()`);
     eq(blocked,['30 cm','0°C'],'toggles still work when saving preferences is blocked');
     eq(g.errors, [], 'no page errors');
