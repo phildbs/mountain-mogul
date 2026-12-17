@@ -81,6 +81,21 @@ export default async function ({ browser, url }) {
   eq([lag.early, lag.told, lag.behind], [0, 1, true], 'progress waiting over an hour to go online is told once, not before');
   assert(/hasn’t saved online since/.test(lag.msg) && /too big/.test(lag.msg), 'with the reason: ' + lag.msg);
   eq(lag.badge, 'Newest progress only on this device', 'and the mountain’s card on the title screen says so');
+  // the 5-mountain limit: the player is still told, but it isn't sent to the error log (one player's sixth mountain sent it daily, Dec 17)
+  const lim = await g.ev(`(() => {
+    const s = activeSlot(), realToast = toast, realNote = noteError, real = CLOUD.error; let told = 0; const noted = [];
+    toast = () => told++; noteError = (m) => noted.push(m);
+    const pend = s.pendSince, fail = s.upFail, streak = upStreak;
+    s.pendSince = Date.now() - 2 * 3600000; s.upFail = Date.now(); upStreak = { id: s.id, at: Date.now(), n: 2 };
+    try {
+      s.full = true; CLOUD.error = 'Your account already has 5 mountains online'; behindWarned = null; warnBehind(s);
+      delete s.full; behindWarned = null; warnBehind(s);
+      return { told, noted: noted.length };
+    } finally { toast = realToast; noteError = realNote; CLOUD.error = real; delete s.full; s.pendSince = pend; s.upFail = fail; upStreak = streak; }
+  })()`);
+  eq(lim, { told: 2, noted: 1 }, 'the mountain limit is told but not logged as an error; other reasons are logged');
+  const msgs = await g.ev(`[{ code: '42501' }, { code: '42703' }, { code: 'PGRST205' }, { message: 'Invalid API key' }, { code: 'anonymous_provider_disabled' }].map(setupProblem)`);
+  assert(msgs.every((m) => !/supabase|SQL/i.test(m)), 'server problems speak to players, not to whoever set up the database: ' + msgs.join(' | '));
   await g.click('#startBtn'); await g.wait(500);
   const cleared = await g.ev(`(async () => {
     state.history = []; const s = activeSlot(); CLOUD.lastUp = 0; CLOUD.sentJson = ''; await cloudSave(true);
