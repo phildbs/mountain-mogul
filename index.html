@@ -311,6 +311,7 @@ body.mapview .cmpfab, body.editor .cmpfab, body.pc-on .cmpfab, body.visiting .cm
 .lrow .l1 .swatch { width: 11px; height: 11px; border-radius: 3px; flex: none; }
 .lrow .l2 { display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: center; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .lrow .l2 b { color: var(--ink); font-weight: 600; }
+.lrow .l2 .btn.sm { padding: 4px 10px; font-size: 12px; min-height: 0; margin-left: auto; }
 .lrow .l3 { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 12px; color: var(--ink-2); }
 .lrow .l3 .muted { margin-left: auto; }
 .depth { position: relative; width: 70px; height: 6px; border-radius: 99px; background: rgba(20, 36, 58, 0.1); flex: none; }
@@ -848,6 +849,13 @@ body.mapview #tTraffic, body.mapview #tLabels, body.mapview #labels, body.mapvie
 .ed-tiles button:hover { border-color: rgba(20, 36, 58, 0.35); }
 .ed-tiles [data-tool=stream] svg, .ed-tiles [data-tool=pond] svg { color: #2f7fd0; }
 .ed-tiles button[aria-pressed="true"] svg { color: #fff; }
+.ed-card { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: min(380px, calc(100vw - 24px)); box-sizing: border-box; padding: 10px 12px; border-radius: 14px; background: #fff; box-shadow: 0 6px 24px rgba(20, 36, 58, 0.22); z-index: 30; pointer-events: auto; }
+.ed-card-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 14px; } .ed-card-h span { color: var(--ink-2); font-size: 12px; }
+.ed-card .ed-go { margin-top: 8px; } .ed-card .btn:disabled { opacity: 0.45; }
+@media (max-height: 560px) { /* a sideways phone: top right, beside the panel, with less text */
+  .ed-card { left: auto; right: 8px; top: 8px; bottom: auto; transform: none; width: min(330px, calc(100vw - 340px)); min-width: 260px; padding: 8px 10px; }
+  .ed-card .vhelp { display: none; } .ed-card .ed-ready { font-size: 12px; gap: 2px; } .ed-card .ed-go { gap: 6px; margin-top: 6px; } .ed-card .btn { padding: 7px 10px; font-size: 13px; }
+}
 .ed-hint { margin: 10px 0 2px; padding: 8px 10px; border-radius: 9px; background: rgba(47, 127, 208, 0.08); color: var(--ink); font-size: 12.5px; line-height: 1.4; }
 .ed-switch { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; font-size: 12px; color: var(--ink-2); line-height: 1.35; }
 .ed-switch b { color: var(--ink); }
@@ -10689,6 +10697,8 @@ function sheetAct(b) {
   else if (a === 'goLot') { const P = parks()[+b.dataset.i]; if (P) select({ kind: 'lot', obj: P }); }
   else if (a === 'roadsOpen') openRoads(b.dataset.v);
   else if (a === 'lotPick') startLotEdit(+b.dataset.i);
+  else if (a === 'lotConnect') connectLot(+b.dataset.i);
+  else if (a === 'rFinish' && rdraft && !rdraft.R) finishToLot(+b.dataset.i);
   else if (a === 'roadPick') { const R = proads().find((Q) => Q.id === +b.dataset.id); if (R) startRoadEdit(R); }
   else if (a === 'roadMain') startRoadEdit(MAIN_ROAD);
   else if (a === 'roadMainReset' && rdraft && rdraft.main) { rdraft.pts = mainCtrl0(); rdraft.info = null; roadHandlesSig = null; showRGhost(); renderSheet(); }
@@ -13681,7 +13691,12 @@ function simplifyPts(A, tol = 0.7) {
   for (let i = 1; i < A.length - 1; i++) { const d = distToSeg({ x: A[i][0], z: A[i][1] }, { x: a[0], z: a[1] }, { x: b[0], z: b[1] }); if (d > worst) { worst = d; k = i; } }
   return worst < tol ? [a, b] : [...simplifyPts(A.slice(0, k + 1), tol).slice(0, -1), ...simplifyPts(A.slice(k), tol)];
 }
-function roadsGestureEnd(g, p) {
+function roadsGestureEnd(g, p, cancel) {
+  // where the pointer lifted counts too: the last move a browser sends can be well short of it, or there may be none
+  // (a quick swipe). A touch the browser cancelled adds nothing, and a cancelled tap does nothing.
+  if (cancel) { if (g.what === 'road' ? !g.moved : g.moved < 1.5) { if (g.what === 'lot' && ldraft && !ldraft.P) ldraft = null; cdraft = g.what === 'paint' ? null : cdraft; clearRGhost(); showRGhost(); return; } p = null; }
+  if (p && g.what !== 'road' && distXZ(g.a, p) >= 1.5) roadsGestureMove(g, p);
+  if (p && g.what === 'road' && (g.moved || distXZ(g.raw[g.raw.length - 1], p) > tapR(p, fingerPx(), 1.5))) roadsGestureMove(g, p);
   if (g.what === 'lot') { if (g.moved < 1.5) { roadsTap(p || g.a); return; } if (ldraft) { ldraft.info = null; showRGhost(); } renderSheet(); return; }
   if (g.what === 'paint') { if (g.moved < 1.5) { cdraft = null; clearRGhost(); roadsTap(p || g.a); return; } renderSheet(); return; }
   if (!g.moved) { if (!g.more) roadsTap(p || g.start); else if (p) roadsTap(p); return; }
@@ -13748,7 +13763,7 @@ function commitLot() {
   if (gatesByRoads([P]).length) netChanged(); // beside a road already: an entrance onto it
   buildLot(); styleLot(); updateCash(true);
   const i = parks().indexOf(P);
-  toast(`${d.P ? 'Changed' : 'Built'} ${P.name} · ${parkSpaces(P)} spaces${isGarage(P) ? ` on ${parkLv(P)} levels` : ''} · ${cost.total >= 0 ? '−' : '+'}${money(Math.abs(cost.total))}${parkReached(i) ? '' : '. No road reaches it yet: draw one to its edge.'}`);
+  toast(`${d.P ? 'Changed' : 'Built'} ${P.name} · ${parkSpaces(P)} spaces${isGarage(P) ? ` on ${parkLv(P)} levels` : ''} · ${cost.total >= 0 ? '−' : '+'}${money(Math.abs(cost.total))}${parkReached(i) ? '' : '. No road reaches it yet: press Connect a road beside it.'}`);
   clearRDraft(); renderSheet(); scheduleSave();
 }
 const nextLotName = (w) => { const names = new Set(parks().map((Q) => Q.name)); let n = (w === 'Garage' ? parks().filter(isGarage).length : parks().length) + 1; while (names.has(`${w} ${n}`)) n++; return `${w} ${n}`; };
@@ -13866,7 +13881,8 @@ function commitRoad() {
   const opened = gatesByRoads(); if (opened.length) { netChanged(); buildLot(); } // lots it runs right beside get an entrance
   updateCash(true);
   const reached = parks().filter((P, i) => parkReached(i)).length, now = [...new Set([...(info.door && parkReached(parks().indexOf(info.door)) ? [info.door.name] : []), ...opened])];
-  toast(`${d.main ? 'Rerouted' : d.extended ? 'Extended' : d.R ? 'Changed' : 'Built'} ${name} · −${money(info.cost)}${now.length ? `. Cars can reach ${now.join(' and ')} now.` : ''}`);
+  const stuck = info.door && !d.main && !parkReached(parks().indexOf(info.door)) ? info.door.name : null; // it reaches the lot, but the road it leaves doesn't link back to town
+  toast(`${d.main ? 'Rerouted' : d.extended ? 'Extended' : d.R ? 'Changed' : 'Built'} ${name} · −${money(info.cost)}${now.length ? `. Cars can reach ${now.join(' and ')} now.` : ''}${stuck ? `. ${stuck} still has no way in: the road it leaves doesn’t link back to town.` : ''}`, !!stuck);
   clearRDraft(); renderSheet(); scheduleSave();
   return reached;
 }
@@ -13897,7 +13913,7 @@ function roadsToolSheet() {
     if (cdraft) return head + paintDraftHtml();
     const gm = lotKind() === 'garage';
     const rows = parks().map((P, i) => `<li class="lrow" data-action="lotPick" data-i="${i}"><div class="l1"><span class="swatch" style="background:#2565d4"></span><b>${esc(P.name)}</b><span class="pill ${parkReached(i) ? 'on' : 'warn'}">${parkReached(i) ? `${parkSpaces(P)} spaces` : 'No way in'}</span></div>
-      <div class="l2"><span>${isGarage(P) ? `Garage · ${parkLv(P)} levels of ${parkBase(P)}` : `${P.R} ${P.R === 1 ? 'aisle' : 'aisles'} of ${P.n * 2} spaces`}</span>${parkReached(i) ? '' : '<span>Draw a road to an entrance</span>'}</div></li>`).join('');
+      <div class="l2"><span>${isGarage(P) ? `Garage · ${parkLv(P)} levels of ${parkBase(P)}` : `${P.R} ${P.R === 1 ? 'aisle' : 'aisles'} of ${P.n * 2} spaces`}</span>${parkReached(i) ? '' : `<button class="btn secondary sm" data-action="lotConnect" data-i="${i}">Connect a road</button>`}</div></li>`).join('');
     return `${head}${night}<div class="seg" role="group" aria-label="What to build"><button data-action="lotKind" data-v="lot" aria-pressed="${!gm}">Surface lot</button><button data-action="lotKind" data-v="garage" aria-pressed="${gm}">Parking garage</button></div>
       ${gm ? `<p class="help"><b>${drag} on the map to draw a garage</b>, or <b>${drag.toLowerCase()} across the rows of a lot</b> to build a garage over just those rows, and keep the rest as a lot. Each level adds the same spaces again, up to ${GARAGE.max} levels. ${tap} a lot or garage to change it.</p>
         <p class="help">A space on a garage’s deck costs ${money(PARK_SPACE * GARAGE.deck)} to build, ${GARAGE.deck} times a surface space, but it’s cheaper to run: only the roof is plowed. On a snowy day, guests like finding their car under cover. Build one where the ground near the lifts is short.</p>`
@@ -13935,7 +13951,8 @@ function compactDraftHtml() {
   const xR = d.ext != null && !d.R && proads().find((Q) => Q.id === d.ext);
   return `<div class="sheet-title"><h3>${d.main ? 'The access road' : d.R ? esc(d.R.name) : xR && xR.kind === d.kind ? `${esc(xR.name)}, carried on` : 'New road'}${info ? ` · ${ftOfU(info.len)}` : ''}</h3><button class="x" data-action="rCancel" aria-label="Cancel">✕</button></div>
     ${info && info.problems.length ? `<p class="help warn">${esc(info.problems[0])}</p>` : (() => { const e = d.pts[d.pts.length - 1], Q = info && !d.main && !info.door && parks().find((L) => rectDist({ x: e[0], z: e[1] }, parkRect(L)) < 6);
-      return Q ? `<p class="help warn">It stops short of ${esc(Q.name)}: end it on the lot’s edge to bring cars in.</p>` : `<p class="help">${d.R ? 'Drag its points to change it.' : `${tap} where the road goes, or drag on from its end. End it on a lot’s edge.`}</p>`; })()}
+      return Q ? `<p class="help warn">Stops short of ${esc(Q.name)}. ${!d.R ? `<button class="link" data-action="rFinish" data-i="${parks().indexOf(Q)}">Finish it to the lot</button>` : 'End it on the lot’s edge to bring cars in.'}</p>`
+        : info && info.door && !d.main ? `<p class="help">Ends at <b>${esc(info.door.name)}</b>.</p>` : `<p class="help">${d.R ? 'Drag its points to change it.' : `${tap} where the road goes, or drag on from its end. End it on a lot’s edge.`}</p>`; })()}
     ${!d.R && !d.main ? routeSwitch() : ''}
     <div class="row">${!d.R && d.legs && d.legs.length ? '<button class="btn secondary" data-action="rLegBack">Undo last part</button>' : !d.R && d.pts.length > 1 ? '<button class="btn secondary" data-action="roadUndoPt">Undo point</button>' : ''}
     ${info ? `<button class="btn" data-action="roadBuild" ${!info.problems.length && !short && lotBuildable() ? '' : 'disabled'}>${short ? 'Need more cash' : `${d.R ? 'Apply' : 'Build'} · ${money(info.cost)}`}</button>` : ''}</div>
@@ -13983,7 +14000,7 @@ function roadDraftHtml() {
   const key = info ? `${netRev}:${JSON.stringify(d.pts)}:${d.kind}` : '';
   if (info && !info.problems.length && rWarn.key !== key) rWarn = { key, v: d.R ? cutOff(() => { if (d.main) state.mainRoad = d.pts; else state.proads = proads().map((Q) => (Q === d.R ? { ...Q, pts: d.pts, kind: d.kind } : Q)); }) : [] };
   const end = d.pts[d.pts.length - 1], shortOf = info && !d.main && !info.door && end && parks().find((Q) => rectDist({ x: end[0], z: end[1] }, parkRect(Q)) < 6); // ends near a lot, but not at its entrance
-  const warns = [...(info && !info.problems.length && rWarn.key === key ? rWarn.v : []), ...(shortOf ? [`It stops short of ${shortOf.name}: end it on the lot’s edge to bring cars in`] : [])];
+  const warns = [...(info && !info.problems.length && rWarn.key === key ? rWarn.v : []), ...(shortOf ? [`Stops short of ${shortOf.name}: end it on the lot’s edge to bring cars in`] : [])];
   const xR = d.ext != null && !d.R && proads().find((Q) => Q.id === d.ext);
   return `<div class="field-label">${d.main ? 'The access road' : d.R ? esc(d.R.name) : xR && xR.kind === d.kind ? `${esc(xR.name)}, carried on` : 'New road'}</div>
     ${!d.main ? `<div class="seg" role="group" aria-label="Road type">${Object.entries(RKIND).map(([k, v]) => `<button data-action="roadKind" data-v="${k}" aria-pressed="${k === d.kind}">${v.label}</button>`).join('')}</div>` : ''}
@@ -13992,12 +14009,12 @@ function roadDraftHtml() {
     ${info ? `<p class="help">Steepest: <b class="${info.steep > ROAD_GRADE ? 'neg' : ''}">${Math.round(info.steep * 100)}%</b> (a road can climb ${Math.round(ROAD_GRADE * 100)}%)</p>${problemsHtml(info.problems)}` : ''}
     ${!d.R && d.legs && d.legs.length ? '<button class="link" data-action="rLegBack">Undo the last part</button>' : ''}
     ${!d.R && d.from && d.pts.length < 2 && proads().some((Q) => Q.id === d.from) ? `<button class="link" data-action="roadPick" data-id="${d.from}">Change ${esc(proads().find((Q) => Q.id === d.from).name)} instead</button>` : ''}
-    ${warns.length ? `<p class="help warn">${esc(warns.join('. '))}.</p>` : ''}
+    ${warns.length ? `<p class="help warn">${esc(warns.join('. '))}.${shortOf && !d.R ? ` <button class="link" data-action="rFinish" data-i="${parks().indexOf(shortOf)}">Finish it to the lot</button>` : ''}</p>` : ''}
     ${info ? `<div class="costs"><span>${d.R ? 'New road' : 'Road'} · ${ftOfU(info.fresh)}</span><span>${money(Math.round(info.build - info.bridge * BRIDGE_U - info.trailBridges))}</span>
       ${info.trailBridges ? `<span>${info.overTrails.length === 1 ? `A bridge to carry ${esc(info.overTrails[0].name)} over it` : `Bridges to carry ${info.overTrails.length} trails over it`}</span><span>${money(info.trailBridges)}</span>` : ''}
       ${info.bridge ? `<span>A bridge over the creek · ${ftOfU(info.bridge)}</span><span>${money(Math.round(info.bridge * BRIDGE_U))}</span>` : ''}
       ${info.treeSet.size ? `<span>Clearing ${info.treeSet.size} trees</span><span>${money(info.treeSet.size * TREE_COST)}</span>` : ''}</div>
-      ${!d.main ? `<p class="help">${info.door ? `It reaches <b>${esc(info.door.name)}</b>. ` : ''}Plowing it costs ${money(Math.round(info.len * rkind({ kind: d.kind }).run * MOUNTAIN.costs))} a day.</p>` : ''}
+      ${!d.main ? `<p class="help">${info.door ? `Ends at <b>${esc(info.door.name)}</b>. ` : ''}Plowing it costs ${money(Math.round(info.len * rkind({ kind: d.kind }).run * MOUNTAIN.costs))} a day.</p>` : ''}
       <button class="btn wide" data-action="roadBuild" ${!info.problems.length && !short && lotBuildable() ? '' : 'disabled'}>${short ? `Need ${money(info.cost - state.cash)} more` : `${d.R ? 'Apply' : 'Build'} · ${money(info.cost)}`}</button>` : ''}
     ${d.R && !d.main ? `<button class="link" data-action="roadRemove">Remove ${esc(d.R.name)} · +${money(Math.round((d.R.cost || 0) * 0.25))}</button>` : ''}
     ${d.main && state.mainRoad ? '<button class="link" data-action="roadMainReset">Put it back on the map’s route</button>' : ''}
@@ -14095,7 +14112,7 @@ function updateDoorTags() {
       const d = gateDoor(P, g), el = document.createElement('button'), w = { x: d.x + d.ox * 1.2, z: d.z + d.oz * 1.2 };
       el.className = 'mapchip land'; el.innerHTML = `<i>P</i><span>${esc(P.name)}</span>`;
       el.title = `End a road here to reach ${P.name}`;
-      el.onclick = () => { if (rdraft && !rdraft.R) roadsTap({ x: d.x, z: d.z }); else toast('Drag from a road to start one, then end it here.'); };
+      el.onclick = () => doorTagTap(i, g);
       doorTagLayer.appendChild(el); doorTagEls.push({ el, x: w.x, z: w.z });
     }));
   }
@@ -14106,12 +14123,51 @@ function updateDoorTags() {
     if (vis) setTransform(el, `translate(${Math.round(q.x)}px, ${Math.round(q.y)}px) translate(-50%, -50%)`);
   }
 }
+// A road being drawn that stops short of lot i: the rest of the way, found from its end (in Straight lines too).
+function finishToLot(i) {
+  const P = parks()[i]; if (!P || !rdraft || rdraft.R) return;
+  const c = parkRect(P), r = routeDraft({ x: c.cx, z: c.cz });
+  if (!r.d) { toast(r.why, true); return; }
+  const legs = [...(rdraft.legs || []), rdraft.pts.length]; rdraft = r.d; rdraft.legs = legs; roadHandlesSig = null; showRGhost(); renderSheet();
+}
+// A P tag clicked: a road to that entrance. Drawing one already: it goes on from its end (point by point in Straight
+// lines); otherwise one is found from your roads, as a tap on the lot finds one (it used to say to drag from a road).
+function doorTagTap(i, g) {
+  const P = parks()[i]; if (!P || !roadsOk()) return;
+  if (!lotBuildable()) { toast('Roads are built overnight, while the resort is closed.'); return; }
+  if (rdraft && rdraft.R) { toast(`Finish changing ${rdraft.main ? 'the access road' : rdraft.R.name} first, or cancel it.`); return; }
+  const d = gateDoor(P, g);
+  if (rdraft) { roadsTap({ x: d.x, z: d.z }); return; }
+  connectLot(i, d);
+}
+// A road to lot i, found from your roads and ready to build (nothing is spent until Build): to the entrance at `at`,
+// or to whichever entrance (or new one on a side) a road can reach. Roads cut off from town aren't a start.
+function connectLot(i, at) {
+  const P = parks()[i]; if (!P || !roadsOk() || visiting) return;
+  if (state.tool !== 'roads') setTool('roads');
+  if (roadsTab() !== 'roads') { rtab = 'roads'; try { localStorage.setItem('mm.rtab', 'roads'); } catch (e) { /* fine */ } }
+  clearRDraft();
+  if (!lotBuildable()) { renderSheet(); toast('Roads are built overnight, while the resort is closed.'); return; }
+  const c = parkRect(P), cut = proads().filter((R) => !proadIn(R)), keep = state.proads;
+  if (cut.length) state.proads = proads().filter((R) => proadIn(R)); // only roads that link back to town
+  let r, other = false;
+  try {
+    r = at ? routeDraft({ x: at.x, z: at.z }) : null;
+    if (!r || !r.d || r.d.info.problems.length) { const w = routeDraft({ x: c.cx, z: c.cz }); if (w.d && (!r || !r.d || w.d.info.problems.length < r.d.info.problems.length)) { other = !!at; r = w; } }
+  } finally { if (cut.length) state.proads = keep; }
+  if (r.d) { r.d.info = null; if (r.d.from != null && !proads().some((R) => R.id === r.d.from)) r.d.from = undefined; }
+  if (!r.d) { renderSheet(); toast(r.why, true); return; }
+  rdraft = r.d; rdraft.legs = []; roadHandlesSig = null; showRGhost(); renderSheet();
+  if (!at) { const e = rdraft.pts[rdraft.pts.length - 1]; flyTo((e[0] + rdraft.pts[0][0]) / 2, (e[1] + rdraft.pts[0][1]) / 2); } // from a list: show it (a P tag is on screen already)
+  if (other) toast(`No road can reach that entrance, so this one goes to another side of ${P.name}.`);
+}
 // In Explore: a lot's panel.
 function lotSheet(P) {
   const i = parks().indexOf(P); if (i < 0) return '<p class="help">This lot is gone.</p>';
   const live = state.phase === 'open', used = stalls.filter((s) => s.lot === i && s.car).length;
   return `<div class="sheet-title"><span class="swatch" style="background:#2565d4"></span><h3>${esc(P.name)}</h3><button class="x" data-action="close" aria-label="Close">✕</button></div>
     <p class="help">${isGarage(P) ? `A parking garage: ${parkSpaces(P)} spaces on ${parkLv(P)} levels` : `${parkSpaces(P)} spaces in ${P.R} ${P.R === 1 ? 'aisle' : 'aisles'}`}${live ? ` · <b>${used}</b> in use` : ''}. ${parkReached(i) ? (lotOpenNow(i) ? 'Open today.' : 'Closed today in Operations.') : '<b>No road reaches an entrance</b>, so no cars park here. It costs nothing to run until one does.'}</p>
+    ${roadsOk() && newLots() && !parkReached(i) ? `<button class="btn wide" data-action="lotConnect" data-i="${i}" ${lotBuildable() ? '' : 'disabled'}>${lotBuildable() ? 'Connect a road' : 'Connect a road overnight'}</button>` : ''}
     ${roadsOk() ? `<button class="btn secondary wide" data-action="lotEdit">${lotBuildable() ? 'Change it' : 'Change it overnight'}</button>` : ''}
     <button class="link" data-action="manage" data-v="parking">Parking ›</button>`;
 }
@@ -31018,7 +31074,7 @@ function pointerEnd(e) {
   pointers.delete(e.pointerId);
   if (gesture && gesture.type === 'paint') { endStroke(); hover.dirty = true; }
   if (gesture && gesture.type === 'sculpt') { if (ED.draw && ED.draw.kind !== 'pond') { const p = pickTerrain(e.clientX, e.clientY); if (p) edDrawTo(p, true); } edStrokeEnd(); edSync(); hover.dirty = true; }
-  if (gesture && gesture.type === 'rdraw') { roadsGestureEnd(gesture, pickTerrain(e.clientX, e.clientY)); hover.dirty = true; }
+  if (gesture && gesture.type === 'rdraw') { roadsGestureEnd(gesture, e.type === 'pointercancel' ? null : pickTerrain(e.clientX, e.clientY), e.type === 'pointercancel'); hover.dirty = true; }
   if (gesture && gesture.type === 'orbit') { canvas.classList.remove('grabbing'); scheduleSave(); }
   if (gesture && gesture.type === 'pan') {
     canvas.classList.remove('grabbing');
@@ -34441,7 +34497,7 @@ const ED_HINT = {
   flatten: 'Press where the height is right, then drag: the ground comes to that height. Good for base areas and ponds.',
   rough: 'Drag to add knobs and gullies, for wilder terrain.',
   stream: 'Drag along the stream’s course, from its spring down the mountain.',
-  road: 'Drag from the edge of the map to where the base should be. The parking lot goes at its end. Zoom out if the edge is off the screen.',
+  road: 'Pick where the base should go, and a road comes in from the nearest edge of the map. Or drag from the edge to the base to draw it with bends. You see it before it’s laid.',
   pond: 'Paint a snowmaking pond on fairly flat ground. A resort here starts with it dug, for free; running snow guns on it still costs.',
   plant: 'Drag to plant forest, even above the treeline. Trees still keep off the road, streams and ponds.',
   cut: 'Drag to clear trees for open slopes, meadows or a base area. A resort here starts with that ground open.',
@@ -34551,31 +34607,117 @@ function edDrawEnd(cancel) {
   const D = ED.draw; ED.draw = null; edDrawLine();
   if (!cancel && D && D.kind === 'pond') return edPondEnd(D);
   if (cancel || !D) return;
-  if (D.pts.length < 2) { toast(D.kind === 'road' ? 'Drag the road from the edge of the map to where the base should be.' : 'Drag along the stream’s course to draw it.'); return; } // a tap: say how, rather than nothing
-  // Drawn from the base out to the edge: turn it round, so the base still goes where it starts.
-  const owned = (q) => inProperty(q.x, q.z);
-  if (D.kind === 'road' && !owned(D.pts[D.pts.length - 1]) && owned(D.pts[0])) D.pts.reverse();
+  if (D.kind === 'road') return edRoadDrawn(D.pts);
+  if (D.pts.length < 2) { toast('Drag along the stream’s course to draw it.'); return; } // a tap: say how, rather than nothing
   const L = edLinePoints(D.pts);
-  if (L.len < 10) { toast(D.kind === 'road' ? 'Drag the road from the edge of the map to where the base should be.' : 'Drag along the stream’s course to draw it.'); return; }
-  if (D.kind === 'stream') {
-    if (edCreeks().length >= MAX_CREEKS) { toast(`A mountain can have ${MAX_CREEKS} streams. Clear them to draw others.`, true); return; }
-    edPush();
-    edSetCreeks([...edCreeks(), L.pts]);
-    edApply(0, 0, WN, WN, true, true);
-    edChanged({ i0: 0, j0: 0, i1: WN, j1: WN });
-    return;
+  if (L.len < 10) { toast('Drag along the stream’s course to draw it.'); return; }
+  if (edCreeks().length >= MAX_CREEKS) { toast(`A mountain can have ${MAX_CREEKS} streams. Clear them to draw others.`, true); return; }
+  edPush();
+  edSetCreeks([...edCreeks(), L.pts]);
+  edApply(0, 0, WN, WN, true, true);
+  edChanged({ i0: 0, j0: 0, i1: WN, j1: WN });
+}
+/* ---------- The access road, as a preview first: Use road lays it (a save and a reload), Cancel drops it ---------- */
+// It used to be laid the moment the finger lifted, with no undo, and a road ending on a hillside then failed the
+// checklist (a road from (40, 40) to (40, 20): "210 ft too high"). Now the base and its checks show before anything
+// changes, and a tap moves the base. ED.prev: { pts: the drawn line in world units, the base last; edge: which map
+// edge the cars come from, 0 the nearest }. Kept out of ED.road and the saves until it's used.
+function edRoadDrawn(P) {
+  const owned = (q) => inProperty(q.x, q.z);
+  const len = P.reduce((a, q, i) => a + (i ? distXZ(q, P[i - 1]) : 0), 0);
+  if (P.length < 2 || len < 10) { // a tap, or a stroke too short to be a road: the base goes there
+    const b = P[P.length - 1];
+    const R = ED.prev, near = R && R.pts.length > 1 && distXZ(R.pts[R.pts.length - 1], b) < 25 && distXZ(R.pts[0], b) > 10; // near the base of a drawn road: it keeps its bends
+    ED.prev = near ? { ...R, pts: [...R.pts.slice(0, -1), { x: b.x, z: b.z }] } : { pts: [{ x: b.x, z: b.z }], edge: 0 };
+  } else {
+    if (!owned(P[P.length - 1]) && owned(P[0])) P = P.slice().reverse(); // drawn from the base out to the edge: turned round, so the base still goes where it starts
+    ED.prev = { pts: P.map((q) => ({ x: q.x, z: q.z })), edge: 0 };
   }
-  // The access road: the base (the main parking lot) goes at its end, so that has to be on the resort's own land; its
-  // start is carried out past the nearest edge of the map, where cars come from.
-  const [su, sv] = L.pts[0], G = FU0 / FN; // G: how far the map reaches past the land, in u
-  // The test is the dashed line itself (the land a resort starts with), not the mountain's frame: on a Large map or with
-  // land painted Yours at start, the two differ.
-  const end = D.pts[D.pts.length - 1];
-  if (!owned(end) || Math.abs(end.x) > HALF - 6 || Math.abs(end.z) > HALF - 6) { toast('End the road inside the dashed line: the base goes where it ends.', true); return; }
-  const out = [[su + G, [-G - 0.16, sv]], [1 + G - su, [1 + G + 0.16, sv]], [sv + G, [su, -G - 0.16]], [1 + G - sv, [su, 1 + G + 0.16]]].sort((a, b) => a[0] - b[0])[0];
-  ED.road = [out[1], ...(out[0] > 0.03 ? [L.pts[0]] : []), ...L.pts.slice(1)];
-  ED.noRoad = false; ED.saved = false;
-  if (edSave()) location.reload(); // the base, its lot and the drive in are laid out when the page loads
+  edPrevShow();
+}
+// The road as the mountain keeps it (u, v points): the line, its start carried out past a map edge (the nearest, or
+// another with edge), where cars come from.
+function edRoadOf(R) {
+  const P = R.pts, toUV = (q) => [Math.round((q.x + HALF - FU0) / FN * 1000) / 1000, Math.round((FV0 - q.z - HALF) / FN * 1000) / 1000];
+  const L = P.length > 1 ? edLinePoints(P).pts : [toUV(P[0])], [su, sv] = L[0], G = FU0 / FN; // G: how far the map reaches past the land, in u
+  const outs = [[su + G, [-G - 0.16, sv]], [1 + G - su, [1 + G + 0.16, sv]], [sv + G, [su, -G - 0.16]], [1 + G - sv, [su, 1 + G + 0.16]]].sort((a, b) => a[0] - b[0]), out = outs[(R.edge || 0) % 4];
+  return [out[1], ...(out[0] > 0.03 || L.length < 2 ? [L[0]] : []), ...L.slice(1)];
+}
+// The base's checks at e (world units), as the checklist makes them; `est`: before the road is laid, which grades the
+// ground beside it, so the heights are close but not final.
+function edBaseChecks(e, est) {
+  const out = [], show = (p) => ` <button class="link" data-show="${Math.round(p.x)},${Math.round(p.z)}">Show</button>`, ab = est ? 'about ' : '';
+  let lo = Infinity, at = null;
+  for (let j = PLAY0; j <= PLAY1; j++) for (let i = PLAY0; i <= PLAY1; i++) if (HT[j * NV + i] < lo) { lo = HT[j * NV + i]; at = { x: i - HALF, z: j - HALF }; } // (as the game measures the base: over the property square)
+  const he = sampleGrid(HT, e.x + HALF, e.z + HALF), up = he - lo;
+  out.push(up <= ED_BASE_UP ? { ok: true, html: est ? 'The base is on the lowest ground' : 'Access road, with the base on the lowest ground' }
+    : { ok: false, html: `The base is ${ab}${fmtFt(Math.round(up * FT_PER_UNIT / 10) * 10)} above the lowest ground${show(at)}: raise that spot, or lower the base`,
+      msg: 'The base has to be the lowest ground on the land, or lifts can’t start there. Raise the low spot, or lower the ground where the road ends.' });
+  let flat = 0, n = 0;
+  for (let j = -12; j <= 12; j++) for (let i = -12; i <= 12; i++) {
+    const x = Math.round(e.x) + i, z = Math.round(e.z) + j;
+    if (i * i + j * j > 144 || !inProperty(x, z)) continue;
+    n++; if (sampleGrid(GR, x + HALF, z + HALF) < 0.15) flat++;
+  }
+  out.push(flat >= ED_FLAT * n ? { ok: true, html: 'Flat room for parking and a lodge' }
+    : { ok: false, html: `Too steep where the road ends${show(e)}: flatten about ${fmtFt(Math.round(24 * FT_PER_UNIT / 50) * 50)} across for parking and a lodge`,
+      msg: 'The base needs flat room for the parking lot and a lodge. Use Flatten around the end of the road.' });
+  return out;
+}
+let edPrevMesh = null;
+function edPrevClear() {
+  if (edPrevMesh) { scene.remove(edPrevMesh); edPrevMesh.traverse((m) => { if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }); edPrevMesh = null; }
+  ED.prev = null; const c = $('edRoadCard'); if (c) c.hidden = true;
+}
+// Where the base can go: inside the dashed line, off the map's margin.
+const edBaseIn = (e) => inProperty(e.x, e.z) && Math.abs(e.x) <= HALF - 6 && Math.abs(e.z) <= HALF - 6;
+function edPrevShow() {
+  const R = ED.prev; if (!R) return edPrevClear();
+  if (edPrevMesh) { scene.remove(edPrevMesh); edPrevMesh.traverse((m) => { if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }); }
+  const road = edRoadOf(R), lim = HALF - 0.5, W = road.map(([u, v]) => ({ x: clamp(FU0 + u * FN - HALF, -lim, lim), z: clamp(FV0 - v * FN - HALF, -lim, lim) }));
+  const e = W[W.length - 1], inside = edBaseIn(e), checks = inside ? edBaseChecks(e, true) : [], good = inside && checks.every((c) => c.ok);
+  // the line, laid over the ground every unit or so; a ring round the base the size of the flat room it needs; a dot where cars come in
+  const line = []; for (let k = 0; k < W.length - 1; k++) { const a = W[k], b = W[k + 1], n = Math.max(1, Math.ceil(distXZ(a, b))); for (let t = 0; t < n; t++) { const x = lerp(a.x, b.x, t / n), z = lerp(a.z, b.z, t / n); line.push(new THREE.Vector3(x, heightAt(x, z) + 0.6, z)); } }
+  line.push(new THREE.Vector3(e.x, heightAt(e.x, e.z) + 0.6, e.z));
+  const col = !inside ? 0xc8402f : good ? 0x2c9a55 : 0xd88a1c, G = new THREE.Group();
+  const L = new THREE.Line(new THREE.BufferGeometry().setFromPoints(line), new THREE.LineBasicMaterial({ color: 0x2b2f38, depthTest: false }));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(11, 12, 48).rotateX(-Math.PI / 2).translate(e.x, heightAt(e.x, e.z) + 0.8, e.z), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide }));
+  const dot = (p, c, r) => new THREE.Mesh(new THREE.CircleGeometry(r, 20).rotateX(-Math.PI / 2).translate(p.x, heightAt(p.x, p.z) + 0.9, p.z), new THREE.MeshBasicMaterial({ color: c, depthTest: false, side: THREE.DoubleSide }));
+  G.add(L, ring, dot(e, col, 1.6), dot(W[0], 0x2b2f38, 1.6));
+  G.traverse((m) => { m.renderOrder = 7; m.frustumCulled = false; }); scene.add(G); edPrevMesh = G;
+  let len = 0; for (let k = 1; k < W.length; k++) len += distXZ(W[k], W[k - 1]);
+  let c = $('edRoadCard');
+  if (!c) { c = document.createElement('div'); c.id = 'edRoadCard'; c.className = 'ed-card'; $('hud').appendChild(c); for (const ev of ['pointerdown', 'wheel']) c.addEventListener(ev, (x) => x.stopPropagation()); c.addEventListener('click', edPrevClick); }
+  const tap = edTouch ? 'Tap' : 'Click';
+  const hint = !inside ? `Move the base inside the dashed line: ${tap.toLowerCase()} there, or draw the road again.`
+    : good ? `${tap} to move the base, or drag from the edge to draw the road again, with bends. Heights are close, not final, until the road is laid.`
+    : `${tap} somewhere else to move the base, or use the road anyway and shape the ground after: the checklist says when the mountain is ready.`;
+  c.innerHTML = `<div class="ed-card-h"><b>Access road</b><span>Town to base · ${ftOfU(len)}</span></div>
+    <ul class="ed-ready">${inside ? '<li class="ok"><span>The base is inside the dashed line</span></li>' : '<li class="todo"><span>The base is outside the dashed line</span></li>'}${checks.map((k) => `<li class="${k.ok ? 'ok' : 'todo'}"><span>${k.html}</span></li>`).join('')}</ul>
+    <p class="vhelp">${hint}</p>
+    <div class="ed-go"><button class="btn" id="edPrevUse" ${inside ? '' : 'disabled'}>Use road</button><button class="btn secondary" id="edPrevEdge" title="Bring the road in from another edge of the map">Another edge</button><button class="btn secondary" id="edPrevNo">Cancel</button></div>`;
+  c.hidden = false;
+  hover.dirty = true;
+}
+function edPrevClick(e) {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.show) { const [x, z] = b.dataset.show.split(',').map(Number); flyTo(x, z); return; }
+  if (b.id === 'edPrevNo') edPrevClear();
+  else if (b.id === 'edPrevEdge' && ED.prev) { ED.prev.edge = ((ED.prev.edge || 0) + 1) % 4; edPrevShow(); }
+  else if (b.id === 'edPrevUse') edPrevUse();
+}
+// Use road: the mountain takes it, and the page loads again to lay out the base, its lot and the drive in. If it
+// can't be kept (storage full), nothing changes and the preview stays.
+function edPrevUse() {
+  const R = ED.prev; if (!R) return false;
+  const road = edRoadOf(R), r = road[road.length - 1], e = { x: FU0 + r[0] * FN - HALF, z: FV0 - r[1] * FN - HALF };
+  if (!edBaseIn(e)) { toast('End the road inside the dashed line: the base goes where it ends.', true); return false; }
+  const was = [ED.road, ED.noRoad, ED.saved];
+  ED.road = road; ED.noRoad = false; ED.saved = false;
+  if (edSave()) { location.reload(); return true; }
+  [ED.road, ED.noRoad, ED.saved] = was;
+  toast('The road couldn’t be kept: this browser’s storage is full. Delete a mountain you no longer want, then try Use road again.', true);
+  return false;
 }
 function edClearStreams() {
   if (!edCreeks().length) return;
@@ -34806,22 +34948,10 @@ function edDelete(key) {
 const ED_VERT = 500, ED_BASE_UP = 2, ED_FLAT = 0.65;
 function edCheck() {
   const out = [], road = !!ED.road || !ED.noRoad;
-  if (!road) return [{ ok: false, html: '<button class="link" data-pick="road">Draw an access road</button> to play: the base goes where it ends', msg: 'Draw an access road first: pick Access road and drag from the edge of the map to where the base should be.' }];
-  let lo = Infinity, at = null;
-  for (let j = PLAY0; j <= PLAY1; j++) for (let i = PLAY0; i <= PLAY1; i++) if (HT[j * NV + i] < lo) { lo = HT[j * NV + i]; at = { x: i - HALF, z: j - HALF }; } // (as the game measures the base: over the property square)
-  const e = roadEnd(), he = sampleGrid(HT, e.x + HALF, e.z + HALF), up = he - lo, show = (p) => ` <button class="link" data-show="${Math.round(p.x)},${Math.round(p.z)}">Show</button>`;
-  out.push(up <= ED_BASE_UP ? { ok: true, html: 'Access road, with the base on the lowest ground' }
-    : { ok: false, html: `The base is ${fmtFt(Math.round(up * FT_PER_UNIT / 10) * 10)} above the lowest ground${show(at)}: raise that spot, or lower the base`,
-      msg: 'The base has to be the lowest ground on the land, or lifts can’t start there. Raise the low spot, or lower the ground where the road ends.' });
-  let flat = 0, n = 0;
-  for (let j = -12; j <= 12; j++) for (let i = -12; i <= 12; i++) {
-    const x = Math.round(e.x) + i, z = Math.round(e.z) + j;
-    if (i * i + j * j > 144 || !inProperty(x, z)) continue;
-    n++; if (sampleGrid(GR, x + HALF, z + HALF) < 0.15) flat++;
-  }
-  out.push(flat >= ED_FLAT * n ? { ok: true, html: 'Flat room for parking and a lodge' }
-    : { ok: false, html: `Too steep where the road ends${show(e)}: flatten about ${fmtFt(Math.round(24 * FT_PER_UNIT / 50) * 50)} across for parking and a lodge`,
-      msg: 'The base needs flat room for the parking lot and a lodge. Use Flatten around the end of the road.' });
+  if (!road) return [{ ok: false, html: '<button class="link" data-pick="road">Draw an access road</button> to play: the base goes where it ends', msg: 'Draw an access road first: pick Access road, then pick where the base should go.' }];
+  const e = roadEnd(), show = (p) => ` <button class="link" data-show="${Math.round(p.x)},${Math.round(p.z)}">Show</button>`;
+  out.push(...edBaseChecks(e));
+  let lo = Infinity; for (let j = PLAY0; j <= PLAY1; j++) for (let i = PLAY0; i <= PLAY1; i++) lo = Math.min(lo, HT[j * NV + i]);
   if (ED.land && !inProperty(e.x, e.z)) out.push({ ok: false, html: `The base isn’t on land a resort starts with${show(e)}: paint it Yours at start`, msg: 'Where the road ends has to be on land the resort starts with. Pick Land, then Yours at start, and paint the squares round the base.' });
   const vert = Math.round((MOUNTAIN.summitH - lo) * FT_PER_UNIT / 10) * 10;
   out.push(vert >= ED_VERT ? { ok: true, html: `${fmtFt(vert)} of vertical` }
@@ -34857,6 +34987,7 @@ function edNumbers() {
     <small>${DIFF.map((D, i) => `${D.name} ${pct(i)}%`).join(' · ')}</small>`;
 }
 function edSync() {
+  if (ED.prev && ED.tool !== 'road') edPrevClear(); // another tool picked: the road not used is dropped
   for (const b of document.querySelectorAll('#edPanel [data-tool]')) b.setAttribute('aria-pressed', ED.paint && b.dataset.tool === ED.tool);
   for (const b of document.querySelectorAll('#edPanel [data-mode]')) b.setAttribute('aria-pressed', (b.dataset.mode === 'shape') === ED.paint);
   $('edUndo').disabled = !ED.undo.length; $('edRedo').disabled = !ED.redo.length;
@@ -35243,7 +35374,8 @@ function editorStart() {
   window.addEventListener('pagehide', edSave);
   window.addEventListener('keydown', (e) => {
     if (typingIn(document.activeElement) || dialogOpen()) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopImmediatePropagation(); edUndo(e.shiftKey); edSync(); }
+    if (e.key === 'Escape' && ED.prev) { e.stopImmediatePropagation(); edPrevClear(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopImmediatePropagation(); edUndo(e.shiftKey); edSync(); }
     else if (!e.ctrlKey && !e.metaKey && /^[1-6bkptl]$/i.test(e.key)) e.stopImmediatePropagation(); // no building tools or days here
     else if (e.key === '[' || e.key === ']') { ED.r = clamp(ED.r + (e.key === ']' ? 1 : -1), 2, 30); $('edSize').value = ED.r; edSync(); hover.dirty = true; }
   }, true);
@@ -35396,6 +35528,15 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.75.0', date: 'Dec 17, 2026', title: 'Easier roads', sum: 'Roads to a parking lot are easier: Connect a road beside a lot with no way in, and a click on a lot’s P tag finds a road there. In the mountain maker, the access road shows its base and checks before it’s laid.', items: [
+    'Connect a road: a lot with no way in has a button beside it in Parking and on its card. It lays out a road from your roads, with the price, and nothing is spent until you press Build.',
+    'Clicking (or tapping) a lot’s P tag now finds a road to that entrance, even before you’ve started a road. It used to tell you to drag from a road first.',
+    'A road you paint by hand ends where you let go. A quick swipe used to stop short of the lot, or draw nothing at all.',
+    'A road that stops short of a lot says so, with Finish it to the lot. One that gets there says Ends at, and the lot’s name.',
+    'If a road reaches a lot but leaves from a road that doesn’t link back to town, building it now says the lot still has no way in.',
+    'Mountain maker: tap where the base should go, and an access road comes in from the nearest edge of the map. Or drag one from the edge, with bends, as before.',
+    'Mountain maker: the road is shown before it’s laid, with whether the base is inside the dashed line, on the lowest ground and on flat room. Tap to move the base, try Another edge, then Use road or Cancel. It used to be laid at once, with no undo.',
+  ] },
   { v: '4.74.0', date: 'Dec 17, 2026', title: 'French and Nordic trail signs', sum: 'Trail signs in Menu › Settings now has three choices: North American, Alps, and France and Nordic (green, blue, red and black).', items: [
     'A third choice in Menu › Settings › Trail signs: France and Nordic, with green, blue, red and black runs, as in France, Spain and Scandinavia. Thanks, Maple Mountain!',
     'The European signs from 4.72 are now called Alps: blue, red, black, and two black discs for experts. If you picked them, they stay on.',

@@ -35,7 +35,7 @@ export default async function ({ browser, url }) {
     const P = parks()[1]; openRoads('roads'); setRouteAuto(false);
     const go = (u) => { clearRDraft(); const q = parkAt(P, u, parkD(P) / 2), h = roadHit({ x: -45, z: 76.8 }); roadsTap(h.pt); roadsTap(q); const info = roadCheck(rdraft); return { door: info.door && info.door.name, html: roadDraftHtml() }; };
     const near = go(-2.6), far = go(-4.5); clearRDraft();
-    return { reached: parkReached(1), near: near.door, farDoor: far.door, warn: /stops short of/.test(far.html), name: P.name }; })()`);
+    return { reached: parkReached(1), near: near.door, farDoor: far.door, warn: /stops short of/i.test(far.html), name: P.name }; })()`);
   eq([l.reached, l.near, l.farDoor, l.warn], [false, l.name, null, true], 'ending 2.6 off the lot reaches its entrance; 4.5 off, it says it stops short');
 
   // 4) A lot right beside one of your roads, with no entrance: building it, or a road, gives it one onto that road.
