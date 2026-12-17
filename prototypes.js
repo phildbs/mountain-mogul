@@ -4,7 +4,7 @@
    To ship one: copy its model into index.html, give it a BTYPES entry, a BICON, a place in BGROUPS and a
    CHANGES line, then take it out of here.
 
-   Each prototype: name, status ('idea', 'looks right' or 'ready to ship'), note (what it is and what's still open),
+   Each prototype: name, status ('idea', 'looks right' or 'ready to ship'), pack (the release it's held for, if any), note (what it is and what's still open),
    w and d (its footprint, as in BTYPES), tiers (shapes, one row each in the viewer), hues (colour choices, saved
    as B.hue like string lights and fences) and model(tier, b), where b = { hue, summer, name }.
 
@@ -14,7 +14,7 @@
    snowman    Snowman           idea   melts to a puddle in summer
    icesculpt  Ice sculpture     idea   snowflake or bear, lit from below after dark; melts in summer
    fountain   Fountain          idea   frozen with icicles in winter, running in summer
-   dome       Warming hut       idea   clear geodesic dome with a table inside (replaced the igloo, Phil, Dec 17)
+   dome       Warming hut       looks right, Decor pack   clear geodesic dome, igloo-style tunnel door (Phil, Dec 17: "great… add to the decor pack")
    statue     Skier statue      idea   bronze, stone or gold */
 
 // Materials only prototypes use. Flags and banners are thin, so both sides draw.
@@ -311,7 +311,7 @@ const PROTOS = {
     note: 'Clear ice on a plinth of blocks, lit blue from below. Best seen in the evening. Melts in summer.' },
   fountain: { name: 'Fountain', status: 'idea', w: 2.0, d: 2.0, model: protoFountain,
     note: 'Frozen over with icicles in winter, running in summer. Try the Summer button.' },
-  dome: { name: 'Warming hut', status: 'idea', w: 1.6, d: 1.6, model: protoDome,
+  dome: { name: 'Warming hut', status: 'looks right', pack: 'Decor pack', w: 1.6, d: 1.6, model: protoDome,
     note: 'A clear dome with an igloo-style tunnel and zip-up door, a picnic table and fairy lights inside, from Phil’s photo. Seats six. Later it could warm guests up like a fire pit, and stay up in summer.' },
   statue: { name: 'Skier statue', status: 'idea', w: 0.8, d: 0.8, hues: STATUE_FINISH.map((s) => s.label), model: protoStatue,
     note: 'A racer in a tuck on a stone plinth, for the village square.' },
