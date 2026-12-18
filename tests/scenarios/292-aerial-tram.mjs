@@ -69,4 +69,20 @@ export default async function ({ browser, url }) {
     for (const t of [700, 955]) { while (state.phase === 'open' && state.time < t) simStep(1.5); updateChairs(); out.push(L.cabinGlow.visible); }
     return out; })()`);
   eq(lights, [false, true], 'the cabins light up as dusk falls');
+
+  // a gondola crossing the line just past the bottom station (Phil, Dec 18): the ropes can't rise inside the station,
+  // and chasing the crossing raised the next tower 16 times over, a steel frame 36 units tall beside the station
+  const tall = await g.ev(`(() => { const T = world.lifts.find(isTram), L = T.lay, ux = L.dx / L.hlen, uz = L.dz / L.hlen, out = [];
+    for (const d of [2.5, 3.5, 5, 7]) for (const ang of [Math.PI / 2, 0.6]) {
+      const c = { x: T.a.x + ux * d, z: T.a.z + uz * d }, vx = ux * Math.cos(ang) - uz * Math.sin(ang), vz = uz * Math.cos(ang) + ux * Math.sin(ang);
+      const G = { id: 1e6, type: 'gondola', a: { x: c.x - vx * 25, z: c.z - vz * 25 }, b: { x: c.x + vx * 25, z: c.z + vz * 25 } };
+      G.lay = liftLayout(G.a, G.b, 'gondola'); world.lifts.push(G);
+      const lay = layOf(T); world.lifts.pop();
+      const crossed = liftCrossings(T.a, T.b, 'tram', T).length > 0;
+      out.push({ d, crossed, tallest: Math.max(0, ...lay.sup.filter((p) => !p.term && !p.belt).map((p) => p.y - heightAt(T.a.x + lay.dx * p.s, T.a.z + lay.dz * p.s))) });
+    }
+    return out; })()`);
+  console.log('    crossing by the station', JSON.stringify(tall.map((t) => [t.d, t.crossed, +t.tallest.toFixed(1)])));
+  assert(tall.some((t) => t.crossed), 'the test gondola crosses the tram line');
+  for (const t of tall) assert(t.tallest < 11, `no giant tower with a lift crossing ${t.d} units from the station (${t.tallest.toFixed(1)})`);
 }
