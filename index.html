@@ -10616,7 +10616,8 @@ function liftSheet(L) {
     <div class="status"><span class="pill ${L.planOff || !L.open || liftPlanMode(L) === 'off' ? 'off' : liftPlanMode(L) === 'slow' ? 'slow' : 'on'}">${L.planOff ? 'Off today' : !L.open ? 'Stopped' : liftPlanMode(L) === 'off' ? 'Off in plan' : liftPlanMode(L) === 'slow' ? 'Running slow' : 'Running'}</span>
       <span class="muted">${type.long}${L.learn ? ' · learners only' : ''}</span>
       <button class="link" data-action="toggleOpen">${L.open ? 'Stop lift' : 'Start lift'}</button></div>
-    ${state.phase === 'open' && today ? `<div class="field-label">Today</div><p class="conn"><b>${liftInLine(L) * AGENT}</b> in line · about ${Math.round(liftWaitShown(L))} min wait · ${liftRiding(L) * AGENT} riding<br>${((today.liftRiders[L.id] || 0) * AGENT).toLocaleString('en-US')} rides so far · power ${money(Math.round((today.liftCost || {})[L.id] || 0))}</p>` : ''}
+    ${state.phase === 'open' && today ? `<div class="field-label">Today</div><p class="conn"><b>${liftInLine(L) * AGENT}</b> in line · about ${Math.round(liftWaitShown(L))} min wait · ${liftRiding(L) * AGENT} riding<br>${((today.liftRiders[L.id] || 0) * AGENT).toLocaleString('en-US')} rides so far · power ${money(Math.round((today.liftCost || {})[L.id] || 0))}</p>${visiting ? '' : `<div class="asset-plan"><span>Right now</span>${opsSeg('liftNow', L.id, liftNowMode(L), LIFT_MODES, `Right now: ${L.name}`)}</div>
+      <p class="help">Until tonight. Slow carries ${Math.round((1 - SLOW.speed) * 100)}% fewer guests for ${Math.round((1 - SLOW.cost) * 100)}% less power; Off saves it all. Guests notice cutbacks.</p>`}` : ''}
     <dl class="kv">
       <div><dt>Capacity</dt><dd>${slow ? `${liftCapShown(L).toLocaleString('en-US')}/hr<br><small class="muted">Slow · ${s.cap.toLocaleString('en-US')} at full speed</small>` : `${s.cap.toLocaleString('en-US')}/hr`}</dd></div>
       <div><dt>Ride time</dt><dd>${fmtTime(slow ? s.ride / SLOW.speed : s.ride)}</dd></div>
@@ -10947,6 +10948,7 @@ function sheetAct(b) {
   }
   else if (a === 'liftColor' && selected?.kind === 'lift') setLiftColor(obj, +b.dataset.v);
   else if (a === 'toggleOpen' && obj) setOpen(selected.kind, obj, !obj.open);
+  else if (a === 'liftNow' && obj && selected?.kind === 'lift') setLiftNow(obj, b.dataset.v);
   else if (a === 'parkPick') { parkDraft = { type: FEATS[b.dataset.v] ? b.dataset.v : null, site: null, sel: null, moving: null }; clearParkGhost(); renderSheet(); }
   else if (a === 'parkBuild') parkBuild();
   else if (a === 'parkRemove') parkRemove(b.dataset.v === 'keep');
@@ -10976,6 +10978,7 @@ function sheetAct(b) {
   else if (a === 'qGlade') { const A = areaById(+b.dataset.id); if (isGlade(A)) { pushUndo(`${A.closed ? 'opening' : 'closing'} a ${gladeWord(A)}`); A.closed = !A.closed; A.snowClosed = undefined; computeNetwork(); labelsDirty = true; scheduleSave(); renderSheet(); } }
   else if (a === 'bulkOpen') { const k = b.dataset.v, shown = listedItems(); setItemsOpen(k === 'bad' ? toCloseBad() : k === 'good' ? toReopen() : k === 'open' ? shown.filter((it) => !itemOpen(it)) : shown.filter(itemOpen), k === 'good' || k === 'open', k === 'bad'); }
   else if (a === 'qLift') { const L = liftById(+b.dataset.id); if (L) setOpen('lift', L, !L.open); }
+  else if (a === 'qLiftSlow') { const L = liftById(+b.dataset.id); if (L) setLiftNow(L, liftMode(L) === 'slow' ? 'full' : 'slow'); }
   else if (a === 'fleetPlace') { const G = giftGarage(); if (G) pickBuilding('garage', G.tier); }
   else if (a === 'groomOrder') { state.groomOrder = b.dataset.v === 'busy' ? 'busy' : 'easy'; renderSheet(); scheduleSave(); }
   else if (a === 'qGroom') { const t = trailById(+b.dataset.id); if (t) { const v = !t.groomed; for (const P of partsOf(t)) { P.groomed = v; updateTrailSnow(P, todayWx()); } renderSheet(); scheduleSave(); } }
@@ -16327,6 +16330,24 @@ function resumeOps(ops) {
   if (ops) for (const id of ops.off || []) { const L = liftById(id); if (L && L.open) { L.open = false; L.planOff = true; } }
   styleLot();
 }
+// Change one lift's speed for the rest of today, from its panel or the Lifts list (a player's idea, Dec 18).
+// Off holds it like a plan's Off, so it runs again tomorrow. Guests who arrive from now on see the cutback (or its end).
+function setLiftNow(L, m) {
+  if (visiting || state.phase !== 'open' || !runOps || !LIFT_MODES.some(([k]) => k === m)) return;
+  runOps.lifts[L.id] = m;
+  runOps.off = runOps.off.filter((id) => id !== L.id);
+  if (m === 'off') {
+    if (L.open) {
+      L.open = false; L.planOff = true;
+      for (const g of L.queue.splice(0)) { if (L.fromBase) baseDecision(g); else hikeOut(g); }
+      if (L.midUp) for (const g of L.midUp.queue.splice(0)) hikeOut(g);
+    }
+    if (L.planOff) runOps.off.push(L.id);
+  } else { L.open = true; L.planOff = false; }
+  if (today && !state.summer) today.letdown = letdownFor(runOps, state.day);
+  labelsDirty = true; renderSheet(); scheduleSave();
+}
+const liftNowMode = (L) => (L.planOff || !L.open ? 'off' : liftMode(L));
 // How much a plan cuts back, from 0 (everything running) up; guests' disappointment scales with it.
 function cutbackScore(ops) {
   let s = 0;
@@ -30669,7 +30690,7 @@ function liftsList() {
     return `<li class="lrow" data-action="goTo" data-k="lift" data-id="${L.id}">
       <div class="l1"><span class="swatch" style="background:${hexOf(L.color)}"></span><b>${esc(L.name)}</b><span class="pill ${cls}">${word}</span></div>
       <div class="l2"><span>${type.name} · ${cap.toLocaleString('en-US')}/hr</span>${now}${rides != null ? `<span>${rides.toLocaleString('en-US')} rides${live ? ' today' : ' last day'}</span>` : ''}${avg != null ? `<span>~${Math.round(avg)} min wait</span>` : ''}</div>
-      <div class="l3">${chip('qLift', L.id, L.open, L.open ? (cls === 'off' ? 'Off in plan' : 'Running') : L.planOff ? 'Off today' : 'Stopped')}${cost != null ? `<span class="muted">Power ${money(cost)}${live ? ' so far' : ' last day'}</span>` : ''}</div>
+      <div class="l3">${chip('qLift', L.id, L.open, L.open ? (cls === 'off' ? 'Off in plan' : 'Running') : L.planOff ? 'Off today' : 'Stopped')}${live && L.open ? chip('qLiftSlow', L.id, liftMode(L) === 'slow', 'Slow today') : ''}${cost != null ? `<span class="muted">Power ${money(cost)}${live ? ' so far' : ' last day'}</span>` : ''}</div>
     </li>`;
   }).join('');
   return `<p class="lsum"><b>${running.length}</b> of ${Ls.length} running${live ? ` · <b>${riding}</b> riding · <b>${line}</b> in line` : ''}</p>
@@ -30988,7 +31009,7 @@ function assetPlans(kind, obj) {
   const kinds = OPS_KINDS.filter(([k]) => lift || !(k === 'summer' ? SUMMER_SHUT : WINTER_SHUT).includes(obj.type)); // no row for a plan it's always shut in
   return `<div class="field-label">Operating plans</div><div class="asset-plans">${kinds.map(([k, label, note]) =>
     `<div class="asset-plan"><span title="${esc(note)}">${label}</span>${opsSeg(lift ? 'opsLift' : 'opsBld', obj.id, lift ? liftModeIn(o.plans[k], obj) : bldModeIn(o.plans[k], obj), modes, `${label}: ${obj.name}`, k)}</div>`).join('')}</div>
-    <p class="help">${state.phase === 'open' ? 'Changes apply from tomorrow. ' : ''}Shared with <button class="link" data-action="opsOpen">Operations</button>.${lift && !obj.open && !obj.planOff ? ' This lift is manually stopped; start it to let the plan run it.' : ''}</p>`;
+    <p class="help">${state.phase === 'open' ? `Changes apply from tomorrow${lift ? '; Right now above changes today' : ''}. ` : ''}Shared with <button class="link" data-action="opsOpen">Operations</button>.${lift && !obj.open && !obj.planOff ? ' This lift is manually stopped; start it to let the plan run it.' : ''}</p>`;
 }
 const LIFT_COLOR_NAMES = ['Orange', 'Blue', 'Gold', 'Green', 'Purple', 'Teal', 'Pink', 'Slate'];
 function liftColorPicker(L) {
@@ -35899,6 +35920,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.77.0', date: 'Dec 18, 2026', title: 'Change a lift’s speed mid-day', sum: 'While you’re open, a lift’s card has Right now: Full, Slow or Off for the rest of the day. The Lifts list has a Slow today switch too.', items: [
+    'While you’re open, a lift’s card has Right now: Full, Slow or Off. It changes the lift straight away and lasts until tonight. Your Operations plans are left as they are.',
+    'Slow carries 30% fewer guests and uses 40% less power. Off saves all of it, and the guests in line go elsewhere. Full gets it moving again.',
+    'The Lifts list has a Slow today switch on each running lift, for changing several quickly.',
+    'Guests who arrive after you cut back notice it, just as they would with a plan. Speeding back up wins them back for the rest of the day.',
+    'Thanks to the player at Elk Run for the idea.',
+  ] },
   { v: '4.76.3', date: 'Dec 18, 2026', title: 'Tram towers stay a sensible height', small: true, items: [
     'An aerial tram crossing another lift right beside its station no longer stands on a giant steel tower. The tram now climbs over the other lift as steeply as it sensibly can, on an ordinary tower.',
   ] },
