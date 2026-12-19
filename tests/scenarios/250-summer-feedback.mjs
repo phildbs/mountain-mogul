@@ -62,6 +62,21 @@ export default async function ({ browser, url }) {
     $('sheet').querySelector('[data-action=trailKind][data-v=ski]').click(); const ski = /trails open/.test($('sheet').textContent);
     $('sheet').querySelector('[data-action=trailKind][data-v=bike]').click(); return { bike, ski }; })()`);
   eq(list, { bike: true, ski: true }, 'the Trails list shows the bike trails in summer, with a Ski trails tab');
+  // Winter and Summer tabs all year (Phil, Dec 19): in winter the list opens on Winter, and Summer shows the bike trails
+  // under the snow; back in summer it opens on Summer again. With no bike trail yet, Summer says how to build one.
+  const seasons = await g.ev(`(() => {
+    const pressed = () => [...$('sheet').querySelectorAll('[data-action=trailKind]')].map((b) => b.textContent + ':' + b.getAttribute('aria-pressed')).join(' ');
+    state.summer = false; select({ kind: 'manage', obj: 'trails' });
+    const winter = { tabs: pressed(), ski: /trails open/.test($('sheet').textContent) };
+    $('sheet').querySelector('[data-action=trailKind][data-v=bike]').click();
+    const t = $('sheet').textContent, snow = /under the snow until summer/.test(t) && t.includes(bldById(${mid.id}).name) && !/ Open/.test(t);
+    state.summer = true; renderSheet(); const back = pressed();
+    const all = world.buildings; world.buildings = all.filter((b) => !isBike(b)); renderSheet();
+    const empty = /No bike trails yet/.test($('sheet').textContent); world.buildings = all; renderSheet();
+    return { winter, snow, back, empty };
+  })()`);
+  eq(seasons, { winter: { tabs: 'Winter:true Summer:false', ski: true }, snow: true, back: 'Winter:false Summer:true', empty: true },
+    'Winter and Summer tabs all year: winter opens on ski trails, Summer shows the bike trails under the snow; summer opens on Summer; none built yet says how');
 
   // a summer day: riders get off at the mid-station and lap the trail
   const day = await g.ev(`(() => { let seed = 3; Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
