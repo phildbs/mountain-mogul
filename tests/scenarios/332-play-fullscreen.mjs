@@ -1,0 +1,34 @@
+// Simulate the Play referrer. Use actual touchscreen input and Chromium fullscreen.
+import { assert } from '../harness.mjs';
+export default async function ({ browser, url }) {
+  for (const app of [false, true]) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    try {
+      if (app) await page.addInitScript(() => Object.defineProperty(document, 'referrer',
+        { value: 'android-app://com.mossquake.mountainmogul/' }));
+      await page.goto(url);
+      await page.waitForFunction(() => window.__dbg && !document.getElementById('loading'));
+      await page.locator('#startBtn').tap();
+      await page.waitForFunction(() => window.__dbg('state.started'));
+      if (app) {
+        await page.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 5000 });
+        const background = () => page.evaluate(() => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+          delete document.hidden;
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await page.evaluate(() => document.exitFullscreen());
+        await background();
+        await page.touchscreen.tap(170, 400);
+        await page.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 5000 });
+        await page.evaluate(() => document.getElementById('mFull').click());
+        await page.waitForFunction(() => !document.fullscreenElement);
+        await background();
+        await page.touchscreen.tap(170, 400);
+      }
+      await page.waitForTimeout(250);
+      assert(await page.evaluate(() => !document.fullscreenElement), 'ordinary tabs and manual exit stay windowed');
+    } finally { await page.close(); }
+  }
+}
