@@ -12,16 +12,19 @@ export default async function ({ browser, url }) {
       await page.locator('#startBtn').tap();
       await page.waitForFunction(() => window.__dbg('state.started'));
       if (mode === 'immersive') {
-        await page.waitForTimeout(250);
-        assert(await page.evaluate(() => !document.fullscreenElement), 'no HTML fullscreen on Play');
-        await page.locator('#badge').tap();
-        await page.locator('#mSet').tap();
-        await page.locator('#mFull').tap();
+        // The first tap after a Play launch fills the notch strip too; a resort reload keeps that.
+        await page.touchscreen.tap(170, 400);
         await page.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 5000 });
         await page.evaluate(() => document.exitFullscreen());
+        await page.evaluate(() => sessionStorage.setItem('mm.playLaunch', 'immersive')); // left by 4.79.2
         await page.goto(url);
         await page.waitForFunction(() => window.__dbg && !document.getElementById('loading'));
-        assert(await page.evaluate(() => !window.__dbg('playLaunch')), 'resort reload retains immersive mode');
+        assert(await page.evaluate(() => window.__dbg('playLaunch')), 'resort reload keeps the Play launch');
+        await page.locator('#startBtn').tap();
+        await page.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 5000 });
+        await page.evaluate(() => document.getElementById('mFull').click()); // manual exit stays out
+        await page.waitForFunction(() => !document.fullscreenElement);
+        await page.touchscreen.tap(170, 400);
       }
       if (mode === 'legacy') {
         await page.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 5000 });

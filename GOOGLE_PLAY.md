@@ -57,6 +57,7 @@ Phil confirmed **Menu → Settings → Full screen** fills the display. The cloc
 
 - [4.79.1 · e703e99](https://github.com/phildbs/mountain-mogul/commit/e703e99) detected Play launches via the Android referrer, persisted the marker in session storage and requested fullscreen on the first eligible tap and resume. Manual exit disables automation for that page. Regular browser tabs should retain their existing behaviour.
 - [4.79.2 · e4f9994](https://github.com/phildbs/mountain-mogul/commit/e4f9994) remembers the immersive launch query across resort reloads and leaves fullscreen to the newer launcher. Older builds retain the previous behaviour. Manual fullscreen can still trigger browser guidance. System gestures can reveal the bars.
+- 4.80.1 (Dec 20, Phil's screenshot): 1.4's immersive mode left a dark strip at the top, because Chrome keeps the page out of the camera cutout unless the page itself is in HTML fullscreen. The game asks for HTML fullscreen on the first tap again in Play launches, `?mmDisplay=immersive` included; Chrome's exit hint shows once.
 - Local Chromium scenarios 316, 321 and 332 passed during the web changes. On a Play-installed 1.4 build, check cold start, first tap, resort switching, background/resume, rotation, cutout clearance, manual fullscreen and Back. Include Chrome enabled with Firefox as default. Record any returning toolbar, dark strip or exit hint separately.
 
 ## Store listing and declarations
