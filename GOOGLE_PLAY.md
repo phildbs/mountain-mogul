@@ -2,7 +2,7 @@
 
 Notes for AI sessions on the Android app. This repo is public: never add the signing key, its password, reviewer sign-in details or Play Console data here. Updated Dec 20, 2026 from Phil's handoff (Android 1.4, closed Alpha).
 
-**Title-screen beta card (4.80.0, branch `claude/elegant-archimedes-yt4o6o`):** `#betaCard` / `#betaBox` show Android browsers and computers (not the Play app or iPhones; taps counted by `supabase/beta.sql` for the stats page; `?betaCard=1` forces it) three steps: join the Google Group, opt in at `play.google.com/apps/testing/com.mossquake.mountainmogul`, install. `BETA_ON` turns it off after launch. Only publish once the Alpha is approved and the opt-in link in Play Console matches. Scenario 333.
+**Live: title-screen beta card (4.80.0, published Dec 20; `supabase/beta.sql` on live).** The Alpha was approved Dec 20 ("Available to selected testers"); the group lets anyone join, with members list and posting limited to managers. `#betaCard` / `#betaBox` show Android browsers and computers (not the Play app or iPhones; taps counted by `supabase/beta.sql` for the stats page; `?betaCard=1` forces it) three steps: join the Google Group, opt in at `play.google.com/apps/testing/com.mossquake.mountainmogul`, install. `BETA_ON` turns it off after launch. Scenario 333.
 
 **Start here.** Phil got Mountain Mogul running through Google Play internal testing and prepared **Android 1.4 (version code 5)** for **Closed testing → Alpha**. The last Play Console screenshot showed **17 changes awaiting submission**, with quick checks running and 177 countries or regions selected. It showed no confirmation of submission, approval or public release. This supersedes the earlier internal-testing handoff.
 
