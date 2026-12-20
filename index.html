@@ -1234,6 +1234,12 @@ body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, 
 .goal-link.static { font-size: 13px; color: var(--ink-2); }
 /* Your resort on the title (4.26): its name, Play and Your mountains, over the resort itself turning behind */
 #titleHero { flex: none; width: min(440px, 100%); }
+.guest-backups { margin-top: 12px; }
+.guest-backups .guest-entry + .guest-entry { border-top: 1px solid #14243a24; margin-top: 6px; padding-top: 14px; }
+.guest-entry h3 { font-size: 19px; overflow-wrap: anywhere; }
+.guest-entry .help { margin: 4px 0 10px; }
+.guest-entry .actions, .scard .guest-options .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.guest-options { padding: 10px 0; }
 .hero { display: grid; gap: 8px; padding: 18px 20px 20px; }
 /* The title's cards let your resort show through (Phil, 4.26.1): lighter glass, less blur; lighter still on phones,
    where the cards cover most of it. */
@@ -31875,21 +31881,23 @@ async function finishTestAuth() {
   const result = pendingReturn;
   pendingReturn = null;
   if (result === 'linked') {
-    CLOUD.offerGoogleSignIn = true;
-    return acctSay('That Google account already has a resort. Choose Switch to sign in.');
+    return acctSay('Tap Continue with Google to open your existing account.');
   }
   if (!/^code:[a-zA-Z0-9_-]{16,256}$/.test(result)) return acctSay('Sign-in was cancelled. You can try again.');
   // Supabase verifies the one-time code against the verifier held by this WebView.
   // The existing auth state listener handles account changes and loads cloud saves.
   try {
+    if (CLOUD.guest) CLOUD.googleGuest = CLOUD.uid;
     const { data, error } = await CLOUD.sb.auth.exchangeCodeForSession(result.slice(5));
     if (error || !data.session) throw error;
+    CLOUD.googleGuest = null;
     if (data.redirectType === 'PASSWORD_RECOVERY') {
       CLOUD.recovery = true;
       accountCache = '';
     }
     refreshCommunity();
   } catch {
+    CLOUD.googleGuest = null;
     acctSay('This sign-in link expired or belongs to another session. Start again in Mogul Online Test.');
   }
 }
@@ -33491,6 +33499,7 @@ async function checkNewerElsewhere() {
   if (slot && slot.owner === CLOUD.uid && await checkOnline(slot)) await loadNewerSave(slot);
 }
 function setSession(session) {
+  const guestId = onlineTest && CLOUD.guest && CLOUD.uid;
   const u = session && session.user;
   const changed = (u ? u.id : null) !== CLOUD.uid;
   CLOUD.uid = u ? u.id : null;
@@ -33498,6 +33507,11 @@ function setSession(session) {
   CLOUD.email = (u && u.email) || ids.map((i) => i.identity_data && i.identity_data.email).find(Boolean) || '';
   if (changed) { refState = { available: false, friends: [], claimed: 0, qualified: 0 }; refPhoto = ''; $('referralBox').hidden = true; }
   CLOUD.guest = !u || !!u.is_anonymous || (!CLOUD.email && !ids.length);
+  if (guestId && changed && !CLOUD.guest && CLOUD.uid && CLOUD.googleGuest === guestId) {
+    for (const s of slots.list) if (s.owner === guestId) s.guestFor = CLOUD.uid;
+    writeSlots();
+  }
+  if (changed) CLOUD.googleGuest = null;
   CLOUD.viaGoogle = !!(u && (u.identities || []).some((i) => i.provider === 'google'));
   CLOUD.pendingEmail = (CLOUD.guest && u && u.new_email) || ''; // signed up by email, activation link not opened yet
   if (changed) { CLOUD.pwForm = false; CLOUD.recovery = false; }
@@ -33517,7 +33531,7 @@ async function settleAccount() {
     const online = (CLOUD.own || []).slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
     if (here) useSlot(here.id);
     else if (online) await pullMountain(online.id);
-    else if (act) adoptMountain(act.id); // a new account takes the mountain you were playing
+    else if (act && !(onlineTest && act.guestFor)) adoptMountain(act.id); // a new account takes the mountain you were playing
   } else if (onlineIsNewer(act)) await pullMountain(act.id);
   refreshTitle();
 }
@@ -33716,7 +33730,7 @@ async function googleAuth(mode) {
     const bb = $('cmGoogle');
     if (bb && bb.disabled) { bb.disabled = false; bb.querySelector('span').textContent = 'Continue with Google'; CLOUD.authMsg = 'Google didn’t open. Check your connection and tap the button again.'; refreshCommunity(); }
   }, 12000);
-  let r = mode === 'link' && CLOUD.guest ? await CLOUD.sb.auth.linkIdentity({ provider: 'google', options }) : null;
+  let r = !onlineTest && mode === 'link' && CLOUD.guest ? await CLOUD.sb.auth.linkIdentity({ provider: 'google', options }) : null;
   if (!r || r.error) r = await CLOUD.sb.auth.signInWithOAuth({ provider: 'google', options });
   if (r.error) {
     CLOUD.authMsg = /provider is not enabled|unsupported provider/i.test(r.error.message) ? 'Google sign-in isn’t set up yet. In Supabase, turn on Authentication → Sign In / Providers → Google.' : r.error.message;
@@ -33871,7 +33885,7 @@ function accountHtml() {
   return `<p class="help">Playing as a guest. Sign in to keep your resort safe and play it on any device.</p>
     ${onlineTest ? '' : '<div id="gBtnHost" class="gbtn-host"></div>'}
     <button class="btn gbtn" type="button" id="cmGoogle">${GOOGLE_G}<span>Continue with Google</span></button>
-    ${CLOUD.offerGoogleSignIn ? '<button class="btn secondary" type="button" id="cmGoogleSignIn">Switch to that Google account’s resort</button>' : ''}
+    ${!onlineTest && CLOUD.offerGoogleSignIn ? '<button class="btn secondary" type="button" id="cmGoogleSignIn">Switch to that Google account’s resort</button>' : ''}
     ${emailBoxHtml(pwField)}`;
 }
 // Email and password, under Google: make an account (activated from an email) or sign in to one.
@@ -36118,6 +36132,9 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.80.4', date: 'Dec 20, 2026', title: 'Google sign-in in the Android test app', small: true, items: [
+    'Continue with Google opens your account directly. Keep guest resorts on the device, save a private copy in a free slot or save to a file.',
+  ] },
   { v: '4.80.3', date: 'Dec 20, 2026', title: 'Android online test', small: true, items: [
     'The separate Android test app now uses the system browser for Google sign-in and the Android file picker for resort backups.',
   ] },
@@ -38233,6 +38250,73 @@ const ago = (t) => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : m < 2880 ? 'yesterday' : `${Math.round(m / 1440)} days ago`;
 };
 const cashWord = (n) => (n == null ? '' : Math.abs(n) >= 1e6 ? `${n < 0 ? '−' : ''}$${(Math.abs(n) / 1e6).toFixed(Math.abs(n) >= 1e7 ? 0 : 1)}M` : `${n < 0 ? '−' : ''}$${Math.round(Math.abs(n) / 1000)}k`);
+// A guest and the Google account have different user IDs. Only offer the
+// local resorts from this app's guest session to the account it signed into.
+function guestBackup(s) {
+  return onlineTest && !CLOUD.guest && !!CLOUD.uid && s && s.owner !== CLOUD.uid && s.guestFor === CLOUD.uid;
+}
+let guestSaving = null;
+function guestCopyExists(s) {
+  return !!s.copyId && (CLOUD.own || []).some(m => m.id === s.copyId);
+}
+function guestActions(s) {
+  const copied = guestCopyExists(s);
+  const room = usedSlots() < MAX_MOUNTAINS;
+  const available = CLOUD.ready && CLOUD.canWrite && Array.isArray(CLOUD.own);
+  const note = copied ? 'Private copy saved in your account.' : s.season ? 'Season entries can only be backed up to a file.'
+    : !available ? 'Connect to check your online slots.' : !room ? 'All five slots are in use. You can still save a file.' : 'An online copy uses one slot and starts private.';
+  const id = esc(s.id);
+  return `<p class="help">${note}</p><div class="actions">
+    ${available && room && !copied && !s.season ? `<button class="btn" data-slot="guestCopy" data-id="${id}" ${guestSaving ? 'disabled' : ''}>${guestSaving === s.id ? 'Saving…' : 'Save online'}</button>` : ''}
+    <button class="btn secondary" data-slot="fileSave" data-id="${id}">Save to a file</button></div>`;
+}
+function guestPanel() {
+  if (!onlineTest || CLOUD.guest) return '';
+  const local = slots.list.filter(s => guestBackup(s) && !guestCopyExists(s));
+  if (!local.length) return '';
+  return `<section class="panel hero guest-backups"><div class="eyebrow">Guest resorts on this device</div>
+    ${local.map(s => `<div class="guest-entry"><h3>${esc(s.name || 'Guest resort')}</h3>${guestActions(s)}</div>`).join('')}</section>`;
+}
+async function saveGuestCopy(id) {
+  const s = slotById(id), uid = CLOUD.uid;
+  if (guestSaving || !guestBackup(s) || s.season || !CLOUD.ready || !CLOUD.canWrite || !Array.isArray(CLOUD.own) || guestCopyExists(s)) return;
+  if (usedSlots() >= MAX_MOUNTAINS) return toast('All five slots are in use. Save to a file instead.', true);
+  guestSaving = id;
+  renderSlots();
+  try {
+    const save = JSON.parse(localStorage.getItem(slotKey(id)));
+    if (!save?.clock || !s.sum || save.clock.cmp) throw new Error('No regular resort save');
+    if (save.clock.phase === 'open') return toast('Finish the day before saving online, or save to a file now.', true);
+    // Keep the original bytes. An insert with a persistent new ID makes a
+    // retry after a lost response safe even if the server already saved it.
+    if (!s.copyId) s.copyId = newId();
+    if (!writeSlots()) throw new Error('Storage full');
+    const photo = save.photo;
+    delete save.photo;
+    save.clock.isPublic = false;
+    save.savedAt = 0;
+    if (fitSave(save) > SAVE_MAX) throw new Error('Too large');
+    const summary = { ...s.sum, creator: creatorShown(), updatedAt: Date.now() };
+    const row = { id:s.copyId, owner:uid, public:false, save, summary, updated_at:new Date().toISOString(),
+      ...(validResortPhoto(photo) ? { photo } : {}) };
+    const { error } = await CLOUD.sb.from('mountains').insert(row);
+    if (CLOUD.uid !== uid) return;
+    if (error) {
+      if (error.message === 'mountain_limit' || error.code === '23505') await refreshMine();
+      if (CLOUD.uid !== uid) return;
+      if (error.message === 'mountain_limit') return toast('All five slots are in use. Save to a file instead.', true);
+      if (!guestCopyExists(s)) throw error;
+    } else if (Array.isArray(CLOUD.own) && !guestCopyExists(s)) {
+      CLOUD.own.push({ ...summary, id:row.id, public:false, photo:row.photo });
+    }
+    toast('Saved a private copy. Open Your mountains to play it.');
+  } catch {
+    toast('Couldn’t confirm the online copy. Your guest resort is still here. Try again or save a file.', true);
+  } finally {
+    guestSaving = null;
+    renderSlots();
+  }
+}
 function renderSlots() {
   if (document.activeElement && document.activeElement.classList.contains('newname-in')) return; // still typing a name
   const rows = slotRows(), used = usedSlots(), left = MAX_MOUNTAINS - used;
@@ -38269,6 +38353,7 @@ function renderSlots() {
   const cards = ordered.map((r) => slotCard(r, r === activeRow));
   const hero = $('titleHero'); hero.hidden = false;
   hero.innerHTML = activeRow ? heroCard(activeRow, rows.length) : rows.length ? heroPick(rows.length) : freshCard(); // a first visit: the mountain and the tutorial
+  if (onlineTest) hero.insertAdjacentHTML('beforeend', guestPanel());
   // Leaderboards: a row in the Explore card (4.48.1), folded; tap it for the top three
   const comm = communityCard();
   $('exploreCard').hidden = $('titleComm').hidden = false;
@@ -38958,7 +39043,8 @@ function slotCard(r, active) {
       <div class="actions"><button class="btn" data-slot="fileLoad" data-id="${r.id}">Choose a file</button><button class="link" data-slot="fileSave" data-id="${r.id}">Save it to a file first</button><button class="link" data-slot="fileNo">Keep it</button></div></div></article>`;
   }
   const dup = r.foreign && ownCopyOf(r);
-  const badge = dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.online ? 'Saved online' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${MAX_MOUNTAINS} mountains already online` : r.behind ? 'Newest progress only on this device' : CLOUD.ready && !CLOUD.guest ? 'Saved online' : 'On this device';
+  const guest = guestBackup(slot);
+  const badge = guest ? 'Guest resort · on this device' : dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.online ? 'Saved online' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${MAX_MOUNTAINS} mountains already online` : r.behind ? 'Newest progress only on this device' : CLOUD.ready && !CLOUD.guest ? 'Saved online' : 'On this device';
   const facts = [
     sum.cash != null && `<div><dt>Cash</dt><dd>${cashWord(sum.cash)}</dd></div>`,
     sum.lifts != null && `<div><dt>Lifts · trails</dt><dd>${sum.lifts} · ${sum.trails}</dd></div>`,
@@ -38966,7 +39052,7 @@ function slotCard(r, active) {
     sum.bestSeasonProfit != null && `<div><dt>Best season</dt><dd>${signedMoney(sum.bestSeasonProfit)}</dd></div>`,
   ].filter(Boolean).slice(0, 4).join('');
   const level = r.name !== M.name ? `${M.level} · ${M.name}` : `${M.level} mountain`;
-  const play = active
+  const play = guest ? `<button class="btn secondary" data-slot="play" data-id="${r.id}">Play guest copy</button>` : active
     ? `<button class="btn" ${live ? 'data-slot="cont"' : `data-slot="play" data-id="${r.id}"`}>${has || !live ? 'Play' : 'Start building'}</button>`
     : dup ? `<button class="btn secondary" data-slot="del" data-id="${r.id}">Remove from this device</button>` // adding it would only make a second copy
     : r.foreign && CLOUD.ready && usedSlots() < MAX_MOUNTAINS ? `<button class="btn secondary" data-slot="adopt" data-id="${r.id}">Add to my account</button>`
@@ -38979,6 +39065,7 @@ function slotCard(r, active) {
       <p class="sc-when">${esc(r.when || sum.when || 'Not started yet')}${r.savedAt ? ` · <span>played ${ago(r.savedAt)}</span>` : ''}</p>${r.foreign ? '' : socialLine(r.id)}
       ${facts ? `<dl class="sc-facts">${facts}</dl>` : ''}
       <div class="actions">${play}${(live ? state.sandbox : sum.sandbox) ? '<span class="goal-link static">Sandbox · unlimited money</span>' : `${live ? '<button class="link goal-link" data-slot="goals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`}</div>
+      ${guest ? `<div class="guest-options">${guestActions(slot)}</div>` : ''}
       <div class="sc-foot"><span class="sc-badge${r.behind || r.full ? ' warn' : ''}">${esc(badge)}</span>${r.season && SEASONS[r.season] ? `<span class="sc-badge cmp">${esc(SEASONS[r.season].name)}</span>` : ''}${isMapId(r.mt) ? '<span class="sc-badge">Hand-shaped</span>' : isCustomId(r.mt) && parseRecipe(r.mt.slice(2)) ? `<span class="sc-badge">Code ${esc(prettyCode(parseRecipe(r.mt.slice(2))))}</span>` : ''}${slotMore === r.id ? `<button class="link" data-slot="more" data-id="${r.id}">Cancel</button>` : `<button class="link more" data-slot="more" data-id="${r.id}" aria-label="More options for ${esc(r.name)}" title="More">⋯</button>`}</div>
       ${slotMore === r.id ? `<div class="sc-opts">${r.foreign ? '' : `<button class="link" data-slot="fileSave" data-id="${r.id}">Save to a file</button>${r.season ? '' : `<button class="link" data-slot="fileAsk" data-id="${r.id}">Load a file here</button>`}`}<button class="link danger-link" data-slot="del" data-id="${r.id}">Delete this mountain</button></div>` : ''}
     </div></article>`;
@@ -39007,7 +39094,7 @@ function heroCard(r, n) {
   const max = (GOALS[isCustomId(r.mt) ? 'custom' : r.mt] || []).length || 5;
   const level = r.name !== M.name ? `${M.level} · ${M.name}` : `${M.level} mountain`;
   const dup = r.foreign && ownCopyOf(r);
-  const warn = dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${MAX_MOUNTAINS} mountains already online` : r.behind ? 'Newest progress only on this device' : '';
+  const warn = guestBackup(slotById(r.id)) ? 'Guest resort · on this device' : dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${MAX_MOUNTAINS} mountains already online` : r.behind ? 'Newest progress only on this device' : '';
   const play = live ? `<button class="btn play" id="startBtn">${has ? 'Play' : 'Start building'}</button>` : `<button class="btn play" data-slot="play" data-id="${r.id}">Play</button>`;
   const goals = (live ? state.sandbox : sum.sandbox) ? '<span class="goal-link static">Sandbox · unlimited money</span>'
     : `${live ? '<button class="link goal-link" id="mGoals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`;
@@ -39067,7 +39154,7 @@ const fileName = (name, when) => `${`${name} ${when || ''}`.replace(/[^\p{L}\p{N
 async function saveToFile(id) {
   const s = slotById(id), m = (CLOUD.own || []).find((x) => x.id === id);
   if (!s && !m) return;
-  if (s && s.owner && CLOUD.uid && s.owner !== CLOUD.uid) return;
+  if (s && s.owner && CLOUD.uid && s.owner !== CLOUD.uid && !guestBackup(s)) return;
   let text = null;
   if (id === slots.active && state.started && onThisMountain() && !practice && !visiting) { saveNow(); text = JSON.stringify(saveData(true)); }
   else if (s && !onlineIsNewer(s)) { try { text = localStorage.getItem(slotKey(id)); } catch (e) { text = null; } }
@@ -39324,6 +39411,7 @@ async function titleClick(e) {
   const b = e.target.closest('[data-slot]');
   if (!b) return;
   const id = b.dataset.id, act = b.dataset.slot;
+  if (act === 'guestCopy') return saveGuestCopy(id);
   if (act === 'mine') return openMine();
   if (act === 'comments') { const r = slotById(id); return openComments('resort', id, (r && r.name) || state.resortName, CLOUD.uid); }
   if (act === 'pmOpen') return openSharedMountain(id, (PICKS.rows || []).find((r) => r.id === id)); // over the list, which stays open
