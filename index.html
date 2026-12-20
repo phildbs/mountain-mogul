@@ -7342,7 +7342,7 @@ function rerigCrossing(L) {
   }
 }
 // Lifts are built on one object shape too (see TrailShape): optional fields made four shapes on one resort.
-const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes learn lane lessons lay stats upPath downPath upCum downCum upLen total midP chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK ents okT okL osT osV'.split(' ')));
+const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes learn lane lessons lay stats upPath downPath upCum downCum upLen total midP chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK ents okT okL osT osV dsE ds hcE hcN'.split(' ')));
 const liftShell = (o) => Object.assign(new LiftShape(), o);
 function addLift(L) {
   L.lay = layOf(L);
@@ -7536,7 +7536,16 @@ function liftTrailMode(L, T) {
   return distXZ(L.b, a) < STATION_R ? liftTransferMode(L, { type: L.type, a }) : null;
 }
 // The network already checked the ground profile; route scoring only needs the movement penalty.
-const liftTransferCost = (L, M) => 0.5 + distXZ(L.b, M.a) * (trueY(M.a.x, M.a.z) - trueY(L.b.x, L.b.z) > 0.6 ? 0.08 : 0.03);
+const liftTransferCostNow = (L, M) => 0.5 + distXZ(L.b, M.a) * (trueY(M.a.x, M.a.z) - trueY(L.b.x, L.b.z) > 0.6 ? 0.08 : 0.03);
+// Route looks ask this for every transfer they weigh (millions of times an hour on a big resort): kept per pair until
+// the network or the ground changes, like the walks kept in hubFrom.
+let xferCosts = new WeakMap(), xferGen = -1, xferTerrain = -1;
+function liftTransferCost(L, M) {
+  if (xferGen !== netGen || xferTerrain !== terrainRev) { xferCosts = new WeakMap(); xferGen = netGen; xferTerrain = terrainRev; }
+  let m = xferCosts.get(L); if (!m) xferCosts.set(L, m = new Map());
+  let c = m.get(M); if (c === undefined) m.set(M, c = liftTransferCostNow(L, M));
+  return c;
+}
 function trailNear(p, exclude) {
   let best = null, bd = Infinity;
   for (const o of world.trails) {
@@ -11461,7 +11470,7 @@ function updateLabels() {
   while (lotWarns.length < cut.length) { const el = document.createElement('button'); el.className = 'flabel lot'; el.onclick = () => leaveDraft(() => { openRoads('roads'); toast(`Draw a road from the access road, or one of yours, to an edge of ${el._lot}. Cars park there once one reaches it.`); }); labelLayer.appendChild(el); lotWarns.push(el); }
   lotWarns.forEach((el, k) => {
     const P = cut[k];
-    if (!P) { el.hidden = true; return; }
+    if (!P) { el.hidden = true; el._on = false; return; }
     el._lot = P.name; setLabel(el, `<i class="pk">P</i><span>${esc(P.name)}</span><em>No road in</em>`); el._prio = 3;
     const c = parkAt(P, parkW(P) / 2, parkD(P) / 2);
     placeLabel(el, c.x, heightAt(c.x, c.z) + 1.2 + (isGarage(P) ? parkLv(P) * 0.5 : 0), c.z, (show && state.tool !== 'lift' && !draft.movingLift) || state.tool === 'roads');
@@ -11495,25 +11504,37 @@ function placeLabel(el, x, y, z, visible) {
   if (!visible) { if (!el.hidden) el.hidden = true; return; }
   const p = project(x, y, z);
   const on = p.ok && p.x > -80 && p.x < W + 80 && p.y > -30 && p.y < H + 30;
-  if (el.hidden === on) el.hidden = !on;
+  // On screen, declutterLabels decides: showing it here first made the browser restyle every label that then bowed out,
+  // each frame (Großer Arber, Dec 20: 166 lift labels, most of them hidden by their neighbours).
+  if (!on && !el.hidden) el.hidden = true;
   if (on) { el._on = true; el._x = p.x; el._y = p.y; }
 }
 // Labels that would overlap step up out of the way, or bow out: the selected one, then lifts,
 // buildings and trails get first claim on the space.
 function declutterLabels() {
-  const els = [...labelLayer.children].filter((el) => el._on);
-  els.sort((a, b) => (b.classList.contains('sel') - a.classList.contains('sel')) || ((b._prio || 0) - (a._prio || 0)));
+  const els = [];
+  for (const el of labelLayer.children) if (el._on) { el._sel = el.classList.contains('sel'); els.push(el); }
+  els.sort((a, b) => (b._sel - a._sel) || ((b._prio || 0) - (a._prio || 0)));
   // Measure every label that changed first, then move them: reading sizes between moves would make
   // the browser lay the page out again for each label.
-  for (const el of els) if (!el._w) { el.hidden = false; el._w = el.offsetWidth; el._h = el.offsetHeight; }
-  const placed = [];
+  // (all shown first, then all read: showing one, reading it, then the next, laid the page out once per label).
+  const fresh = els.filter((el) => !el._w);
+  for (const el of fresh) el.hidden = false;
+  for (const el of fresh) { el._w = el.offsetWidth; el._h = el.offsetHeight; }
+  // Placed labels sit in 64-pixel squares, so each check reads only its neighbours rather than every label so far.
+  const grid = new Map(), LG = 64, cells = (r, f) => {
+    for (let gx = Math.floor((r.x0 - 3) / LG); gx <= Math.floor((r.x1 + 3) / LG); gx++)
+      for (let gy = Math.floor((r.y0 - 2) / LG); gy <= Math.floor((r.y1 + 2) / LG); gy++) if (f(gx * 4096 + gy)) return true;
+    return false;
+  };
   for (const el of els) {
     const w = el._w, h = el._h;
     let y = el._y, ok = false;
     for (let k = 0; k < 4 && !ok; k++) {
       const r = { x0: el._x - w / 2, x1: el._x + w / 2, y0: y - h, y1: y };
-      ok = !placed.some((q) => r.x0 < q.x1 + 3 && r.x1 > q.x0 - 3 && r.y0 < q.y1 + 2 && r.y1 > q.y0 - 2);
-      if (ok) placed.push(r); else y -= h + 3;
+      ok = !cells(r, (c) => { const l = grid.get(c); return !!l && l.some((q) => r.x0 < q.x1 + 3 && r.x1 > q.x0 - 3 && r.y0 < q.y1 + 2 && r.y1 > q.y0 - 2); });
+      if (ok) cells(r, (c) => { const l = grid.get(c); if (l) l.push(r); else grid.set(c, [r]); return false; });
+      else y -= h + 3;
     }
     const keep = ok || el.classList.contains('sel');
     if (el.hidden === keep) el.hidden = !keep;
@@ -14521,17 +14542,21 @@ function addGuest(g) {
 }
 let hubLineAt = -1, hubLineOf = null, hubLine = new Map(), hubLineIds = new Set();
 const hubLineLid = (t) => { for (let i = 0; t && i < 6; i++, t = t.next) if (t.k === 'hubQueue') return t.lid; return null; };
+// Each lift keeps its count from the Map under a stamp (hcE) that moves whenever the counts do: route looks ask
+// for every lift they weigh, millions of times an hour on a big resort.
+let hubLineEpoch = 0;
 function hubComing(L) {
   if (hubLineAt !== state.time || hubLineOf !== guests) {
-    hubLineAt = state.time; hubLineOf = guests; hubLine = new Map(); hubLineIds = new Set();
+    hubLineAt = state.time; hubLineOf = guests; hubLine = new Map(); hubLineIds = new Set(); hubLineEpoch++;
     for (const g of walkers()) if (!g.gone && (g.st === 'walk' || g.st === 'glide')) hubLineAdd(g, g.then);
   }
-  return hubLine.get(L.id) || 0;
+  if (L.hcE === hubLineEpoch) return L.hcN;
+  L.hcE = hubLineEpoch; return (L.hcN = hubLine.get(L.id) || 0);
 }
 function hubLineAdd(g, then) { // also as a walk sets off, once the step's count is made
   const lid = hubLineLid(then); if (lid == null) return; // most walkers aren't heading for a line: no need to look them up
   if (hubLineIds.has(g.id)) return;
-  hubLineIds.add(g.id); hubLine.set(lid, (hubLine.get(lid) || 0) + 1);
+  hubLineIds.add(g.id); hubLine.set(lid, (hubLine.get(lid) || 0) + 1); hubLineEpoch++;
 }
 const liftWaitShown = (L) => (isVillage(L) ? villageWait(L) : lineAhead(L, L.queue.length + L.incoming)); // the line you can see, beside its count
 // A village gondola keeps a line at each end (L.xq) and its riders are guests riding across ('xride'), not
@@ -14597,15 +14622,12 @@ const learningOpen = () => {
   if (learnCache.at !== state.time) learnCache = { at: state.time, v: world.trails.some((t) => t.virtual && !t.glade && !t.link && runnable(t) && t.reachable) };
   return learnCache.v;
 };
+// The learning area: first-timers start there; other beginners warm up there now and then; everyone else skips it.
+const learnFit = (T, g) => g.ab >= 2 ? -14 : g.ab === 1 ? -6 : (g.first && g.learnLaps < 3 ? 9 : g.learnLaps < 5 ? 1.5 : -2) - (T.crowd || 0) * 2.5;
 function trailFit(T, g, idx = 0) {
   if (T.link) return 0; // a few metres between a trail and a station: what counts is where it leads
+  if (T.virtual && !T.glade) return learnFit(T, g);
   const seen = g.seen[T.id] || 0, r = seen ? trailTrue(T) : trailSign(T); // once they've skied it, they know what it really is
-  // The learning area: first-timers start there; other beginners warm up there now and then; everyone else skips it.
-  if (T.virtual && !T.glade) {
-    if (g.ab >= 2) return -14;
-    if (g.ab === 1) return -6;
-    return (g.first && g.learnLaps < 3 ? 9 : g.learnLaps < 5 ? 1.5 : -2) - (T.crowd || 0) * 2.5;
-  }
   if (T.glade && r > g.ab) { const A = areaById(T.glade); if (A && A.signs) return -60; } // "Experts only" signs turn the rest away
   let v;
   if (r > g.ab) v = -11 * (r - g.ab); // was −7 (4.50.0): a busy green scored below an empty blue, and beginners took the blue
@@ -14668,7 +14690,12 @@ function vEnd(T, g, depth, memo) {
   }
   return to.obj.fromBase ? vBase(g, depth + 1, memo, T.samples[T.samples.length - 1]) : vLift(to.obj, g, depth + 1, memo);
 }
+// From depth 4 on a look goes no further (vLiftNow, vRest, vEnd and vHub all stop there), so a lift or the base is worth
+// the same at depth 5 as at 4: one note serves both. Every base lift was scored twice per look over (2.8 million times
+// in 20 game minutes at Großer Arber), to the same values.
+const LOOK_FLOOR = 4;
 function vLift(L, g, depth, memo) {
+  if (depth > LOOK_FLOOR) depth = LOOK_FLOOR;
   const gen = lookOf(memo), n = noteOf(L);
   if (depth >= VN) return vLiftNow(L, g, depth, memo); // never in practice
   if (n.g[depth] === gen) return n.v[depth];
@@ -14702,11 +14729,45 @@ function startHub(T) {
   let A = startHubs.get(T); if (A === undefined) startHubs.set(T, A = hubAt(T.samples[0]) || null);
   return A;
 }
+// A lift's ways down, split once a network: learning-area lines run from the top straight to a lift with no branches,
+// so each one is worth its own fit plus 0.85 × the same value at the lift it ends at. Lines that end at the same lift
+// are weighed together: a big beginner zone (Großer Arber, Dec 20: 147 carpets, 580 lines) had every guest's look
+// weigh about 12 lines at each carpet top, one by one, all to the same answer.
+// Transfers to other lifts come with their walk cost (xM, xC), kept until the network or the ground changes.
+// Kept on the lift (or mid-station) itself, stamped with dsEpoch, which moves when the network or the ground changes.
+let dsEpoch = 0, departSplitsGen = -1, departSplitsTerrain = -1;
+function departSplit(L) {
+  if (departSplitsGen !== netGen || departSplitsTerrain !== terrainRev) { dsEpoch++; departSplitsGen = netGen; departSplitsTerrain = terrainRev; }
+  if (L.dsE === dsEpoch) return L.ds;
+  let s;
+  const other = [], byEnd = new Map();
+  for (const D of L.departing) {
+    if (L.hubTop && startHub(D) === L.hubTop) continue;
+    if (D.virtual && !D.glade && !D.link && !D.branches.length && D.to && D.to.kind === 'lift') { const a = byEnd.get(D.to.obj); if (a) a.push(D); else byEnd.set(D.to.obj, [D]); }
+    else other.push(D);
+  }
+  const xM = (L.transfers || []).filter((M) => !(L.hubTop && M.hubBottom === L.hubTop)), xC = xM.map((M) => liftTransferCost(L, M));
+  L.dsE = dsEpoch; L.ds = s = { other, lines: [...byEnd.values()], xM, xC };
+  return s;
+}
 function exitsV(L, g, depth, memo) {
   let b = -30;
   if (L.hubTop) b = Math.max(b, vHub(L.hubTop, g, depth, memo, L.b));
-  for (const D of L.departing) if (runnable(D) && !(L.hubTop && startHub(D) === L.hubTop)) b = Math.max(b, vTrail(D, 0, g, depth, memo));
-  for (const M of L.transfers || []) if (canRide(M, g) && !(L.hubTop && M.hubBottom === L.hubTop)) b = Math.max(b, vLift(M, g, depth, memo) - liftTransferCost(L, M));
+  const sp = departSplit(L);
+  for (const D of sp.other) if (runnable(D)) b = Math.max(b, vTrail(D, 0, g, depth, memo));
+  // runnable(D) for a line, with the lights asked once for the lot (they can't change partway through a look). Above
+  // first-timers' level every line scores the same fit, so the first open one will do.
+  const lo = sp.lines.length ? nightLightsOn() : false;
+  for (const ls of sp.lines) {
+    // Ending at a base lift, each line's own end says which base (vBase): only one base makes them all the same.
+    if (ls[0].to.obj.fromBase && baseCount() > 1) { for (const D of ls) if (runnable(D)) b = Math.max(b, vTrail(D, 0, g, depth, memo)); continue; }
+    let f = -Infinity, D0 = null;
+    if (g.ab >= 1) { for (const D of ls) if (D.open && D.snowOk !== false && (D.lit || !lo)) { D0 = D; f = learnFit(D, g); break; } }
+    else for (const D of ls) if (D.open && D.snowOk !== false && (D.lit || !lo)) { const v = learnFit(D, g); if (v > f) { f = v; D0 = D; } }
+    if (D0) b = Math.max(b, f + 0.85 * vEnd(D0, g, depth, memo));
+  }
+  const { xM, xC } = sp;
+  for (let i = 0; i < xM.length; i++) if (canRide(xM[i], g)) b = Math.max(b, vLift(xM[i], g, depth, memo) - xC[i]);
   return b;
 }
 // Minutes of riding a guest skips by getting off at the mid-station.
@@ -14743,8 +14804,25 @@ function vHub(A, g, depth, memo, here) {
   const key = -1e6 - ((vkOf(A) * 16777216 + (Math.round(here.x) + 2048) * 4096 + Math.round(here.z) + 2048) * 8 + depth);
   if (memo.has(key)) return memo.get(key);
   memo.set(key, -99);
-  let v = -40; for (const c of hubChoices(A, g, depth, memo, here)) v = Math.max(v, c.v);
+  const v = hubBest(A, g, depth, memo, here);
   memo.set(key, v); return v;
+}
+// The best of hubChoices without making the list: the same values, worked out the same way, in the same order.
+function hubBest(A, g, depth, memo, here) {
+  let v = -40;
+  const fix = here !== g ? hubFrom(A, here) : null;
+  const cost = fix ? (p) => { let d = fix.d.get(p); if (d === undefined) fix.d.set(p, d = hubDistance(A, here, p)); return 0.5 + d * 0.04; } : (p) => 0.5 + hubDistance(A, here, p) * 0.04;
+  const e = A.basePoint && (!fix ? hubExit(A, here) : fix.e !== undefined ? fix.e : (fix.e = hubExit(A, here)));
+  if (e) v = Math.max(v, vBase(g, depth + 1, memo, e) - (e.here ? 0.5 : cost(e)));
+  if (depth < 4) {
+    for (const T of A.starts) if (runnable(T)) v = Math.max(v, vTrail(T, 0, g, depth + 1, memo) - cost(T.samples[0]));
+    for (const L of A.loads) if (canRide(L, g)) v = Math.max(v, vLift(L, g, depth + 1, memo) - cost(L.a));
+    for (const L of A.tops) {
+      for (const T of L.departing) if (startHub(T) !== A && runnable(T)) v = Math.max(v, vTrail(T, 0, g, depth + 1, memo) - cost(L.b));
+      for (const M of L.transfers || []) if (M.hubBottom !== A && canRide(M, g)) v = Math.max(v, vLift(M, g, depth + 1, memo) - cost(L.b) - liftTransferCost(L, M));
+    }
+  }
+  return v;
 }
 function hubDecision(g, A, skipVisit = false) {
   if (!A) return hikeOut(g);
@@ -14778,8 +14856,16 @@ function hubDecision(g, A, skipVisit = false) {
 // The best way on from the base, by base and depth: it was worked out again for every trail and lift that comes back
 // down, each time weighing every base lift (Granite Ridge has about 70). Nothing it reads is still being worked out
 // higher up (those are shallower), so a kept value is the same one a fresh look would find.
+// One base: the look's notes by depth sit in two small arrays stamped with the look (like noteOf), not in its Map:
+// every learning-area line at a base carpet ends here (Großer Arber: 6.6 million asks in 20 game minutes).
+const vbG = new Int32Array(VN), vbV = new Float64Array(VN);
 function vBase(g, depth, memo, here = g) {
-  let zone = 0; if (baseCount() > 1) { zone = memo.get(here); if (zone === undefined) memo.set(here, zone = baseOf(here)); } // which base, kept by spot for this look
+  if (depth > LOOK_FLOOR) depth = LOOK_FLOOR;
+  if (depth < VN && baseCount() === 1) {
+    const gen = lookOf(memo); if (vbG[depth] === gen) return vbV[depth];
+    const v = vBaseNow(g, depth, memo, 0); vbG[depth] = gen; vbV[depth] = v; return v;
+  }
+  let zone = 0; if (baseCount() > 1) { if (here !== g) zone = baseOfSpot(here); else { zone = memo.get(here); if (zone === undefined) memo.set(here, zone = baseOf(here)); } } // which base: a fixed spot keeps its answer
   const key = -1 - (zone * 32 + depth);
   let v = memo.get(key);
   if (v === undefined) { v = vBaseNow(g, depth, memo, zone); memo.set(key, v); }
@@ -15091,6 +15177,16 @@ const baseOf = (p) => {
   for (let k = 0; k < mapBaseCount(); k++) { const s = lotSite(k), d = MOUNTAIN.branch ? Math.hypot(p.x - s.x, p.z - s.z) : Math.abs(p.x - s.x); if (d < bd) { bd = d; best = k; } }
   return best;
 };
+// Which base a fixed spot (a trail's end, a lift station) is at, kept with the spot until the bases change: route looks
+// asked again in every look (Granite Ridge, 6 bases: a twentieth of the day's time).
+let boMemo = new WeakMap(), boOf = null, boMt = null, boN = -1;
+function baseOfSpot(p) {
+  const n = baseCount(); // brings the bases up to date first
+  if (boOf !== basesMemo || boMt !== MOUNTAIN || boN !== n) { boMemo = new WeakMap(); boOf = basesMemo; boMt = MOUNTAIN; boN = n; }
+  const e = boMemo.get(p);
+  if (e && e.x === p.x && e.z === p.z) return e.k;
+  const k = baseOf(p); boMemo.set(p, { x: p.x, z: p.z, k }); return k;
+}
 // Guests weigh crossing to the other base thousands of times a game minute, so which village lifts join which
 // bases, which base each base lift and shuttle station is at are worked out once a sim step (nothing is built mid-step);
 // whether they're open is still checked every time. Outside a step they're worked out fresh.
@@ -15460,9 +15556,10 @@ function baseDecision(g, skipHub = false) {
   const zg = baseCount() > 1 ? baseOf(g) : 0;
   for (const L of world.lifts) {
     if (!L.fromBase || !canRide(L, g) || isVillage(L) || homeOnly(L)) continue;
-    let cross = zg === (baseCount() > 1 ? baseOf(L.a) : 0) ? 0 : crossCost(zg, baseOf(L.a)); // the other base: worth it only with a way across
-    if (cross === Infinity || (cross && g.noCross > state.time && !walkOver(g, L.a, baseOf(L.a)))) continue; // or just gave up on the line across
-    if (cross && walkOver(g, L.a, baseOf(L.a))) cross = 0; // or just walk over, if that's quicker
+    const zl = baseCount() > 1 ? baseOfSpot(L.a) : 0;
+    let cross = zg === zl ? 0 : crossCost(zg, zl); // the other base: worth it only with a way across
+    if (cross === Infinity || (cross && g.noCross > state.time && !walkOver(g, L.a, zl))) continue; // or just gave up on the line across
+    if (cross && walkOver(g, L.a, zl)) cross = 0; // or just walk over, if that's quicker
     const d = Math.hypot(L.a.x - g.x, L.a.z - g.z), v = noisy(vLift(L, g, 0, memo) - (cross ? cross : d * 0.02 + walkFar(g, d)));
     if (v > bv) { bv = v; best = L; }
   }
@@ -17348,7 +17445,16 @@ const LIGHT_COST_UNIT = 420, LIGHT_HOUR_UNIT = 0.8, NIGHT_BASE_HR = 160, NIGHT_L
 const NIGHT_HOURS = [[0, 'Off'], [1140, 'Until 7'], [1200, 'Until 8'], [1260, 'Until 9']];
 const nightLabel = (k) => (!k ? 'Off' : units.clock24 ? `Until ${hourLabel(k)}` : NIGHT_HOURS.find(([n]) => n === k)[1]);
 const lightCost = (t) => Math.round(t.len * LIGHT_COST_UNIT * MOUNTAIN.costs / 500) * 500;
-const nightNow = () => !!nightEnd() && state.phase === 'open' && state.time >= closeTime() && state.time < nightEnd();
+const nightNowCalc = () => !!nightEnd() && state.phase === 'open' && state.time >= closeTime() && state.time < nightEnd();
+// Asked for every trail a route look weighs (runnable): within a sim step the clock stands still, so it's worked out
+// once a step (and again if the day ends partway through one).
+let nnTick = -1, nnPhase = null, nnV = false;
+const nightNow = () => {
+  if (xStep && nnTick === simTick && nnPhase === state.phase) return nnV;
+  const v = nightNowCalc();
+  if (xStep) { nnTick = simTick; nnPhase = state.phase; nnV = v; }
+  return v;
+};
 // Keep terrain and lift terminal lights on for the last night guests while they clear the mountain. Worked out once
 // a sim step: every lift, trail light and trail check asks, and once the last night skier is down each ask scanned
 // every guest to the end (Granite Ridge, Dec 10: 90 lifts × 15,000 guests a frame after midnight, about 40 ms).
@@ -17360,7 +17466,17 @@ function nightClearout() {
   return (clearoutOn = guests.some((g) => g.night && !g.gone && g.st !== 'incar' && (g.st === 'ski' || !isBase(g)))
     || world.lifts.some((L) => !isVillage(L) && L.riders.some((r) => r.length)));
 }
-const nightLightsOn = () => nightNow() || nightClearout();
+// Within a step, nightNow is fixed, and so is whether the clear-out could apply at all (only once night skiing has
+// ended): asked for every trail a route look weighs, so that much is kept for the step (mode 1 on, 0 off, 2 ask).
+let nlTick = -1, nlPhase = null, nlMode = 0;
+const nightLightsOn = () => {
+  if (!(xStep && nlTick === simTick && nlPhase === state.phase)) {
+    const m = nightNow() ? 1 : state.phase === 'open' && nightEnd() && state.time >= nightEnd() ? 2 : 0;
+    if (!xStep) return m === 1 || (m === 2 && nightClearout());
+    nlTick = simTick; nlPhase = state.phase; nlMode = m;
+  }
+  return nlMode === 1 || (nlMode === 2 && nightClearout());
+};
 // A lift runs for night skiing when a lit trail leaves its top, night skiers can get to it from the base (by lit
 // trails and other night lifts) and that lit trail brings them home (RowdyBreaker, Nov 7: upper lifts with a lit trail
 // but no lit way up to them ran all evening). Worked out again when a trail's lights, opening or snow change, or the
@@ -23536,8 +23652,8 @@ function updateNeeds(g, dt) {
     if (!g.rrComplained) { g.rrComplained = true; today.complaints.rr++; rrMissAt(g); thought(g, 'I really need a restroom.'); }
   }
   // Not hungry yet: eating, in line or on the way to eat, or in a lesson (they eat after).
-  const atLunch = g.st === 'lesson' || (LUNCH_STS.has(g.st) && LUNCH_SVCS.has(g.svc)) || onMealTrip(g);
-  if ((!g.ate || g.skipped) && !atLunch && state.time > hungryAt(g)) {
+  // Cheapest checks first: most guests have eaten, or it isn't their lunchtime yet (every guest, every step).
+  if ((!g.ate || g.skipped) && state.time > hungryAt(g) && !(g.st === 'lesson' || (LUNCH_STS.has(g.st) && LUNCH_SVCS.has(g.svc)) || onMealTrip(g))) {
     g.sat -= dt / 60 * 0.06;
     if (!g.hungry) { g.hungry = true; rememberHunger(g); thought(g, g.foodPrice != null ? 'I’m starving, but lunch here costs too much.' : g.foodLine != null ? 'I’m starving, and the lunch lines are too long.' : 'I’m starving and haven’t found anywhere to eat.'); }
   }
@@ -36161,6 +36277,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.81.0', date: 'Dec 20, 2026', title: 'Faster big resorts', sum: 'Very big resorts play out faster, most of all ones with lots of magic carpets. Guests make exactly the same choices as before.', items: [
+    'Very big resorts run faster: a busy day at a 166-lift resort plays out about 30% quicker, and at a 100-lift resort with several bases about 20% quicker.',
+    'Resorts with big beginner zones full of magic carpets gain the most. Guests no longer weigh every carpet’s runs one by one when they all lead to the same place.',
+    'Map labels take less work each frame, so the view stays smoother with lots of lifts and buildings on screen.',
+    'Guests make exactly the same choices as before: only the speed has changed.',
+  ] },
   { v: '4.80.8', date: 'Dec 20, 2026', title: 'Fewer crashes', small: true, items: [
     'Connect a road for a lot no road can reach now says why, instead of stopping the game.',
     'A rare problem where a skier lost track of their run and the day froze is fixed: they head home instead.',
