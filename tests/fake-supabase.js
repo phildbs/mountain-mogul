@@ -476,6 +476,18 @@ function query(table) {
         const days = o.length ? [today].map((day) => ({ day, opened: ps((r) => r.day === day), title: ps((r) => r.day === day && r.src === 'title'), menu: ps((r) => r.day === day && r.src === 'menu'), footer: ps((r) => r.day === day && r.src === 'footer'), played: 0 })) : [];
         return { data: { since: o.length ? o.map((r) => r.day).sort()[0] : null, days, opened: ps(() => true), title: ps((r) => r.src === 'title'), menu: ps((r) => r.src === 'menu'), footer: ps((r) => r.src === 'footer'), played: 0 }, error: null };
       }
+      if (fn === 'record_beta_tap') { // as supabase/beta.sql
+        if (!me || !['seen', 'card', 'group', 'optin', 'install', 'hide'].includes(args.step) || !['android', 'desktop'].includes(args.device)) return { data: false, error: null };
+        const o = d.betaTaps || (d.betaTaps = []), day = new Date().toISOString().slice(0, 10);
+        if (!o.some((r) => r.player === me && r.day === day && r.step === args.step)) o.push({ player: me, day, step: args.step, device: args.device });
+        put(d); return { data: true, error: null };
+      }
+      if (fn === 'admin_beta_taps') { // today only, both devices
+        const o = d.betaTaps || [], today = new Date().toISOString().slice(0, 10), steps = ['seen', 'card', 'group', 'optin', 'install', 'hide'];
+        const count = (dev, f) => Object.fromEntries([['device', dev], ...steps.map((st) => [st, new Set(o.filter((r) => r.device === dev && r.step === st && f(r)).map((r) => r.player)).size])]);
+        return { data: { since: o.length ? o.map((r) => r.day).sort()[0] : null, total: ['android', 'desktop'].map((dev) => count(dev, () => true)),
+          days: o.length ? ['android', 'desktop'].map((dev) => ({ day: today, ...count(dev, (r) => r.day === today) })) : [] }, error: null };
+      }
       if (fn === 'record_board_open') {
         if (!me) return { data: false, error: null };
         const o = d.boardOpens || (d.boardOpens = []), day = new Date().toISOString().slice(0, 10);
