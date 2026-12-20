@@ -1,16 +1,29 @@
 // Simulate the Play referrer. Use actual touchscreen input and Chromium fullscreen.
 import { assert } from '../harness.mjs';
 export default async function ({ browser, url }) {
-  for (const app of [false, true]) {
+  for (const mode of ['web', 'legacy', 'immersive']) {
+    const app = mode !== 'web';
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
     try {
       if (app) await page.addInitScript(() => Object.defineProperty(document, 'referrer',
         { value: 'android-app://com.mossquake.mountainmogul/' }));
-      await page.goto(url);
+      await page.goto(mode === 'immersive' ? url + '?mmDisplay=immersive' : url);
       await page.waitForFunction(() => window.__dbg && !document.getElementById('loading'));
       await page.locator('#startBtn').tap();
       await page.waitForFunction(() => window.__dbg('state.started'));
-      if (app) {
+      if (mode === 'immersive') {
+        await page.waitForTimeout(250);
+        assert(await page.evaluate(() => !document.fullscreenElement), 'no HTML fullscreen on Play');
+        await page.locator('#badge').tap();
+        await page.locator('#mSet').tap();
+        await page.locator('#mFull').tap();
+        await page.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 5000 });
+        await page.evaluate(() => document.exitFullscreen());
+        await page.goto(url);
+        await page.waitForFunction(() => window.__dbg && !document.getElementById('loading'));
+        assert(await page.evaluate(() => !window.__dbg('playLaunch')), 'resort reload retains immersive mode');
+      }
+      if (mode === 'legacy') {
         await page.waitForFunction(() => !!document.fullscreenElement, null, { timeout: 5000 });
         const background = () => page.evaluate(() => {
           Object.defineProperty(document, 'hidden', { configurable: true, value: true });
