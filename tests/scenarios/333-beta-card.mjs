@@ -14,7 +14,7 @@ export default async function ({ browser, url }) {
   };
   let o = await open({ viewport: { width: 1280, height: 800 }, hasTouch: false });
   eq(await o.shown(), true, 'card on a computer');
-  eq(await o.page.evaluate(() => document.querySelector('#betaCard .gc-short').textContent), 'Got an Android phone? Get the app early', 'asking for an Android phone');
+  eq(await o.page.evaluate(() => document.querySelector('#betaCard .gc-short').textContent), 'Android phone? Try the app early', 'asking for an Android phone');
   await o.ctx.close();
   o = await open({ userAgent: IPHONE });
   eq(await o.shown(), false, 'no card on an iPhone');

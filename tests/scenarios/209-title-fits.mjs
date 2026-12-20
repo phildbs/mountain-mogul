@@ -44,10 +44,10 @@ export default async function ({ browser, url }) {
   const order = await g.ev(`[$('titleHero').getBoundingClientRect().bottom, $('exploreCard').getBoundingClientRect().top, $('exploreCard').hidden, $('titleComm').innerHTML.length]`);
   assert(order[0] <= order[1] + 1, `a phone: your resort first, then Explore and the leaderboards (${order})`);
   // 4.48.1: no tagline once you have a resort; the guide, What's new and feedback are footer links
-  eq(await g.ev(`[$('title').classList.contains('returning'), document.querySelector('.tagline').checkVisibility(), document.querySelectorAll('.tcards > :not([hidden])').length, ['guideCard', 'fbLink'].every((id) => $(id).closest('.tfoot')), !!$('wnCard').closest('.tcards')]`), [true, false, 6, true, true], 'a returning player: no tagline, six cards with What’s new (4.49.1) and the guide (4.63.0), feedback in the footer');
+  eq(await g.ev(`[$('title').classList.contains('returning'), document.querySelector('.tagline').checkVisibility(), document.querySelectorAll('.tcards > :not([hidden])').length, ['guideCard', 'fbLink'].every((id) => $(id).closest('.tfoot')), !!$('wnCard').closest('.tcards')]`), [true, false, 7, true, true], 'a returning player: no tagline, seven cards with What’s new (4.49.1), the guide (4.63.0) and Test the app (4.80.0, on computers), feedback in the footer');
   eq(await g.ev(`[$('guideTile').checkVisibility(), $('guideCard').checkVisibility()]`), [true, false], 'a returning player keeps the guide card (4.63.0)');
-  // 4.53: the season card (76px) under your resort; with the New bar (43px) the title is about 1,110px; 4.63.0's guide card adds 54px
-  { const h = await g.ev(`$('title').scrollHeight`); assert(h < 1215, `a phone: the title is about one screen and a bit (${h})`); }
+  // 4.53: the season card (76px) under your resort; with the New bar (43px) the title is about 1,110px; 4.63.0's guide card adds 54px, 4.80.0's beta card another 54px on Android and computers
+  { const h = await g.ev(`$('title').scrollHeight`); assert(h < 1270, `a phone: the title is about one screen and a bit (${h})`); }
   eq(g.errors, [], 'no page errors');
   await g.page.close();
 }
