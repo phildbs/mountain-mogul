@@ -69,6 +69,10 @@ a { color: var(--accent); }
 .days span:first-child { text-align: left; }
 .key { display: inline-flex; align-items: center; gap: 5px; margin-right: 12px; }
 .key i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.col.we i { opacity: 0.5; }
+.days.wk span { overflow: visible; text-align: left; }
+@media (max-width: 759px) { #dailyPlayers .col b { display: none; } }
+.delta.down { color: var(--bad); } .delta.up { color: var(--good); }
 
 /* Bar lists */
 .bars { display: grid; gap: 9px; }
@@ -254,22 +258,38 @@ details > summary { cursor: pointer; }
     const el = $('retention');
     if (!el) return;
     const { data, error } = await sb.rpc('admin_retention');
+    $('dailyPlayers').innerHTML = error ? '<h2>Players per day</h2><p class="note">Needs the daily activity tracking from supabase/retention.sql.</p>' : dailyHtml(data.daily || []);
     if (error) {
       el.innerHTML = `<h2>Player retention</h2><p class="note">${/PGRST202|42883/.test(error.code || '') ? 'Daily activity tracking is not set up yet. Run supabase/retention.sql in the SQL Editor. Past daily activity cannot be reconstructed from the latest save.' : esc(error.message)}</p>`;
       return;
     }
     el.innerHTML = retentionHtml(data);
   }
+  // Different players who saved online each UTC day, new and returning. Weekdays run about twice weekends
+  // (many play at school), so compare whole weeks, not one day against the day before.
+  function dailyHtml(daily) {
+    const max = Math.max(1, ...daily.map(r => Number(r.active))), done = daily.slice(0, -1), wd = (k) => new Date(k + 'T12:00Z').getUTCDay();
+    const sum = (a) => a.reduce((t, r) => t + Number(r.active), 0), wk = done.slice(-7), prev = done.slice(-14, -7);
+    const avg = wk.length === 7 ? sum(wk) / 7 : null, avg0 = prev.length === 7 ? sum(prev) / 7 : null;
+    const y = done[done.length - 1], ly = done[done.length - 8], lbl = (k) => new Date(k + 'T12:00Z').toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+    const delta = (a, b) => { if (a == null || !b) return ''; const p = Math.round((a / b - 1) * 100); return `<span class="delta ${p < 0 ? 'down' : p > 0 ? 'up' : ''}">${p > 0 ? '+' : ''}${p}%</span>`; };
+    return `<h2>Players per day</h2><p class="note">Different players who saved a resort online each day, guests included.</p>
+      <dl class="grid">
+        <div class="card tile"><dt>Yesterday</dt><dd>${y ? num(y.active) : '–'}</dd><small>${y ? `${lbl(y.day)} · ${ly ? `${num(ly.active)} the ${lbl(ly.day)} before ${delta(Number(y.active), Number(ly.active))}` : ''}` : ''}</small></div>
+        <div class="card tile"><dt>Daily average</dt><dd>${avg == null ? '–' : num(Math.round(avg))}</dd><small>last 7 days${avg0 == null ? '' : ` · ${num(Math.round(avg0))} the week before ${delta(avg, avg0)}`}</small></div>
+      </dl>
+      <p class="note"><span class="key"><i style="background:#326b91"></i>New</span><span class="key"><i style="background:#37846b"></i>Returning</span>Lighter: Saturday and Sunday. Dates mark Mondays. UTC days; today isn’t over yet.</p>
+      ${daily.length ? `<div class="cols" role="img" aria-label="Players per day, new and returning. Exact counts are in the table under Player retention.">${daily.map(r => `<div class="col${wd(r.day) % 6 ? '' : ' we'}" title="${esc(r.day)}: ${num(r.new)} new, ${num(r.returning)} returning"><b>${num(r.active)}</b><i style="height:${Number(r.active)/max*82}%;background:linear-gradient(to top,#326b91 ${r.active ? Number(r.new)/Number(r.active)*100 : 0}%,#37846b 0)"></i></div>`).join('')}</div>
+      <div class="days wk">${daily.map((r) => `<span>${wd(r.day) === 1 ? new Date(r.day + 'T12:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''}</span>`).join('')}</div>` : '<p class="note">The first full tracking day has not started yet.</p>'}`;
+  }
   function retentionHtml(d) {
-    const daily = d.daily || [], max = Math.max(1, ...daily.map(r => Number(r.active)));
+    const daily = d.daily || [];
     const rates = (d.rates || []).map(r => {
       const n = Number(r.eligible), v = Number(r.returned), p = n ? Math.round(v / n * 100) : null;
       return `<div class="card tile"><dt>Came back on day ${r.day}</dt><dd>${p === null ? '—' : p + '%'}</dd><small>${n ? `${num(v)} of ${num(n)} players` : 'Waiting for players'}</small><div class="meter"><i style="width:${p || 0}%"></i></div></div>`;
     }).join('');
     return `<h2>Player retention</h2><p class="note">Players who saved their resort again exactly 1, 7 or 30 days after they started. Tracking since ${esc(d.since)}.</p>
       <dl class="grid">${rates}</dl>
-      <h3>Daily active players</h3><p class="note"><span class="key"><i style="background:#326b91"></i>New</span><span class="key"><i style="background:#37846b"></i>Returning</span>UTC days; today isn’t over yet.</p>
-      ${daily.length ? `<div class="cols" role="img" aria-label="Daily active players, new and returning. Exact counts follow in the table.">${daily.map(r => `<div class="col" title="${esc(r.day)}: ${num(r.new)} new, ${num(r.returning)} returning"><b>${num(r.active)}</b><i style="height:${Number(r.active)/max*82}%;background:linear-gradient(to top,#326b91 ${r.active ? Number(r.new)/Number(r.active)*100 : 0}%,#37846b 0)"></i></div>`).join('')}</div>` : '<p class="note">The first full tracking day has not started yet.</p>'}
       <details class="small"><summary>Daily counts and how they’re measured</summary><div class="scroll"><table><thead><tr><th>UTC date</th><th class="num">New</th><th class="num">Returning</th><th class="num">Total</th></tr></thead><tbody>${daily.map(r => `<tr><td>${esc(r.day)}</td><td class="num">${num(r.new)}</td><td class="num">${num(r.returning)}</td><td class="num">${num(r.active)}</td></tr>`).join('')}</tbody></table></div>
       <p class="note">Counts online saves by account, guests included. Only accounts made after tracking began count, and a rate leaves out players whose day hasn’t finished. Play that never saves online isn’t seen, and someone who clears their browser counts again.</p></details>`;
   }
@@ -416,6 +436,7 @@ details > summary { cursor: pointer; }
           <div class="card tile"><dt>Invited players</dt><dd>${d.invited_joined == null ? '–' : num(d.invited_joined)}</dd><small>${d.invited_joined == null ? 'Not available yet' : 'joined and created a resort · all time'}</small></div>
           ${musicTiles(d.music)}
         </dl>
+        <section class="card" id="dailyPlayers"><h2>Players per day</h2><p class="note">Loading…</p></section>
         <section class="card">
           <h2>New players per day</h2><p class="note">The last 14 days, in your time zone.</p>
           <div class="cols" role="img" aria-label="New players per day">${days.map((x) => `<div class="col" title="${x.label}: ${x.n} new"><b>${x.n || ''}</b><i style="height:${(x.n / max) * 82}%"></i></div>`).join('')}</div>

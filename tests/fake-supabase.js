@@ -731,6 +731,7 @@ function query(table) {
           hand_resorts: d.rows.filter((r) => String((r.summary || {}).mt || '').startsWith('c:m')).length, hand_resorts_built: 0, shared_resorts: d.rows.filter((r) => sh.some((m) => m.id === (r.summary || {}).mt)).length,
           reports: (d.sReports || []).length }, mountains: list }, error: null };
       }
+      if (fn === 'admin_retention' && d.retention) return { data: d.retention, error: null };
       if (['admin_errors', 'admin_reactions', 'admin_players', 'admin_feedback', 'admin_retention', 'admin_funnel', 'admin_sources', 'admin_board_opens'].includes(fn)) return { data: null, error: { message: 'no function ' + fn } };
       if (fn.startsWith('admin_match') || fn.startsWith('admin_chat')) {
         const m = d.match || (d.match = {}), L = m.lobbies || (m.lobbies = []);
