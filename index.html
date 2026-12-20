@@ -31850,12 +31850,56 @@ $('mHint').onclick = () => { closeMenu(); showHint(true); };
 // home screen fills the whole screen (see the manifest and apple-mobile-web-app tags above).
 const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
 const fsAvailable = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+// Only the standalone online test APK has this marker. It is a UI hint,
+// never a credential. Android delivers its port to the exact HTTPS origin.
+const onlineTest = /\bMogulOnlineTest\/1\.7\b/.test(navigator.userAgent);
+const testReturn = 'com.mossquake.mountainmogul.test://auth/callback';
+let testPort = null, pendingReturn = null, testCloudReady = false;
+if (onlineTest) window.addEventListener('message', event => {
+  if (event.source || event.data !== 'mogul-init' || event.ports.length !== 1) return;
+  if (testPort) testPort.close();
+  testPort = event.ports[0];
+  testPort.onmessage = e => {
+    if (typeof e.data !== 'string') return;
+    pendingReturn = e.data;
+    finishTestAuth();
+  };
+  testPort.postMessage('ready');
+});
+function testExport(format, name, data) {
+  if (!testPort) return toast('Wait for the page to finish loading, then try again.', true);
+  testPort.postMessage(JSON.stringify({ type: 'export', format, name, data }));
+}
+async function finishTestAuth() {
+  if (!onlineTest || !testCloudReady || !pendingReturn) return;
+  const result = pendingReturn;
+  pendingReturn = null;
+  if (result === 'linked') {
+    CLOUD.offerGoogleSignIn = true;
+    return acctSay('That Google account already has a resort. Choose Switch to sign in.');
+  }
+  if (!/^code:[a-zA-Z0-9_-]{16,256}$/.test(result)) return acctSay('Sign-in was cancelled. You can try again.');
+  // Supabase verifies the one-time code against the verifier held by this WebView.
+  // The existing auth state listener handles account changes and loads cloud saves.
+  try {
+    const { data, error } = await CLOUD.sb.auth.exchangeCodeForSession(result.slice(5));
+    if (error || !data.session) throw error;
+    if (data.redirectType === 'PASSWORD_RECOVERY') {
+      CLOUD.recovery = true;
+      accountCache = '';
+    }
+    refreshCommunity();
+  } catch {
+    acctSay('This sign-in link expired or belongs to another session. Start again in Mogul Online Test.');
+  }
+}
 const installedApp = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone === true;
 // Chrome requires user activation for the same fullscreen request as Settings.
 // Keep the Play launch marker across same-tab resort reloads, never across tabs via localStorage.
 // Android 1.6 requests immersive display from the browser. Automatic HTML
 // fullscreen would trigger Chrome's swipe hint. Keep Settings available.
 function needsPlayFullscreenTap() {
+  if (onlineTest) return false;
   const mode = new URLSearchParams(location.search).get('mmDisplay');
   const launch = mode === 'immersive' ||
     /^android-app:\/\/com\.mossquake\.mountainmogul(?:\/|$)/.test(document.referrer);
@@ -31896,7 +31940,7 @@ function toggleFullscreen() {
   toast('To play full screen on this device, tap Share, then Add to Home Screen, and open Mountain Mogul from there.');
 }
 function syncFullscreen() {
-  $('mFull').hidden = installedApp() && !fsAvailable();
+  $('mFull').hidden = onlineTest || installedApp() && !fsAvailable();
   $('mFull').textContent = fsEl() ? 'Exit full screen' : 'Full screen';
 }
 document.addEventListener('fullscreenchange', syncFullscreen);
@@ -31963,7 +32007,7 @@ function betaCardWanted() {
   if (!BETA_ON) return false;
   if (new URLSearchParams(location.search).get('betaCard') === '1') return true;
   let off = false, app = /^android-app:\/\/com\.mossquake\.mountainmogul(?:\/|$)/.test(document.referrer);
-  try { off = localStorage.getItem('mm.betaCard') === 'off'; app = app || !!sessionStorage.getItem('mm.playLaunch'); } catch (e) { /* storage blocked */ }
+  try { off = localStorage.getItem('mm.betaCard') === 'off'; app = app || onlineTest || !!sessionStorage.getItem('mm.playLaunch'); } catch (e) { /* storage blocked */ }
   const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
   return !off && !app && (BETA_DEVICE === 'android' || (!ios && !/Mobi/i.test(ua)));
 }
@@ -32829,6 +32873,7 @@ function saveReferralPhoto() {
   if (!refPhoto) return;
   const link = document.createElement('a'); link.href = refPhoto;
   link.download = (state.resortName || 'my-mountain').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 60) + '-mountain.jpg';
+  if (onlineTest) return testExport('jpeg', link.download, refPhoto);
   document.body.appendChild(link); link.click(); link.remove();
 }
 async function shareReferralPhoto() {
@@ -33492,7 +33537,7 @@ async function initCloud() {
   if (NO_SAVE && !EDITOR && !LOOK) { CLOUD.status = 'offline'; return; }
   if (!window.supabase || !window.supabase.createClient) { CLOUD.status = 'offline'; dropCover(); refreshCommunity(); return; }
   try {
-    const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+    const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: !onlineTest, ...(onlineTest ? { flowType: 'pkce' } : {}) } });
     CLOUD.sb = sb;
     // Which email link brought us here (the client reads and clears the address while it starts)
     const linkType = (location.hash.match(/[#&]type=([a-z_]+)/) || [])[1] || '';
@@ -33536,6 +33581,7 @@ async function initCloud() {
     if (LINK_THREAD && !visiting) openForum({ thread: LINK_THREAD });
     else if (LINK_FORUM !== null && !visiting) openForum({ cat: LINK_FORUM });
     if (state.phase !== 'open') scheduleCloud();
+    if (onlineTest) { testCloudReady = true; finishTestAuth(); }
   } catch (e) {
     CLOUD.status = 'offline'; dropCover();
     CLOUD.error = setupProblem(e);
@@ -33553,7 +33599,7 @@ function offerCloudSave() {
 // bounced off Supabase's own sender). Emails now go through the project's own sender (custom SMTP in Supabase Auth).
 // A guest adds an email and a password to the account they already have, so the resort stays theirs; the account is
 // kept once they open the activation link. Typos and school addresses are caught before anything is sent.
-const redirectUrl = () => location.origin + location.pathname;
+const redirectUrl = () => onlineTest ? testReturn : location.origin + location.pathname;
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
 const MAIL_DOMAINS = ['gmail.com', 'googlemail.com', 'hotmail.com', 'outlook.com', 'live.com', 'msn.com', 'yahoo.com', 'icloud.com', 'me.com', 'aol.com',
   'proton.me', 'protonmail.com', 'gmx.com', 'gmx.de', 'gmx.net', 'web.de', 'mail.com', 'hotmail.co.uk', 'yahoo.co.uk', 'btinternet.com', 'outlook.de', 'hotmail.de', 'yahoo.de', 't-online.de'];
@@ -33771,7 +33817,7 @@ async function sha256hex(t) {
 }
 async function mountGoogleButton() {
   const host = $('gBtnHost');
-  if (!host || !GOOGLE_CLIENT_ID || host.dataset.done) return;
+  if (onlineTest || !host || !GOOGLE_CLIENT_ID || host.dataset.done) return;
   host.dataset.done = '1';
   try {
     const g = await loadGis();
@@ -33823,7 +33869,7 @@ function accountHtml() {
       <div class="acct-links"><button class="link" type="button" id="cmPwOpen">${CLOUD.viaGoogle ? 'Sign in without Google: set a password' : 'Change password'}</button><button class="link acct-del" type="button" id="cmDelAcct">Delete account</button></div></div>`;
   }
   return `<p class="help">Playing as a guest. Sign in to keep your resort safe and play it on any device.</p>
-    <div id="gBtnHost" class="gbtn-host"></div>
+    ${onlineTest ? '' : '<div id="gBtnHost" class="gbtn-host"></div>'}
     <button class="btn gbtn" type="button" id="cmGoogle">${GOOGLE_G}<span>Continue with Google</span></button>
     ${CLOUD.offerGoogleSignIn ? '<button class="btn secondary" type="button" id="cmGoogleSignIn">Switch to that Google account’s resort</button>' : ''}
     ${emailBoxHtml(pwField)}`;
@@ -36072,6 +36118,9 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.80.3', date: 'Dec 20, 2026', title: 'Android online test', small: true, items: [
+    'The separate Android test app now uses the system browser for Google sign-in and the Android file picker for resort backups.',
+  ] },
   { v: '4.80.2', date: 'Dec 20, 2026', title: 'Android fullscreen controls', small: true, items: [
     'Android test build 1.6 leaves fullscreen to the app on launch and resume. You can still choose Full screen in Settings.',
   ] },
@@ -39033,6 +39082,7 @@ async function saveToFile(id) {
   const name = (sv.clock && sv.clock.resortName) || (s && s.name) || (m && m.name) || 'Resort', when = id === slots.active && state.started ? summaryDoc().when : (s && s.when) || (m && m.when) || '';
   const head = { game: 'Mountain Mogul', kind: 'resort', fv: 1, gv: VERSION, name, mt: sv.mt || 'juniper', when, made: new Date().toISOString(), check: fileCheck(text) };
   const blob = new Blob([JSON.stringify(head).slice(0, -1) + ',"save":' + text + '}'], { type: 'application/json' });
+  if (onlineTest) return testExport('json', fileName(name, when), await blob.text());
   const a = document.createElement('a'), url = URL.createObjectURL(blob);
   a.href = url; a.download = fileName(name, when); document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
