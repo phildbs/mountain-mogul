@@ -11,6 +11,7 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
 - `supabase/*.sql`: database functions and tables (project `iwhhoneaxmeiktqzwxjs`); the `match*` files are for King of the
   Mountain, retired on Nov 30, 2026 (its tables stay). `tests/`: Playwright scenarios.
 - `STYLE_GUIDE.md`: colours, fonts, icons, 3D art and writing style. `RELEASING.md`: rollback and release details.
+- `GOOGLE_PLAY.md`: the Android app on Google Play (internal testing) and what is left before a public release.
 
 ## How Phil works
 - **Branch, preview, wait.** Work on a branch, push it, and send a preview link:

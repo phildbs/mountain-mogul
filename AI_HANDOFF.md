@@ -52,7 +52,9 @@ through a simulated winter, day by day. Free to play, no install, works on phone
 - The owner decides what ships. Ideas come from player feedback (stats page, roadmap votes) as much as
   from us.
 
-## Current status (updated 2026-12-19)
+## Current status (updated 2026-12-20)
+
+**Google Play: internal testing works** (Dec 20). Android app `com.mossquake.mountainmogul`, a Trusted Web Activity that opens mtmogul.com; version 1.2 (code 3) installed from Play on Phil's phone, not public. The browser toolbar is gone since the three-certificate `.well-known/assetlinks.json` (bb86eaa). **Live: 4.79.1** (e703e99) asks for full screen on the first game tap after a Play launch and on return. Next: phone checks (launch, rotation, Back, resume, status bar strip), then closed testing, which Play requires before production. Everything else, including what's not in this repo (Android source, signing key) and the release checklist, is in `GOOGLE_PLAY.md`. Website releases reach the app with no Android build. (Claude, Dec 20)
 
 **Live: 4.79.0 Winter and Summer in the Trails list** (published Dec 19 on Phil's "Publish", all six groups green on 905e857; client only, no SQL). Trails list has Winter/Summer tabs all year (opens on the current season); renters walk to the rental shop in boots (`g.needsRental` hides skis in `writeFig`; 4.78.1 folded in). Watch for: players confused that the Summer tab shows in winter, and any guest still drawn on skis before renting. Details in the Work in progress row. (Claude, Dec 19)
 
