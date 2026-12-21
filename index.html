@@ -4756,8 +4756,7 @@ function loadSave() {
   if (NO_SAVE) return null;
   if (!saveKey()) return null;
   try {
-    const raw = localStorage.getItem(saveKey());
-    return raw ? JSON.parse(raw) : null;
+    return readStored(saveKey());
   } catch (e) { return null; }
 }
 let saveTimer = 0;
@@ -4792,9 +4791,9 @@ function saveNow() {
   if (state.started && state.phase !== 'open') refreshResortPhoto();
   let stored = false, broke = null;
   try {
-    const text = JSON.stringify(saveData(true));
+    const save = saveData(true), text = JSON.stringify(save);
     lastSaveLen = text.length;
-    stored = storeSet(saveKey(), text); // storage unavailable or full: the game still plays, and the online copy keeps it
+    stored = storeSet(saveKey(), text, save); // storage unavailable or full: the game still plays, and the online copy keeps it
     // Too big with everyone on the mountain: keep what's built and earned without them (the day ends early if the page
     // reloads), rather than nothing, which lost an iPad player an hour of building (Dec 4).
     if (!stored && state.phase === 'open') { stored = storeSet(saveKey(), JSON.stringify(saveData(false))); }
@@ -4872,6 +4871,73 @@ function catchUpTab() {
 // two bytes for every letter. Written with \u escapes instead, a save is all plain letters and takes half the room
 // there; JSON.parse reads it back the same. (A tablet's mid-day save filled it: Phil and an iPad player, Dec 4.)
 const plainText = (t) => t.replace(/[\u0080-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+/* A mid-day save too big for the browser's storage (a very big resort's is near 6 MB, and there's room for about 5 in all)
+   goes in as two pieces: the resort as usual, and the day in progress (its guests, cars and lines) squeezed beside it,
+   under the save's key + '.sim'. The resort notes which day-piece is its own (simAt), so a stale one is never used. An older
+   page, or a lost piece, still finds the whole resort, and the day ends early as it always did. */
+const simKeyOf = (key) => key + '.sim';
+// A small, quick squeeze (LZ4's way: repeats become "go back this far, copy this much") for plain letters, kept as base64.
+function squeeze(text) {
+  const n = text.length, src = new Uint8Array(n), out = new Uint8Array(n + (n >> 7) + 64), at = new Int32Array(1 << 16).fill(-1);
+  for (let i = 0; i < n; i++) src[i] = text.charCodeAt(i);
+  let o = 0, from = 0, i = 0;
+  const more = (x) => { for (; x >= 255; x -= 255) out[o++] = 255; out[o++] = x; };
+  const put = (len, back) => { // the letters since the last repeat, then the repeat (none at the very end)
+    const lit = i - from, m = back ? len - 4 : 0;
+    out[o++] = (Math.min(lit, 15) << 4) | Math.min(m, 15);
+    if (lit >= 15) more(lit - 15);
+    out.set(src.subarray(from, i), o); o += lit;
+    if (back) { out[o++] = back & 255; out[o++] = back >> 8; if (m >= 15) more(m - 15); }
+  };
+  while (i + 4 <= n) {
+    const v = src[i] | (src[i + 1] << 8) | (src[i + 2] << 16) | (src[i + 3] << 24), h = Math.imul(v, 0x9E3779B1) >>> 16, p = at[h];
+    at[h] = i;
+    if (p < 0 || i - p > 65535 || src[p] !== src[i] || src[p + 1] !== src[i + 1] || src[p + 2] !== src[i + 2] || src[p + 3] !== src[i + 3]) { i++; continue; }
+    let len = 4; while (i + len < n && src[p + len] === src[i + len]) len++;
+    put(len, i - p); i += len; from = i;
+  }
+  i = n; put(0, 0);
+  let s = ''; for (let k = 0; k < o; k += 8190) s += btoa(String.fromCharCode.apply(null, out.subarray(k, Math.min(o, k + 8190)))); // 8190 divides by 3: the pieces join up
+  return `${n}|${s}`;
+}
+function unsqueeze(t) {
+  const c = t.indexOf('|'), n = +t.slice(0, c), b = atob(t.slice(c + 1)), out = new Uint8Array(n);
+  let i = 0, o = 0;
+  const len = (x) => { if (x === 15) { let y; do { y = b.charCodeAt(i++); x += y; } while (y === 255); } return x; };
+  while (i < b.length) {
+    const k = b.charCodeAt(i++), lit = len(k >> 4);
+    for (let e = o + lit; o < e;) out[o++] = b.charCodeAt(i++);
+    if (i >= b.length) break;
+    const back = b.charCodeAt(i) | (b.charCodeAt(i + 1) << 8); i += 2;
+    for (let e = o + len(k & 15) + 4; o < e; o++) out[o] = out[o - back];
+  }
+  if (o !== n) throw new Error('a day in progress came back short');
+  return new TextDecoder().decode(out);
+}
+// Writes a save in its two pieces. False, with the old save left as it was, when even that doesn't fit.
+function storeSplit(key, save) {
+  const { sim, ...rest } = save, simAt = save.savedAt, had = localStorage.getItem(key), hadSim = localStorage.getItem(simKeyOf(key));
+  try {
+    localStorage.removeItem(simKeyOf(key));
+    localStorage.setItem(key, plainText(JSON.stringify({ ...rest, sim: null, simAt })));
+    localStorage.setItem(simKeyOf(key), `${simAt}|${squeeze(plainText(JSON.stringify(sim)))}`);
+    return true;
+  } catch (e) {
+    try { localStorage.removeItem(simKeyOf(key)); if (had != null) localStorage.setItem(key, had); if (hadSim != null) localStorage.setItem(simKeyOf(key), hadSim); } catch (err) { /* ignore */ }
+    return false;
+  }
+}
+// A stored save, whole again if it went in as two pieces.
+function readStored(key) {
+  const raw = localStorage.getItem(key), sv = raw ? JSON.parse(raw) : null;
+  if (sv && sv.simAt && !sv.sim) try {
+    const t = localStorage.getItem(simKeyOf(key)), c = t ? t.indexOf('|') : -1;
+    if (c > 0 && +t.slice(0, c) === sv.simAt) sv.sim = JSON.parse(unsqueeze(t.slice(c + 1)));
+  } catch (e) { noteError(`A day in progress couldn’t be read back: ${e && e.message || e}`, e && e.stack); }
+  if (sv) delete sv.simAt;
+  return sv;
+}
+function dropStored(key) { localStorage.removeItem(key); localStorage.removeItem(simKeyOf(key)); }
 // Other mountains' copies saved mid-day carry everyone on the mountain (two thirds of a busy day's save): they make
 // room first, by dropping those guests (that day ends early when it's next played), before any copy is dropped.
 function slimOthers(key) {
@@ -4880,6 +4946,7 @@ function slimOthers(key) {
     const k = slotKey(s.id);
     if (k === key || s.id === slots.active || storeKeep.includes(s.id)) continue;
     try {
+      if (localStorage.getItem(simKeyOf(k)) != null) { localStorage.removeItem(simKeyOf(k)); freed = true; }
       const raw = localStorage.getItem(k);
       if (!raw || !raw.includes('"sim":{')) continue;
       const sv = JSON.parse(raw); sv.sim = null;
@@ -4888,23 +4955,27 @@ function slimOthers(key) {
   }
   return freed;
 }
-function storeSet(key, text) {
+// save: a mid-day save of the resort being played, tried in two pieces before anything else is dropped to make room.
+function storeSet(key, text, save) {
   const stamp = () => { if (key === SLOTS_KEY) return; try { localStorage.setItem(key + '.w', Date.now().toString(36) + Math.random().toString(36).slice(2, 8)); } catch (e) { /* ignore */ } };
   text = plainText(text);
-  try { localStorage.setItem(key, text); stamp(); return true; } catch (e) { /* full, or storage blocked */ }
-  if (key !== SLOTS_KEY && slimOthers(key)) try { localStorage.setItem(key, text); stamp(); return true; } catch (e) { /* still full */ }
+  const whole = () => { if (key !== SLOTS_KEY) localStorage.removeItem(simKeyOf(key)); }; // saved in one: no piece beside it
+  try { localStorage.setItem(key, text); whole(); stamp(); return true; } catch (e) { /* full, or storage blocked */ }
+  if (save && save.sim) try { if (storeSplit(key, save)) { stamp(); return true; } } catch (e) { /* storage blocked */ }
+  if (key !== SLOTS_KEY && slimOthers(key)) try { if (save && save.sim && storeSplit(key, save)) { stamp(); return true; } localStorage.setItem(key, text); whole(); stamp(); return true; } catch (e) { /* still full */ }
   if (!CLOUD.ready || !CLOUD.own) return false;
   const drop = slots.list.filter((s) => s.id !== slots.active && !storeKeep.includes(s.id) && slotKey(s.id) !== key && (!s.owner || s.owner === CLOUD.uid) && (() => {
     const m = CLOUD.own.find((x) => x.id === s.id);
     return m && (m.updatedAt || 0) >= (s.savedAt || 0) - 600000;
   })());
   if (!drop.length) return false;
-  for (const s of drop) try { localStorage.removeItem(slotKey(s.id)); } catch (e) { /* ignore */ }
+  for (const s of drop) try { dropStored(slotKey(s.id)); } catch (e) { /* ignore */ }
   slots.list = slots.list.filter((s) => !drop.includes(s));
   try {
     if (key !== SLOTS_KEY) localStorage.setItem(SLOTS_KEY, plainText(JSON.stringify(slots)));
+    if (save && save.sim && storeSplit(key, save)) { stamp(); return true; }
     localStorage.setItem(key, key === SLOTS_KEY ? JSON.stringify(slots) : text);
-    stamp(); return true;
+    whole(); stamp(); return true;
   } catch (e) { return false; }
 }
 const STORAGE_FULL_MSG = 'This browser’s storage for Mountain Mogul is full, so that mountain couldn’t open. Your mountains are safe online. Delete a mountain you no longer play, or clear this site’s data in your browser settings and sign in again.';
@@ -5060,7 +5131,7 @@ function saveData(withSim) {
       cam: { x: cam.target.x, z: cam.target.z, az: cam.azGoal, viewH: cam.viewH, el: EL },
   };
 }
-function clearSave() { if (NO_SAVE) return; try { if (saveKey()) localStorage.removeItem(saveKey()); } catch (e) { /* ignore */ } }
+function clearSave() { if (NO_SAVE) return; try { if (saveKey()) dropStored(saveKey()); } catch (e) { /* ignore */ } }
 
 // 4.9 rounded the tight bends of a hand-drawn access road (easeBends), which moved the forest along it by a tree or two,
 // so a resort saved before then no longer matched its mountain (sv.n) and opened as a blank one, for visitors and its
@@ -6633,6 +6704,32 @@ function refreshTrailMesh(t, idx) {
   if (overlay.traffic === 'day') paintHeat(t, true);
   buildFeats(t); // the ground under them may have changed
 }
+/* After a change to the network, only the trails it could have touched are drawn again: ones whose own line, width, sign
+   or features changed, ones on ground that moved, and ones near any of those or near a lift station that came, went or
+   moved (their edges fade into each other). Every build used to redraw every trail: a third of the wait on a 188-trail
+   resort. trailDrawn holds what each trail was last drawn from; groundMoved, the ground changed since. */
+let trailDrawn = new Map(), padsDrawn = new Map(), drawnTerrain = -1, groundMoved = [];
+const DRAWN_REACH = 16; // further apart than this, no edge or merge shows between two trails
+function refreshTrailMeshes(all) {
+  const now = new Map(), pads = new Map(), hot = [];
+  if (overlay.traffic === 'day' || drawnTerrain < 0 || terrainRev - drawnTerrain !== groundMoved.length) all = true; // ground changed some other way
+  for (const t of world.trails) {
+    if (t.virtual) continue;
+    const key = `${trailHW(t)}|${t.width}|${trailSign(t)}|${JSON.stringify(t.ws || 0)}|${JSON.stringify(t.feats || 0)}`, box = trailBox(t), was = trailDrawn.get(t);
+    now.set(t, { samples: t.samples, key, box });
+    if (!was || was.samples !== t.samples || was.key !== key) { hot.push(box); if (was) hot.push(was.box); }
+  }
+  for (const [t, was] of trailDrawn) if (!now.has(t)) hot.push(was.box); // taken out
+  const spot = (p) => ({ x0: p.x, x1: p.x, z0: p.z, z1: p.z });
+  for (const L of world.lifts) for (const p of [L.a, L.b, L.midUp && L.midUp.a]) if (p) pads.set(`${p.x},${p.z}`, spot(p));
+  for (const [k, b] of pads) if (!padsDrawn.has(k)) hot.push(b);
+  for (const [k, b] of padsDrawn) if (!pads.has(k)) hot.push(b);
+  hot.push(...groundMoved);
+  const near = (a) => hot.some((b) => a.x0 - DRAWN_REACH <= b.x1 && a.x1 + DRAWN_REACH >= b.x0 && a.z0 - DRAWN_REACH <= b.z1 && a.z1 + DRAWN_REACH >= b.z0);
+  let idx = null;
+  for (const [t, d] of now) if (all || near(d.box)) refreshTrailMesh(t, idx || (idx = surfaceIndex()));
+  trailDrawn = now; padsDrawn = pads; drawnTerrain = terrainRev; groundMoved = [];
+}
 // Traffic colours: white (quiet) through yellow to red (crowded), for c from 0 to 2.
 const trafficCol = (c, out) => (c < 1 ? out.copy(TRAFFIC_LO).lerp(TRAFFIC_MID, c) : out.copy(TRAFFIC_MID).lerp(TRAFFIC_HI, c - 1));
 /* Whole-day traffic: once a game minute heatSample notes where along each trail every skier is, in
@@ -7553,6 +7650,7 @@ function trailNear(p, exclude) {
   for (const o of world.trails) {
     if (o === exclude || o.virtual) continue;
     const r = Math.max(2.5, trailHW(o) + 0.6);
+    if (trailFar(o, p, r)) continue;
     for (let i = 0; i < o.samples.length; i++) {
       const d = distXZ(p, o.samples[i]);
       if (d < r && d < bd) { bd = d; best = o; }
@@ -7693,7 +7791,7 @@ function fenceTrailCells() {
   const out = new Set();
   for (const T of realTrails()) {
     for (const p of T.samples) for (let r = sampleHW(T, p) + 1.5, z = Math.floor(p.z - r); z <= Math.ceil(p.z + r); z++) for (let x = Math.floor(p.x - r); x <= Math.ceil(p.x + r); x++)
-      if (Math.hypot(x - p.x, z - p.z) <= r) out.add(cellKey(x, z));
+      if ((x - p.x) ** 2 + (z - p.z) ** 2 <= r * r) out.add(cellKey(x, z));
   }
   return out;
 }
@@ -8399,7 +8497,9 @@ function gladeEntries(A) {
     const dx = keyX(best) - L.b.x, dz = keyZ(best) - L.b.z, d = Math.hypot(dx, dz) || 1, st = Math.min(d, 3.5);
     out.push({ x: L.b.x + dx / d * st, z: L.b.z + dz / d * st });
   }
-  for (const t of realTrails()) { for (let i = 0; i < t.samples.length; i += 2) { const sm = t.samples[i]; if (nearCell(A, sm, sampleHW(t, sm) + 1.8)) out.push({ x: sm.x, z: sm.z }); } }
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; // the box round the glade: trails nowhere near it are skipped
+  for (const k of A.cells) { const x = keyX(k), z = keyZ(k); x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  for (const t of realTrails()) { const B = trailBox(t); for (let i = 0; i < t.samples.length; i += 2) { const sm = t.samples[i], r = sampleHW(t, sm) + 1.8; if (B.x0 - r > x1 || B.x1 + r < x0 || B.z0 - r > z1 || B.z1 + r < z0) continue; if (nearCell(A, sm, sampleHW(t, sm) + 1.8)) out.push({ x: sm.x, z: sm.z }); } }
   for (const q of out) q.y = heightAt(q.x, q.z);
   out.sort((p, q) => q.y - p.y);
   const spaced = [];
@@ -8407,6 +8507,18 @@ function gladeEntries(A) {
   return spaced.slice(0, 3); // the highest few: lines start at the top of the glade
 }
 // Where a line can finish: a lift's bottom station, a trail just below, or the base area.
+// The box round a trail's line, kept until the line is worked out again: a trail well away from a spot is skipped whole.
+const trailBoxes = new WeakMap();
+function trailBox(t) {
+  let B = trailBoxes.get(t.samples);
+  if (!B) {
+    B = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
+    for (const q of t.samples) { if (q.x < B.x0) B.x0 = q.x; if (q.x > B.x1) B.x1 = q.x; if (q.z < B.z0) B.z0 = q.z; if (q.z > B.z1) B.z1 = q.z; }
+    trailBoxes.set(t.samples, B);
+  }
+  return B;
+}
+const trailFar = (t, p, r) => { const B = trailBox(t); return p.x < B.x0 - r || p.x > B.x1 + r || p.z < B.z0 - r || p.z > B.z1 + r; };
 function gladeExit(p) {
   for (const L of world.lifts) {
     if (isVillage(L) || distXZ(p, L.a) > STATION_R + 4 || heightAt(L.a.x, L.a.z) > p.y + 0.3) continue;
@@ -8414,7 +8526,7 @@ function gladeExit(p) {
     return { x: p.x + dx / d * st, z: p.z + dz / d * st };
   }
   let best = null, bd = 6; // a trail beside the bottom, level with it or lower
-  for (const t of realTrails()) for (const sm of t.samples) { const d = distXZ(p, sm); if (d < bd && heightAt(sm.x, sm.z) < p.y + 0.15) { bd = d; best = sm; } }
+  for (const t of realTrails()) if (!trailFar(t, p, 6)) for (const sm of t.samples) { const d = distXZ(p, sm); if (d < bd && heightAt(sm.x, sm.z) < p.y + 0.15) { bd = d; best = sm; } }
   if (best) return { x: best.x, z: best.z };
   return isBase(p) ? { x: p.x, z: p.z } : null;
 }
@@ -8714,6 +8826,7 @@ function computeNetwork() {
     for (const B of world.buildings) {
       if (!offers(B).length) continue;
       let bi = -1, bd = hw + 5;
+      if (trailFar(t, B.door, bd)) continue;
       t.samples.forEach((sm, i) => { const d = distXZ(sm, B.door); if (d < bd) { bd = d; bi = i; } });
       if (bi >= 0) t.stops.push({ at: bi, B });
     }
@@ -8759,8 +8872,7 @@ function computeNetwork() {
   upRoutes();
   condoHomes();
   rebuildPads();
-  const sidx = surfaceIndex();
-  for (const t of world.trails) refreshTrailMesh(t, sidx);
+  refreshTrailMeshes();
   rebuildGuns(); rebuildLights();
   for (const B of world.buildings) if (B.type === 'tlight') faceTrail(B); else if (B.type === 'flood') aimFlood(B);
   drawTrailMap();
@@ -18148,7 +18260,8 @@ function drawPeople() {
       _m.compose(_v, _q, _s); _m.toArray(BIKE_FIG.instanceMatrix.array, nb * 16); BIKE_FIG.instanceColor.setXYZ(nb++, ...hexRGB(g.pc === 0x24272e ? g.jc : g.hc));
     }
   }
-  BIKE_FIG.count = nb; BIKE_FIG.instanceMatrix.needsUpdate = true; BIKE_FIG.instanceColor.needsUpdate = true;
+  BIKE_FIG.count = nb;
+  if (nb) { BIKE_FIG.instanceMatrix.updateRange.count = nb * 16; BIKE_FIG.instanceMatrix.needsUpdate = true; BIKE_FIG.instanceColor.updateRange.count = nb * 3; BIKE_FIG.instanceColor.needsUpdate = true; }
   if (showFigs && state.phase === 'open') n = drawStaff(n);
   // event figures; with figures hidden, only the torch glows still show
   if (state.phase === 'open') { const m = drawStands(drawSlope(drawPond(drawRace(drawTorches(showFigs ? n : MAX_G))))); if (showFigs) n = m; } else torchGlow.geometry.setDrawRange(0, 0);
@@ -18156,7 +18269,7 @@ function drawPeople() {
   drawBuses();
   drawRacks(showFigs);
   for (const k of ['jacket', 'pants', 'head', 'skis']) { // send only the figures in use, not room for the whole cap (1.7 MB a frame)
-    const M = figMeshes[k]; M.count = n;
+    const M = figMeshes[k]; M.count = n; if (!n) continue; // sending none of them would send room for the whole cap (WebGL 2 reads a length of 0 as all of it): 2 MB a frame, zoomed out
     M.instanceMatrix.updateRange.count = n * 16; M.instanceMatrix.needsUpdate = true;
     M.instanceColor.updateRange.count = n * 3; M.instanceColor.needsUpdate = true;
   }
@@ -18189,7 +18302,7 @@ function drawPeople() {
       c++;
     }
   }
-  for (const k of ['body', 'cabin']) { const M = carMeshes[k]; M.count = c; M.instanceMatrix.updateRange.count = c * 16; M.instanceMatrix.needsUpdate = true; M.instanceColor.updateRange.count = c * 3; M.instanceColor.needsUpdate = true; } // the cars in use only
+  for (const k of ['body', 'cabin']) { const M = carMeshes[k]; M.count = c; if (!c) continue; M.instanceMatrix.updateRange.count = c * 16; M.instanceMatrix.needsUpdate = true; M.instanceColor.updateRange.count = c * 3; M.instanceColor.needsUpdate = true; } // the cars in use only
 }
 function pickGuest(x, y) {
   let best = null, bd = isCoarse ? 22 : 14;
@@ -28359,6 +28472,7 @@ function padHeight(bb) {
 // Updates the terrain mesh, slopes, trees and colours after heights change.
 function applyTerrainChange(i0, j0, i1, j1) {
   terrainRev++;
+  groundMoved.push({ x0: i0 - HALF - 1, x1: i1 - HALF + 1, z0: j0 - HALF - 1, z1: j1 - HALF + 1 }); // for refreshTrailMeshes
   i0 = Math.max(0, i0 - 1); j0 = Math.max(0, j0 - 1); i1 = Math.min(WN, i1 + 1); j1 = Math.min(WN, j1 + 1);
   const pos = terrainGeo.attributes.position.array;
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * NV + i; pos[k * 3 + 1] = HT[k] * VEX; }
@@ -28410,7 +28524,8 @@ function refreshOnTerrain(i0, j0, i1, j1, skip) {
   if (lotBoxes().some((lb) => boxOverlap(lb, box))) buildLot();
   if (newLots() && proads().some((R) => proadPath(R).some((p) => boxDist(p, box) < 3))) buildPRoads();
   if (roadPath().some((p) => boxDist(p, box) < 3) || branchPath().some((p) => boxDist(p, box) < 3)) buildRoad();
-  for (const a of world.areas) refreshAreaMesh(a);
+  const trailCells = world.areas.some(isHub) ? fenceTrailCells() : null; // one for them all: each guest area made its own
+  for (const a of world.areas) refreshAreaMesh(a, trailCells);
   areaSig = null;
   for (const p of world.plans) if (p.group) { removePlanVisual(p); planVisual(p); }
   computeNetwork(); syncLabels();
@@ -34032,7 +34147,7 @@ async function signOut() {
   for (const s of keep) if (!s.owner) s.owner = uid;
   await CLOUD.sb.auth.signOut();
   if (practice) leaveTutorial();
-  try { for (const s of slots.list) if (!keep.includes(s)) localStorage.removeItem(slotKey(s.id)); } catch (e) { /* ignore */ }
+  try { for (const s of slots.list) if (!keep.includes(s)) dropStored(slotKey(s.id)); } catch (e) { /* ignore */ }
   slots = { active: null, list: keep }; writeSlots();
   const mine = keep.filter((s) => s.owner === uid);
   applySave(null);
@@ -34076,7 +34191,7 @@ async function deleteAccount() {
   if (practice) leaveTutorial();
   // this account's mountains on this device go too; another account's stay
   const keep = slots.list.filter((s) => s.owner && s.owner !== uid);
-  try { for (const s of slots.list) if (!keep.includes(s)) localStorage.removeItem(slotKey(s.id)); } catch (e) { /* ignore */ }
+  try { for (const s of slots.list) if (!keep.includes(s)) dropStored(slotKey(s.id)); } catch (e) { /* ignore */ }
   slots = { active: null, list: keep }; writeSlots();
   applySave(null);
   if (state.started) afterLoad(); else refreshTitle();
@@ -36414,6 +36529,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.83.1', date: 'Dec 21, 2026', title: 'Smoother building on big resorts', small: true, items: [
+    'Building on a big resort no longer freezes the game for as long. On the biggest ones, each new building or trail made everything stop for a second or two; it’s now up to four times quicker.',
+    'Very big resorts keep a day in progress when you reload the page. The busiest days were too big for the browser to store, so the day ended early.',
+    'Zoomed out, the game does less graphics work, which should help phones, tablets and laptops.',
+  ] },
   { v: '4.83.0', date: 'Dec 21, 2026', title: 'Past Resorts of the day in Explore', sum: 'Explore resorts now has a shelf of earlier Resorts of the day, newest first, in place of Staff picks.', items: [
     'Explore resorts has a new first shelf, Resorts of the day: every earlier Resort of the day, newest first, with the day it was picked. Today’s is still on its own card above.',
     'It takes the place of the Staff picks shelf. Resorts that were staff picks keep their badge.',
@@ -38905,7 +39025,7 @@ function restartSeason() {
   if (GAL.rows) GAL.rows = GAL.rows.filter((r) => r.id !== sl.id);
   if (wasPc && wasPc.sent && !SEASON_TRY && CLOUD.ready) CLOUD.sb.from('season_gallery').delete().eq('mountain_id', sl.id).then(() => {}, () => {});
   sl.run = run; writeSlots();
-  try { localStorage.removeItem(slotKey(sl.id)); } catch (e) { /* ignore */ }
+  try { dropStored(slotKey(sl.id)); } catch (e) { /* ignore */ }
   CLOUD.sentJson = '';
   applySave(null);
   state.cmp.hi = 1; // the welcome was seen
@@ -39447,7 +39567,7 @@ async function deleteMountain(id) {
     CLOUD.mountains = CLOUD.mountains.filter((m) => m.id !== id);
   }
   if (s) {
-    try { localStorage.removeItem(slotKey(id)); } catch (e) { /* ignore */ }
+    try { dropStored(slotKey(id)); } catch (e) { /* ignore */ }
     slots.list = slots.list.filter((x) => x !== s);
   }
   if (slots.active === id) {
@@ -39474,7 +39594,7 @@ async function saveToFile(id) {
   if (s && s.owner && CLOUD.uid && s.owner !== CLOUD.uid && !guestBackup(s)) return;
   let text = null;
   if (id === slots.active && state.started && onThisMountain() && !practice && !visiting) { saveNow(); text = JSON.stringify(saveData(true)); }
-  else if (s && !onlineIsNewer(s)) { try { text = localStorage.getItem(slotKey(id)); } catch (e) { text = null; } }
+  else if (s && !onlineIsNewer(s)) { try { const sv = readStored(slotKey(id)); text = sv && JSON.stringify(sv); } catch (e) { text = null; } }
   if (!text && m) {
     if (!CLOUD.ready) { toast('Go online to save this mountain to a file: its newest copy is online.', true); return; }
     let sv = null; try { sv = await fetchSave(id); } catch (e) { sv = null; }
@@ -39552,7 +39672,9 @@ function adoptMountain(id) {
   const nid = newId();
   try {
     localStorage.setItem(slotKey(nid), localStorage.getItem(slotKey(id)));
-    localStorage.removeItem(slotKey(id));
+    const day = localStorage.getItem(simKeyOf(slotKey(id))); // a day in progress kept beside the save goes too
+    dropStored(slotKey(id));
+    if (day != null) try { localStorage.setItem(simKeyOf(slotKey(nid)), day); } catch (e) { /* the day ends early */ }
   } catch (e) { toast('Couldn’t copy it on this device.', true); return; }
   Object.assign(s, { id: nid, owner: CLOUD.uid });
   useSlot(nid);
