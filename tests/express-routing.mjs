@@ -13,14 +13,14 @@ const ctx={world,state,netGen:0,terrainRev:0,nightLightsOn:()=>false,lastCallGon
  LIFT_TYPES:types,
  distXZ:(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),trueY:()=>0,inProperty:()=>true,lerp:(a,b,f)=>a+(b-a)*f,
  isVillage:()=>false,cabinLift:L=>!!L&&(L.type==='gondola'||L.type==='tram'),isTram:L=>!!L&&L.type==='tram',isBase:p=>p.z>50,TRAIL_WIDTHS:{medium:{hw:2}},trailHW:t=>2,sampleHW:()=>2,
- syncAreaLines:noop,syncLinks:noop,condoHomes:noop,upRoutes:noop,rebuildPads:noop,surfaceIndex:noop,refreshTrailMesh:noop,rebuildGuns:noop,rebuildLights:noop,drawTrailMap:noop,aimFlood:noop,faceTrail:noop,
+ syncAreaLines:noop,syncLinks:noop,condoHomes:noop,upRoutes:noop,rebuildPads:noop,surfaceIndex:noop,refreshTrailMesh:noop,refreshTrailMeshes:noop,rebuildGuns:noop,rebuildLights:noop,drawTrailMap:noop,aimFlood:noop,faceTrail:noop,
  offers:()=>[],liftById:id=>world.lifts.find(L=>L.id===id),
  canLoad:L=>L.open&&!L.windHold,runnable:t=>t.open!==false,lessonsOnly:L=>!!L.lessons,
  liftWait:L=>(L.queue.length+L.incoming)/10,liftMode:L=>L.mode||'normal',
  todayWx:()=>({hi:35}),trailFit:t=>t.fit,lotCount:()=>1,baseCount:()=>1,baseOf:()=>0,crossCost:()=>Infinity,crossSites:()=>({base:world.lifts.filter(L=>L.fromBase).map(L=>({L,z:0}))}),cars:[],stalls:[],
  baseLoading:()=>world.lifts.filter(L=>L.fromBase&&L.open&&!L.windHold).map(L=>({L,z:0})), // the base lifts loading this step (4.45.1)
 };
-const funcs=['liftTransferMode','liftTrailMode','trailNear','dryEnd','connAt','flowSets','skiHomeSets','computeNetwork','vTrail','vRest','vEnd','vLift','vBase','vBaseNow','hubFrom','startHub','hubStations','cacheHubs','refreshHubEdges','hubFlood','hubDistance','hubChoices','vHub','midParts','exitsV','vkOf','vLiftNow','noteOf','departSplit','hubBest'];
+const funcs=['trailBox','liftTransferMode','liftTrailMode','trailNear','dryEnd','connAt','flowSets','skiHomeSets','computeNetwork','vTrail','vRest','vEnd','vLift','vBase','vBaseNow','hubFrom','startHub','hubStations','cacheHubs','refreshHubEdges','hubFlood','hubDistance','hubChoices','vHub','midParts','exitsV','vkOf','vLiftNow','noteOf','departSplit','hubBest'];
 // Expressions shared with the game (the prior build has no ride-time helper).
 // Since 4.81 the walk cost is kept per pair (liftTransferCostNow works it out); older builds have the expression alone.
 const transfer=src.match(/^const liftTransferCost = .*;$/m)?.[0]||[/^const liftTransferCostNow = .*;$/m,/^let xferCosts = .*;$/m].map(re=>src.match(re)[0]).join('\n')+'\n'+fn('liftTransferCost');
@@ -28,8 +28,8 @@ const ride=src.match(/^const liftRideMinutes = .*;$/m)?.[0]||'';
 const learn=src.match(/^const canRide = .*;$/m)?.[0]||'const canRide=(L)=>canLoad(L);'; // learners-only lifts (4.7)
 const hubShared=['cellKey','isHub','hubAt','HUB_STEPS'].map(name=>src.match(new RegExp('^const '+name+' = .*;$','m'))[0]).join('\n');
 // The look-ahead's notes on lifts and trails (Dec 5); an older build has none.
-// 4.81: the depth floor, one base's notes, learning-line fit and the kept lift-top splits.
-const notes=['lookGen','lookOf','VN','LOOK_FLOOR','vbG','learnFit','dsEpoch'].map(name=>src.match(new RegExp('^(let|const) '+name+' = .*$','m'))?.[0]||'').join('\n');
+// 4.83.1: the box round each trail. 4.81: the depth floor, one base's notes, learning-line fit and the kept lift-top splits.
+const notes=['lookGen','lookOf','VN','LOOK_FLOOR','vbG','learnFit','dsEpoch','trailBoxes','trailFar'].map(name=>src.match(new RegExp('^(let|const) '+name+' = .*$','m'))?.[0]||'').join('\n');
 const api=runInNewContext(hubShared+'\n'+notes+'\n'+transfer+'\n'+ride+'\n'+learn+'\n'+funcs.map(fn).join('\n')+'\n({computeNetwork,vLift,vEnd'+(fn('liftTrailMode')?',liftTrailMode':'')+(ride?',liftRideMinutes':'')+'})',ctx);
 const lift=(id,type,a,b,len)=>({id,type,a,b,upLen:len,open:true,windHold:false,queue:[],incoming:0,stats:{cap:1200},departing:[],transfers:[]});
 const lower=lift(1,'double',{x:0,z:60},{x:0,z:0},60),upper=lift(2,'double',{x:10,z:0},{x:10,z:-30},30),express=lift(3,'hsq',{x:8,z:60},{x:15,z:-30},90);
