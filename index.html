@@ -32808,21 +32808,27 @@ for (const [id, src] of [['guideTile', 'title'], ['guideCard', 'footer'], ['mGui
 async function loadBoard(force) {
   if (!CLOUD.ready || (!force && Date.now() - CLOUD.boardAt < 60000)) return; // the whole board is ~250 KB: not too often
   CLOUD.boardAt = Date.now();
-  const [{ data, error }, picks, social] = await Promise.all([
+  const [{ data, error }, picks, social, rotd] = await Promise.all([
     CLOUD.sb.from('mountains').select('id, owner, summary, public, updated_at').eq('public', true).order('updated_at', { ascending: false }).limit(500),
     CLOUD.sb.from('featured').select('mountain_id, picked_at').eq('picked', true).then((r) => r, () => ({ data: null })),
     // only resorts with a like or a visit: a list of every public resort ran past the server's 1,000-row cap, so
     // likes went missing for about a quarter of them
     CLOUD.sb.rpc('social_counts').or('likes.gt.0,visits.gt.0').then((r) => r, () => ({ data: null })),
+    // the last 60 Resorts of the day, for Explore's shelf of them (4.83: in place of Staff picks, which Phil stopped making)
+    CLOUD.sb.from('rotd').select('day, mountain_id').eq('skipped', false).order('day', { ascending: false }).limit(60).then((r) => r, () => ({ data: null })),
   ]);
   if (error) { CLOUD.boardAt = 0; return; }
   // liked resorts older than the newest 500 still belong on the Most liked board
-  const have = new Set(data.map((r) => r.id)), more = ((social && social.data) || []).filter((r) => r.likes > 0 && !have.has(r.mountain_id)).map((r) => r.mountain_id);
+  // and so do past Resorts of the day (today's is on its own card), newest day first
+  const today = new Date().toISOString().slice(0, 10), past = new Map();
+  for (const r of ((rotd && rotd.data) || []).filter((r) => String(r.day) < today).sort((a, b) => String(b.day).localeCompare(String(a.day)))) if (!past.has(r.mountain_id)) past.set(r.mountain_id, String(r.day));
+  const have = new Set(data.map((r) => r.id)), more = [...new Set([...((social && social.data) || []).filter((r) => r.likes > 0 && !have.has(r.mountain_id)).map((r) => r.mountain_id), ...[...past.keys()].filter((id) => !have.has(id))])];
   if (more.length) {
     const x = await CLOUD.sb.from('mountains').select('id, owner, summary, public, updated_at').eq('public', true).in('id', more.slice(0, 200)).then((r) => r, () => ({ data: null }));
     if (x.data) data.push(...x.data);
   }
   CLOUD.picks = new Map(((picks && picks.data) || []).map((r) => [r.mountain_id, Date.parse(r.picked_at) || 0])); // id → when it was picked
+  CLOUD.rotdPast = past; // id → the (UTC) day it was Resort of the day
   CLOUD.social = new Map(((social && social.data) || []).map((r) => [r.mountain_id, { likes: r.likes, visits: r.visits }]));
   const soc = (id) => CLOUD.social.get(id) || { likes: 0, visits: 0 };
   CLOUD.mountains = data.map((r) => ({ ...r.summary, id: r.id, owner: r.owner, updatedAt: Date.parse(r.updated_at), ...soc(r.id) })).filter((m) => m.name && !m.cmp); // season resorts have standings of their own
@@ -34653,13 +34659,16 @@ function browseMt() {
   return CLOUD.browseMt;
 }
 function setBrowseMt(v) { CLOUD.browseMt = v; try { localStorage.setItem('mm.browseMt', v); } catch (e) { /* storage blocked */ } }
+// A Resort of the day's date, as on its shelf: "yesterday", or "Dec 19"
+const rotdDay = (d) => { const y = new Date(Date.now() - 864e5).toISOString().slice(0, 10); return d === y ? 'yesterday' : new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }); };
 function browseShelves() {
   const mt = browseMt();
   const others = CLOUD.mountains.filter((m) => !m.cmp && m.owner !== CLOUD.uid && m.id !== slots.active && (!mt || boardOf(m.mt) === mt));
   const week = Date.now() - 7 * 864e5, sz = !mt && seasonShelf();
   return [
     ...(sz ? [sz] : []),
-    ['picks', 'Staff picks', 'Hand-picked resorts worth a visit.', others.filter((m) => CLOUD.picks && CLOUD.picks.has(m.id)).sort((a, b) => CLOUD.picks.get(b.id) - CLOUD.picks.get(a.id)), null], // newest picks first
+    // Past Resorts of the day, newest first (4.83: in place of Staff picks; a resort that has since gone private drops out)
+    ['rotd', 'Resorts of the day', 'Earlier Resorts of the day, newest first.', others.filter((m) => CLOUD.rotdPast && CLOUD.rotdPast.has(m.id)).sort((a, b) => CLOUD.rotdPast.get(b.id).localeCompare(CLOUD.rotdPast.get(a.id))), (m) => `🌟 ${rotdDay(CLOUD.rotdPast.get(m.id))}`],
     ['recent', 'Recently active', 'Played in the last few hours and days.', [...others].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)), (m) => agoShort(m.updatedAt)],
     ['rising', 'Rising stars', 'New resorts in their first season, busiest first.', others.filter((m) => (m.season || 1) <= 1 && (m.updatedAt || 0) > week && (m.bestGuests || 0) > 0).sort((a, b) => (b.bestGuests || 0) - (a.bestGuests || 0)), null],
     ['liked', 'Most liked', 'The resorts players love most.', others.filter((m) => m.likes > 0).sort((a, b) => b.likes - a.likes), null],
@@ -36405,6 +36414,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.83.0', date: 'Dec 21, 2026', title: 'Past Resorts of the day in Explore', sum: 'Explore resorts now has a shelf of earlier Resorts of the day, newest first, in place of Staff picks.', items: [
+    'Explore resorts has a new first shelf, Resorts of the day: every earlier Resort of the day, newest first, with the day it was picked. Today’s is still on its own card above.',
+    'It takes the place of the Staff picks shelf. Resorts that were staff picks keep their badge.',
+  ] },
   { v: '4.82.0', date: 'Dec 21, 2026', title: 'Ticket booths and ticket machines', sum: 'Build a ticket booth or a ticket machine from the Decor tab, in any of the four building styles. Tap one to set your lift ticket and season pass prices.', items: [
     'New in Decor: a ticket booth, with two lit windows and a roped queue, and a ticket machine. Each comes in Classic, Modern, Scandinavian and Retro, to match your village. Thanks train guy for the idea!',
     'Tap a booth or machine to set weekday and weekend lift ticket prices and season passes, without opening Prices.',

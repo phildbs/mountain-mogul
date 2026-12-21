@@ -1,4 +1,4 @@
-// Browse shows other players' resorts in shelves: staff picks, recently active, rising stars and the biggest.
+// Browse shows other players' resorts in shelves: past Resorts of the day (4.83, in place of staff picks), recently active, rising stars and the biggest.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const h = 3600e3, now = Date.now();
@@ -6,14 +6,16 @@ export default async function ({ browser, url }) {
     .map(([name, season, g, lifts, trails, ago], i) => ({ id: 'b' + i, owner: 'o' + i, public: true, updated_at: new Date(now - ago * h).toISOString(),
       summary: { name, season, bestGuests: g, lifts, trails, buildings: 2, mt: i % 2 ? 'maple' : 'juniper', guest: i === 1, creator: i === 0 ? 'Ana' : '' } }));
   const g = await openGame(browser, url);
-  await g.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{"rows":[],"users":{}}'); d.rows.push(...${JSON.stringify(rows)}); d.featured = [{ mountain_id: 'b3', picked: true, picked_at: new Date(${now} - 3600e3).toISOString() }, { mountain_id: 'b2', picked: true, picked_at: new Date(${now} - 48 * 3600e3).toISOString() }, { mountain_id: 'b0', picked: false }]; localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`);
+  await g.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{"rows":[],"users":{}}'); d.rows.push(...${JSON.stringify(rows)}); const day = (n) => new Date(${now} - n * 864e5).toISOString().slice(0, 10); d.rotd = [{ day: day(0), mountain_id: 'b1', skipped: false }, { day: day(1), mountain_id: 'b3', skipped: false }, { day: day(3), mountain_id: 'b0', skipped: true }, { day: day(5), mountain_id: 'b2', skipped: false }, { day: day(40), mountain_id: 'b3', skipped: false }]; d.featured = [{ mountain_id: 'b3', picked: true, picked_at: new Date(${now} - 3600e3).toISOString() }, { mountain_id: 'b2', picked: true, picked_at: new Date(${now} - 48 * 3600e3).toISOString() }, { mountain_id: 'b0', picked: false }]; localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`);
   await g.click('#startBtn'); await g.wait(2200);
   await g.ev(`(async () => { CLOUD.boardAt = 0; await loadBoard(true); })()`); await g.wait(300);
   await g.ev(`openCommunity('browse')`); await g.wait(300);
   eq(await g.ev(`$('cmBrowseTab').hidden`), false, 'opens on Browse');
   const shelves = await g.ev(`[...document.querySelectorAll('#cmBrowseTab .shelf')].map((s) => [s.querySelector('h4').textContent, [...s.querySelectorAll('.bc-top b')].map((b) => b.textContent)])`);
-  eq(shelves.map((s) => s[0]), ['Staff picks', 'Recently active', 'Rising stars', 'Biggest resorts'], 'four shelves');
-  eq(shelves[0][1], ['Quiet Hill', 'New Kid'], 'staff picks are the picked resorts only, newest pick first (not most recently played)');
+  eq(shelves.map((s) => s[0]), ['Resorts of the day', 'Recently active', 'Rising stars', 'Biggest resorts'], 'four shelves, no Staff picks');
+  eq(shelves[0][1], ['Quiet Hill', 'New Kid'], 'past Resorts of the day, newest first: not today’s (it has its own card) nor a skipped day');
+  const rd = await g.ev(`[...document.querySelectorAll('#cmBrowseTab .shelf')][0].innerText`);
+  assert(/🌟 yesterday/.test(rd) && /🌟 [A-Z][a-z]{2} \d+/.test(rd), 'each says when it was Resort of the day: ' + rd);
   eq(shelves[1][1], ['Fresh Pow', 'New Kid', 'Old Giant'], 'recently active, newest first, the top three');
   eq(shelves[2][1], ['Fresh Pow', 'New Kid'], 'rising stars: first season, played this week, busiest first');
   eq(shelves[3][1][0], 'Old Giant', 'biggest first');
