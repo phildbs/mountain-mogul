@@ -1,6 +1,6 @@
 // Saves that fit on a tablet (Dec 4: Phil's tablet kept saying storage is full; an iPad player lost an hour of building).
 // Safari counts a text with any letter past Latin-1 at two bytes a letter, so copies are written with \u escapes; a busy
-// day's save that still doesn't fit is kept without the guests on the mountain; other mountains' mid-day copies drop their
+// day's save that still doesn't fit goes in as two pieces (4.83.1), or without the guests when even that won't go in; other mountains' mid-day copies drop their
 // guests before anything is deleted; and a save that didn't fit reports what the browser holds, by kind and size.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
@@ -11,18 +11,21 @@ export default async function ({ browser, url }) {
   const plain = await g.ev(`(() => { renameResort('Élan’s Peak ⛷'); const raw = localStorage.getItem(saveKey());
     return [/[^\\x00-\\x7f]/.test(raw), JSON.parse(raw).clock.resortName, loadSave().clock.resortName, /[^\\x00-\\x7f]/.test(localStorage.getItem(SLOTS_KEY))]; })()`);
   eq(plain, [false, 'Élan’s Peak ⛷', 'Élan’s Peak ⛷', false], 'saves and the mountain list are plain letters, and load back the same');
-  // a busy day that doesn't fit with everyone on the mountain: kept without them
+  // a busy day that doesn't fit in one goes in as two pieces, whole; with no room for the second, it's kept without the guests
   const lite = await g.ev(`(() => {
     openDay(); let n = 0; while (state.phase === 'open' && state.time < 720 && n++ < 90000) simStep(1.5);
     const full = JSON.stringify(saveData(true)).length, bare = JSON.stringify(saveData(false)).length, key = saveKey(), real = Storage.prototype.setItem;
     const sent = []; const realNote = noteError; noteError = (m, s, c) => sent.push([m, c]);
     Storage.prototype.setItem = function (k, v) { if (k === key && v.length > (full + bare) / 2) throw new DOMException('full', 'QuotaExceededError'); return real.call(this, k, v); };
-    const cash = state.cash, built = world.buildings.length;
+    const cash = state.cash, built = world.buildings.length, out = guests.length;
+    saveNow(); const two = loadSave(), pieces = [!JSON.parse(localStorage.getItem(key)).sim, !!localStorage.getItem(simKeyOf(key)), JSON.stringify(two.sim) === JSON.stringify(serializeSim()), out > 0];
+    Storage.prototype.setItem = function (k, v) { if (k === simKeyOf(key) || (k === key && v.length > (full + bare) / 2)) throw new DOMException('full', 'QuotaExceededError'); return real.call(this, k, v); };
     try { saveNow(); } finally { Storage.prototype.setItem = real; noteError = realNote; }
     const sv = loadSave(); clearTimeout(saveTimer); applySave(sv);
-    return { smaller: bare < full * 0.8, sim: sv.sim, phase: sv.clock.phase, cash: sv.cash === cash, built: sv.world.buildings.length === built, sent, now: [state.phase, state.day] };
+    return { pieces, smaller: bare < full * 0.8, sim: sv.sim, phase: sv.clock.phase, cash: sv.cash === cash, built: sv.world.buildings.length === built, sent, now: [state.phase, state.day] };
   })()`);
   assert(lite.smaller, 'the guests are a good part of a busy day’s save');
+  eq(lite.pieces, [true, true, true, true], 'the day in progress went in beside the save, and reads back the same');
   eq([lite.sim, lite.phase, lite.cash, lite.built], [null, 'open', true, true], 'kept without the guests: everything built and earned');
   eq(lite.sent, [], 'it fitted, so nothing to report');
   eq(lite.now, ['closed', 40], 'loaded, that day ends early');
