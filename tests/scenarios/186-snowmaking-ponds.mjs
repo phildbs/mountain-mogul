@@ -6,6 +6,7 @@ export default async function ({ browser, url }) {
   await g.click('#startBtn'); await g.wait(400);
   await g.ev(SETUPS.juniperStarter);
   await g.ev(`state.cash = 5e6; updateCash(false)`);
+  await g.ev(`state.snw = null`); // the snowmaking First Tracks entries keep (345 has the new one)
   const ht = `Array.from(HT)`, diff = (a, b) => a.reduce((m, v, k) => Math.max(m, Math.abs(v - b[k])), 0);
 
   // a flat open spot for the pond: every square of a 7x7 patch paintable

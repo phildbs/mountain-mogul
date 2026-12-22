@@ -18,6 +18,7 @@ export default async function({browser,url}) {
   eq(await g.ev(`!$('seasonCard').hidden && !!$('seasonCard').querySelector('[data-slot=seasonJoin]:not([disabled])')`),true,'the title shows First Tracks with Enter');
   await g.click('#seasonCard [data-slot=seasonJoin]');await g.reloaded(); // onto Birch Hollow, the season's mountain
   const j=await g.ev(`({cmp:state.cmp,season:activeSlot().season,started:state.started,used:usedSlots(),day:state.day,first:FIRST_DAY,cash:state.cash,start:MOUNTAIN.cash,word:SZN(),chip:$('tbSub').textContent,wx:JSON.stringify(state.wx.days)})`);
+  eq(await g.ev(`state.snw`),null,'First Tracks keeps the old snowmaking');
   eq(j.cmp&&j.cmp.id,'first-tracks','the new resort is the season entry');eq(j.season,'first-tracks','in a season slot');
   eq(j.used,5,'it doesn\'t take one of the five');eq(j.day,j.first,'it starts on the first day of Year 1');
   assert(j.started,'playing');eq(j.word,'Year','winters are years');assert(/First Tracks · Year 1 of 3/.test(j.chip),`the top bar names the season (${j.chip})`);

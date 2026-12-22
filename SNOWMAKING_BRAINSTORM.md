@@ -1,5 +1,11 @@
 # Realistic snowmaking: brainstorm (Dec 22, 2026)
 
+> **Built, Dec 22, 2026, as one release (4.85.0), not the four below.** First Tracks entries keep the old snowmaking until
+> that season closes; later seasons need `rules: 2`. Changed from the plan: compressors are their own building, not part of
+> a pumphouse; the pumphouse grows with its pumps instead of coming in sizes; a creek beside a pond doubles its refill
+> instead of a creek pumphouse of its own. Left out: snowmaking by day on closed trails, guns placed by hand, drawn pipes.
+
+
 Design sketch by Claude for Phil. **Nothing is built.** Numbers marked *first guess* get tuned in a test resort before any
 release. It follows the way `GROOMING_BRAINSTORM.md` worked, because grooming made the same jump from a switch to a system.
 

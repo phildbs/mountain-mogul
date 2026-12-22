@@ -24,6 +24,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   For ski school changes, `?schoolDemo=1` opens a starter resort at 9:05 with a learning area, carpet, school and blue run,
   classes and private lessons already out, decor on the learning area, buttons to follow one and to switch lesson lanes
   and Lessons only; it never saves.
+  For snowmaking changes, `?snowDemo=1` opens a starter resort on bare ground in late November with more guns than water, a
+  pond, a compressor and sled guns, and buttons to pick the night's weather and make snow; it never saves.
 - **Only merge to `main` when Phil says "Publish".** Then `git merge --ff-only <branch>` and push. Approval
   for one change doesn't cover the next.
 - **Most players are on desktop; Phil tests on his phone.** Design for a mouse and keyboard first, and make sure it also

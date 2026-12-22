@@ -6,6 +6,7 @@ export default async function ({ browser, url }) {
   await g.click('#startBtn'); await g.wait(300);
   await g.ev(SETUPS.juniperStarter); await g.ev(SETUPS.midwinter);
   await g.ev(`state.cash = 5e6; state.reputation = 1.1`);
+  await g.ev(`state.snw = null`); // the snowmaking First Tracks entries keep (345 has the new one)
 
   // Base guns: counted with the trails' guns, on the same water, at the pond's price.
   const sm = await g.ev(`(() => {
