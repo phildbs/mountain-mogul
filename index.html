@@ -25688,7 +25688,7 @@ function dayGroomTick() {
       j.paid = true;
       const cost = dayCost(j); state.cash -= cost; today.exp.grooming = (today.exp.grooming || 0) + cost; D.cost += cost;
       if (!j.cut) {
-        const t = j.t; t.gn = true; t.bumps = 0; t.icy = false; updateTrailSnow(t, todayWx()); D.n++; (D.names || (D.names = [])).push(t.name);
+        const t = j.t; t.gn = true; t.bumps = 0; t.heaps = 0; t.icy = false; placeHeaps(); updateTrailSnow(t, todayWx()); D.n++; (D.names || (D.names = [])).push(t.name);
         toast(`${t.name} is groomed and ready to reopen.`, false, { label: 'Reopen', fn: () => { if (state.phase === 'open' && !t.open) setOpen('trail', t, true); } });
         labelsDirty = true; if (selected && selected.obj === t) renderSheet();
       }
@@ -26651,7 +26651,7 @@ function updateTrailSnow(t, w) {
   const fresh = w && w.snow >= 4 && trailMidTemp(t, (w.hi + w.lo) / 2) < 33;
   if (!t.snowOk) t.surface = 'closed';
   else if (t.base < need * 1.35) t.surface = 'thin';
-  else if ((t.heaps || 0) >= HEAP_AT && !groomedNow(t)) t.surface = 'heaps';
+  else if ((t.heaps || 0) >= HEAP_AT) t.surface = 'heaps';
   else if (fresh) { t.surface = groomedNow(t) ? 'packed' : 'powder'; t.sinceSnow = 0; }
   else if (t.icy) t.surface = groomedNow(t) ? 'firm' : 'icy';
   else if (w && trailMidTemp(t, w.hi) > 38) t.surface = 'spring';
@@ -26845,7 +26845,7 @@ function runSnowmaking(w) {
   for (const A of world.areas) A.smRanTonight = false;
   let base = false, trails = 0;
   for (const o of S.run) if (o.got > 0.01) {
-    if (o.t) { o.t.machine = (o.t.machine || 0) + o.inches; o.t.heaps = (o.t.heaps || 0) + o.inches; o.t.smRanTonight = true; trails++; }
+    if (o.t) { o.t.machine = (o.t.machine || 0) + o.inches; o.t.heaps = (o.t.heaps || 0) + o.inches; o.t.smRanTonight = true; if (o.why === 'run') trails++; }
     else if (o.A) { for (const k of o.A.cells) NS[Math.round(keyZ(k) + HALF) * NV + Math.round(keyX(k) + HALF)] += o.inches; o.A.smRanTonight = true; }
     else { for (const k of o.base) NS[k] += o.inches; base = true; }
   }
@@ -27367,8 +27367,8 @@ function placeHeaps() {
   let n = 0;
   if (state.snw && !winterView && !state.summer) for (const g of gunSpots) {
     if (n >= MAX_HEAPS) break;
-    const h = g.t.heaps || 0; if (g.hidden || h < 2 || !g.t.snowOk || (g.t.gn && state.phase === 'open')) continue;
-    const s = 0.5 + Math.min(1, h / 12) * 0.5, x = g.x + Math.sin(g.aim) * (0.9 + s * 0.5), z = g.z + Math.cos(g.aim) * (0.9 + s * 0.5);
+    const h = Math.min(g.t.heaps || 0, g.t.machine || 0); if (g.hidden || h < 2) continue; // on trails too thin to open too: that's when they build up
+    const s = 0.5 + Math.min(1, h / 24) * 0.65, x = g.x + Math.sin(g.aim) * (0.9 + s * 0.5), z = g.z + Math.cos(g.aim) * (0.9 + s * 0.5);
     // lying on the slope, not level: its up is the ground's
     heapUp.set(heightAt(x - 0.6, z) - heightAt(x + 0.6, z), 1.2, heightAt(x, z - 0.6) - heightAt(x, z + 0.6)).normalize();
     dummy.position.set(x, heightAt(x, z) - 0.02, z); dummy.quaternion.setFromUnitVectors(UP_Y, heapUp).multiply(heapTurn.setFromAxisAngle(UP_Y, g.aim)); dummy.scale.set(0.75 * s, 0.32 * s, 0.9 * s); dummy.updateMatrix();
@@ -27461,7 +27461,7 @@ function finishNight() {
   const w = todayWx();
   let groom = 0, fleet = null;
   if (GROOM_ON) { fleet = hiredOn() ? hiredNight() : groomNight(); groom = fleet.cost; } // your own groomers, or a hired crew while you have none
-  else for (const t of realTrails()) if (runnable(t) && t.groomed) { groom += groomCost(t); t.icy = false; }
+  else for (const t of realTrails()) if (runnable(t) && t.groomed) { groom += groomCost(t); t.icy = false; t.heaps = 0; }
   let park = 0; // park crews reshape the jumps, rails and halfpipe on open trails
   for (const t of realTrails()) if (runnable(t)) park += parkUpkeep(t);
   groom += park;
@@ -27469,7 +27469,7 @@ function finishNight() {
   for (const t of world.trails) if (t.virtual && !t.glade && !t.link) t.icy = false;
   state.cash -= groom;
   state.nightCost = { ...(state.nightCost || {}), grooming: groom, park, fleet: fleet ? fleet.sum : undefined };
-  refreshSnowState(w);
+  refreshSnowState(w); placeHeaps(); // the groomers have spread the mounds
   return groom;
 }
 function treeSnowAfter(w) {
@@ -30697,7 +30697,7 @@ function liftDemo() {
    The starter resort on bare ground in late November, with a blue and a black run more, two rows of guns on every
    trail (more than there's water for), a pond, a small compressor and six sled guns. The card makes a night of any weather and opens each panel. Never saves. */
 function snowDemo() {
-  lookNow = null; state.cash = 3e7; NS.fill(0);
+  lookNow = null; winterView = false; state.cash = 3e7; NS.fill(0); // bare ground, not the title screen's snow
   const L = world.lifts[0]; demoBlueRun(L); demoBlackLift(L);
   for (const t of realTrails()) { t.sm = { on: true, mode: 'auto', target: Math.max(needOf(t) + 12, 30), lv: 2 }; t.machine = 0; }
   state.snw.sleds = 6; state.snw.seen = true;
@@ -37159,7 +37159,7 @@ const CHANGES = [
     'Ponds have pumps, 30 guns each. They run down on cold nights and refill over time. High ponds are cheaper to pump from.',
     'More guns: up to three rows on a trail, and sled guns that move overnight.',
     'Air compressors (Buildings › Services) help on borderline nights, and dry nights make more snow.',
-    'New machine snow lies in rough heaps until it’s groomed.',
+    'New machine snow builds up in mounds by the guns until the groomers spread it.',
     'Older resorts can run as many guns as before. New ones start with water for 40.',
     'First Tracks entries keep the old snowmaking. Thanks to Pistenbully600W, 2ez and James Rothman for the ideas!',
   ] },

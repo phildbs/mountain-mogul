@@ -62,7 +62,7 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`(() => { const t = realTrails()[1]; return [t.sm.lv, gunsOf(t), snowTonight().items.find((o) => o.t === t).why]; })()`), [0, 0, 'none'], 'hydrants alone make no snow');
 
   // heaps: rough until groomed
-  eq(await g.ev(`(() => { const t = realTrails()[0]; t.gn = false; t.machine = 40; t.heaps = 8; updateTrailSnow(t, COLD); const rough = t.surface; t.gn = true; updateTrailSnow(t, COLD); return [rough, t.surface]; })()`), ['heaps', 'groomed'], 'new machine snow lies in heaps until a groomer spreads it');
+  eq(await g.ev(`(() => { const t = realTrails()[0]; t.gn = true; t.groomed = true; t.open = true; t.machine = 40; t.heaps = 8; updateTrailSnow(t, COLD); placeHeaps(); const night = [t.surface, heapMesh.count > 0]; state.hired = 5; hiredNight(); updateTrailSnow(t, COLD); placeHeaps(); return [...night, t.surface, heapMesh.count]; })()`), ['heaps', true, 'groomed', 0], 'new machine snow lies in heaps until a groomer spreads it');
 
   // the panels and the map
   await g.ev(`select({ kind: 'manage', obj: 'snow' })`); await g.wait(50);
@@ -99,8 +99,13 @@ export default async function ({ browser, url }) {
   await d.click('#snowDemo [data-d=wait]'); await d.wait(200);
   assert(await d.ev(`state.nightCost.waitN`) > 0, 'with a trail left waiting for water');
   assert(await d.ev(`Math.max(...realTrails().map((t) => t.machine || 0))`) > 2, 'a cold night makes snow');
+  assert(await d.ev(`heapMesh.count`) > 0, 'and mounds in front of the guns, before the trail is deep enough to open');
   for (const k of ['plan', 'trail', 'pond', 'air', 'map']) { await d.click(`#snowDemo [data-d=${k}]`); await d.wait(80); }
   eq(await d.ev(`overlay.guns`), true, 'and the map view opens');
+  // mounds grow night after night, and the groomers clear them as the resort opens
+  const M = await d.ev(`(() => { setMapView(false); for (let i = 0; i < 4; i++) { Object.assign(state.wx.days[1], { hi: 24, lo: 8, type: 'sunny', snow: 0 }); nextDay(); }
+    const grew = [Math.max(...realTrails().map((t) => t.heaps)) > 15, heapMesh.count > 0]; openDay(); state.speed = 0; return [...grew, heapMesh.count]; })()`);
+  eq(M, [true, true, 0], 'mounds until the groomers come out');
   eq(d.errors, [], 'no errors in the preview');
   await d.page.close();
 }
