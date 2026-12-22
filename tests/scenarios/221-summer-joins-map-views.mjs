@@ -8,13 +8,13 @@ export default async function ({ browser, url }) {
   await g.click('#startBtn'); await g.wait(300);
   await g.ev(SETUPS.juniperStarter); await g.ev(SETUPS.midwinter); await g.ev('state.cash = 2e7');
 
-  // 1) The map's colours: steepness, snow depth, night skiing, off. Trails take the snow and night colours.
+  // 1) The map's colours: steepness, snow depth, night skiing, snowmaking, off. Trails take the snow and night colours.
   const m = await g.ev(`(() => { const out = [], T = realTrails()[0]; T.lit = true;
-    for (let k = 0; k < 4; k++) { cycleMapView(); out.push({ slope: overlay.slope, snow: overlay.snow, lit: overlay.lit, legend: !$('legend').hidden,
-      which: ['lgSlope', 'lgSnow', 'lgLit'].filter((id) => !$(id).hidden), trail: '#' + T.mesh.material.color.getHexString() }); }
+    for (let k = 0; k < 5; k++) { cycleMapView(); out.push({ slope: overlay.slope, snow: overlay.snow, lit: overlay.lit, guns: overlay.guns, legend: !$('legend').hidden,
+      which: ['lgSlope', 'lgSnow', 'lgLit', 'lgGuns'].filter((id) => !$(id).hidden), trail: '#' + T.mesh.material.color.getHexString() }); }
     T.lit = false; return out; })()`);
-  eq(m.map((x) => [x.slope, x.snow, x.lit, x.legend]), [[true, false, false, true], [false, true, false, true], [false, false, true, true], [false, false, false, false]], 'steepness → snow depth → night skiing → off');
-  eq(m.slice(0, 3).map((x) => x.which), [['lgSlope'], ['lgSnow'], ['lgLit']], 'each with its own key');
+  eq(m.map((x) => [x.slope, x.snow, x.lit, x.guns, x.legend]), [[true, false, false, false, true], [false, true, false, false, true], [false, false, true, false, true], [false, false, false, true, true], [false, false, false, false, false]], 'steepness → snow depth → night skiing → snowmaking → off');
+  eq(m.slice(0, 4).map((x) => x.which), [['lgSlope'], ['lgSnow'], ['lgLit'], ['lgGuns']], 'each with its own key');
   eq(m[2].trail, '#ffc23d', 'a lit trail shows gold on the night skiing map');
   assert(['#4f86e0', '#e0a23a', '#d2452f'].includes(m[1].trail), `a trail shows its base on the snow depth map (${m[1].trail})`);
 
