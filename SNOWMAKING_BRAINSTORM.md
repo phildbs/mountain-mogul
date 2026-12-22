@@ -26,7 +26,7 @@ Release 1 and 2 are the heart of it. 3 and 4 can wait for feedback.
 | More guns per trail, and guns you can move | 2ez, thread 43 | Release 4 |
 | See which trails have snowmaking on the map | Feedback box, Nov 30 | Release 1 (map colours) |
 
-Thread 43 has only a few voices, but the wish has come in about once a week since October.
+Thread 43 has only a few voices, but the same wish came through the Feedback box on Oct 27, Nov 1, Nov 6 and Dec 17.
 
 ## How it works today
 - A trail gets guns about every 200 ft (more on wide trails), at $9,000 a gun plus pipe. A full-strength night adds 5
@@ -82,7 +82,8 @@ The first trail opens about 6 to 9 days sooner, and the last about a day later. 
 - Only the guns that ran blow snow on the map (they already follow `smRanTonight`), so big resorts look right at once.
 - A Snowmaking map colour: running, waiting, no guns.
 
-**Size:** small. No new save data beyond the order, no new models. Nobody loses anything.
+**Size:** small. No new save data beyond the order, no new models. The only cost to players: the last
+trail opens about a day later.
 
 ## Release 2: pumphouses, pumps and ponds that drain
 One clear job each:
@@ -160,7 +161,7 @@ every mountain before and after.
 - **Tests:** scenarios 186, 241 and 259 check today's sharing and pond numbers and will need updating.
 
 ## Questions for Phil
-1. **Go ahead with Release 1 on its own first?** I'd say yes: small, no downside for anyone, and it answers half the thread.
+1. **Go ahead with Release 1 on its own first?** I'd say yes: small, almost no downside, and it answers half the thread.
 2. **Should ponds run low?** I'd say yes, gently. It's what makes pumps and pond size two separate choices. It's also the
    one part some players will grumble about.
 3. **Keep village water?** On Nov 6 you wanted ponds optional. I'd keep that, but give new resorts 40 guns, not 120.
