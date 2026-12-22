@@ -2,7 +2,7 @@
 // spare T-bars in the Decor tab; a mesh fence can be winter only (taken down to post bases in summer); building and
 // lot tags step aside while a lift is placed or moved.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
-const NEW = ['chairbench', 'tbars'];
+const NEW = ['chairbench', 'tbars', 'platters']; // spare platters: 4.84.2
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url);
   await g.click('#startBtn'); await g.wait(300);
@@ -13,7 +13,7 @@ export default async function ({ browser, url }) {
     const ok = box.min.x >= -s.w / 2 - 0.1 && box.max.x <= s.w / 2 + 0.1 && box.min.z >= -s.d / 2 - 0.1 && box.max.z <= s.d / 2 + 0.1;
     return !(ok && BGROUPS.find((t) => t[0] === 'decor')[2].includes(type) && DOZE_TYPES.includes(type) && isDecor({ type }) && BBLURB[type] && BICON[type]);
   }))()`);
-  eq(fit, [], 'both fit their footprint, are in the Decor tab, have an icon and a blurb, and can be bulldozed');
+  eq(fit, [], 'all fit their footprint, are in the Decor tab, have an icon and a blurb, and can be bulldozed');
 
   const ids = await g.ev(`(() => {
     state.cash = 1e8;
@@ -24,8 +24,8 @@ export default async function ({ browser, url }) {
     } return null; };
     return ${JSON.stringify(NEW)}.map(place);
   })()`);
-  assert(ids.every(Boolean), `both placed (${ids})`);
-  const [chair, tbars] = ids;
+  assert(ids.every(Boolean), `all placed (${ids})`);
+  const [chair, tbars, platters] = ids;
 
   // The chair seats two and rests skiers like a bench; its colour is picked on the card and kept.
   const bench = await g.ev(`(() => { const B = bldById(${chair}); select({ kind: 'bld', obj: B }); renderSheet();
@@ -74,7 +74,7 @@ export default async function ({ browser, url }) {
   await g.ev(`select({ kind: 'bld', obj: bldById(${F}) }); renderSheet()`);
   await g.click('#sheet [data-action=fenceWinter][data-v="1"]');
   await g.ev('saveNow()'); await g.page.reload(); await g.reloaded(); await g.click('#startBtn');
-  eq(await g.ev(`[bldById(${F}).winter, bldById(${chair}).hue, !!bldById(${tbars})]`), [true, 2, true], 'winter only, the chair’s colour and the T-bars survive a reload');
+  eq(await g.ev(`[bldById(${F}).winter, bldById(${chair}).hue, !!bldById(${tbars}), bldById(${platters}).type]`), [true, 2, true, 'platters'], 'winter only, the chair’s colour, the T-bars and the platters survive a reload');
 
   // Building tags step aside while a lift is placed, and come back after.
   const tags = await g.ev(`(() => {
