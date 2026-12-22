@@ -70,6 +70,12 @@ export default async function ({ browser, url }) {
   eq(clear.filter((c) => c.cover).map((c) => c.k), ['hsq', 'six', 'eight'], 'express chairs measured with their covers on');
   for (const c of clear) assert(c.between > (c.k === 'rope' ? 0 : 0.055) && c.hut > 0, `${c.k} chairs clear the tower, the other side and the hut (${c.between.toFixed(3)}, ${c.hut.toFixed(3)})`);
 
+  // the rope is one loop: round both wheels, with no gap or jump for the handles
+  const loop = await g.ev(`(() => { const L = world.lifts[1], end = (P) => P[P.length - 1]; let jump = 0; const p = new THREE.Vector3(), q = new THREE.Vector3();
+    for (let i = 0; i <= 2000; i++) { liftPoint(L, i / 2000 * L.total % L.total, p); if (i) jump = Math.max(jump, p.distanceTo(q)); q.copy(p); }
+    return { top: end(L.upPath).distanceTo(L.downPath[0]), bottom: end(L.downPath).distanceTo(L.upPath[0]), jump, step: L.total / 2000 }; })()`);
+  assert(loop.top < 1e-6 && loop.bottom < 1e-6 && loop.jump < loop.step * 1.5, `the rope tow's rope is one loop (${JSON.stringify(loop)})`);
+
   // cold or windy days: guests prefer the covered lift; on a mild, still day it makes no difference
   const v = await g.ev(`(() => { state.day = 41; openDay(); const L = world.lifts[0], w = todayWx(), p = makeGuest({ id: null }, L.a.x, L.a.z), look = () => { okEpoch++; return vLift(L, p, 4, new Map()); };
     L.windHold = false; const diff = (hi, wind) => { Object.assign(w, { hi, wind, windPm: wind }); L.bubble = true; const a = look(); L.bubble = undefined; const b = look(); L.bubble = true; return Math.round((a - b) * 100) / 100; };
