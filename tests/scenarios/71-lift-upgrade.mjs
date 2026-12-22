@@ -17,7 +17,7 @@ export default async function ({ browser, url }) {
   assert(/Upgrade lift · from \$/.test(await g.ev(`$('sheet').innerText`)), 'Upgrade lift on the lift panel');
   await g.click('#sheet [data-action=liftUpOpen]'); await g.wait(50);
   const opts = await g.ev(`[...document.querySelectorAll('#sheet .upopt')].map((o) => o.querySelector('b').textContent)`);
-  eq(opts, ['Triple chair', 'Quad chair', 'Express quad', 'Six-pack express', 'Gondola'], 'every bigger lift is offered');
+  eq(opts, ['Triple chair', 'Quad chair', 'Express quad', 'Six-pack express', 'Eight-pack express', 'Gondola'], 'every bigger lift is offered');
   const text = await g.ev(`$('sheet').innerText`);
   assert(/riders\/hr/.test(text) && /ride /.test(text), 'with capacity and ride time');
   const ups = await g.ev(`liftUpgrades(world.lifts[0]).map((u) => ({ type: u.type, cost: u.cost, ok: !u.problems.length }))`);
@@ -43,7 +43,7 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`world.trails.filter((t) => t.reachable).length === world.trails.length`), true, 'its trails still connect');
   eq(await g.ev(`saveData(false).world.lifts[0].type`), 'hsq', 'saved');
   // only bigger from here; renamed lifts keep their name
-  eq(await g.ev(`liftUpgrades(world.lifts[0]).map((u) => u.type)`), ['six', 'gondola'], 'only bigger lifts from here');
+  eq(await g.ev(`liftUpgrades(world.lifts[0]).map((u) => u.type)`), ['six', 'eight', 'gondola'], 'only bigger lifts from here');
   await g.ev(`(() => { world.lifts[0].name = 'Big Bertha'; upgradeLift(world.lifts[0], 'six'); })()`);
   eq(await g.ev(`[world.lifts[0].type, world.lifts[0].name]`), ['six', 'Big Bertha'], 'a name of your own stays');
 
