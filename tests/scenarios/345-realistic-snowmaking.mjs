@@ -61,6 +61,21 @@ export default async function ({ browser, url }) {
   await g.click('#sheet [data-action=smPipe]'); await g.wait(50);
   eq(await g.ev(`(() => { const t = realTrails()[1]; return [t.sm.lv, gunsOf(t), snowTonight().items.find((o) => o.t === t).why]; })()`), [0, 0, 'none'], 'hydrants alone make no snow');
 
+  // and out again: a quarter back, sled guns free, undo brings them back
+  const take = async (i) => { await g.ev(`select({ kind: 'trail', obj: realTrails()[${i}] })`); await g.wait(50); const c = await g.ev(`state.cash`); const label = await g.ev(`document.querySelector('#sheet [data-action=smRemove]').textContent`);
+    await g.click('#sheet [data-action=smRemove]'); await g.wait(50); return { label, back: await g.ev(`state.cash - ${c}`), ...(await g.ev(`({ sm: !!realTrails()[${i}].sm, free: sledsFree(), guns: gunSpots.filter((q) => q.t === realTrails()[${i}]).length, add: !!document.querySelector('#sheet [data-action=smPipe]') })`)) }; };
+  const pipe = await g.ev(`Math.round(pipeCost(realTrails()[1]) / 4)`), h = await take(1);
+  assert(/^Remove hydrants/.test(h.label), `the link says what goes (${h.label})`);
+  eq([h.back, h.sm, h.add], [pipe, false, true], 'hydrants out for a quarter back, and they can go in again');
+  await g.ev(`undoLast()`); await g.wait(100);
+  eq(await g.ev(`realTrails()[1].sm.lv`), 0, 'undo puts them back');
+  await g.ev(`state.snw.first = realTrails()[0].id`);
+  const all = await take(0);
+  assert(/^Remove guns and hydrants/.test(all.label) && all.back > 0, 'with guns, everything goes');
+  eq([all.sm, all.free, all.guns, await g.ev(`state.snw.first`)], [false, 2, 0, null], 'its sled gun is free again and nothing is left behind');
+  await g.ev(`undoLast()`); await g.wait(100);
+  eq(await g.ev(`[realTrails()[0].sm.lv, sledsOut()]`), [2, 1], 'and undo brings it all back');
+
   // heaps: rough until groomed
   eq(await g.ev(`(() => { const t = realTrails()[0]; t.gn = true; t.groomed = true; t.open = true; t.machine = 40; t.heaps = 8; updateTrailSnow(t, COLD); placeHeaps(); const night = [t.surface, heapMesh.count > 0]; state.hired = 5; hiredNight(); updateTrailSnow(t, COLD); placeHeaps(); return [...night, t.surface, heapMesh.count]; })()`), ['heaps', true, 'groomed', 0], 'new machine snow lies in heaps until a groomer spreads it');
 

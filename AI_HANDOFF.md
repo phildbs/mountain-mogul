@@ -54,6 +54,8 @@ through a simulated winter, day by day. Free to play, no install, works on phone
 
 ## Current status (updated 2026-12-22)
 
+**On `claude/zen-ramanujan-l1ckci`, waiting for "Publish": 4.85.1 Remove hydrants** (forum thread 43, Dec 22). A link on the trail's card takes out hydrants and any guns for a quarter back (`removeSnowmaking`). New snowmaking only: First Tracks entries don't get it. (Claude, Dec 22)
+
 **Live: 4.85.0 Realistic snowmaking** (published Dec 22 on Phil's "Publish.", all six groups green on 17d8bc2; client only, no SQL). Guns take turns for water, ponds have pumps and run down, tower and sled guns, compressors, mounds by the guns until the groomers spread them at opening. First Tracks entries keep the old rules until the season closes (Jan 1, 2027), then switch. **Before the next season opens: `rules: 2` in both `SEASONS` and its database row.** New resorts have village water for 40 guns (`VILLAGE_NEW`), older ones 120; Phil was told 60 would be gentler. Watch for: new players stuck waiting for snow on a third trail, surprise at snowmaking bills or empty ponds, "Heaps of new snow" on trails people don't groom. (Claude, Dec 22)
 
 **Live: 4.84.2 Spare platters** (published Dec 22 on Phil's "Publish.", related scenarios passed on ea37b23; client only, no SQL). New decor `platters` from forum thread 45, beside the spare T-bars under Showpieces. (Claude, Dec 22)
