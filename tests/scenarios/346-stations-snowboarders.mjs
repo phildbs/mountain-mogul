@@ -44,13 +44,13 @@ export default async function ({ browser, url }) {
       if (n % 200 === 0) { drawPeople(); drawn = Math.max(drawn, boardMesh.count); if (boardMesh.count > figMeshes.skis.count) clash++; } }
     const L = guests.filter((q) => q.wantsLesson || q.lessoned || q.st === 'lesson' || q.sight);
     return { share: [...all.values()].filter(Boolean).length / all.size, n: all.size, far, rides, drawn, clash, lessons: L.length, boardsInLessons: L.filter(onBoard).length,
-      saved: JSON.stringify(serializeSim()).includes('"board"'), card: (() => { select({ kind: 'guest', obj: guests.find((q) => onBoard(q) && !q.gone) }); return $('sheet').innerText; })() }; })()`); // (in the same breath: they may go home)
+      saved: JSON.stringify(serializeSim()).includes('"board"'), card: (() => { select({ kind: 'guest', obj: guests.find((q) => onBoard(q) && !q.gone && q.st !== 'incar') }); return $('sheet').innerText; })() }; })()`); // (in the same breath: they may go home; one already in the car has a card that says so)
   console.log('    day', JSON.stringify(day));
   assert(day.n > 100 && day.share > 0.12 && day.share < 0.35, `about a quarter ride a board (${day.share})`);
   eq([day.clash, day.boardsInLessons, day.saved], [0, 0, false], 'nobody switches, lessons are on skis, and saves stay the same');
   assert(day.drawn > 5, `boards are drawn (${day.drawn})`);
   assert(day.rides > 100 && day.far === 0, 'nobody rides round the wheel');
-  assert(/snowboarder who likes/.test(day.card), 'their card says so');
+  assert(/snowboarder who likes/.test(day.card), `their card says so (${day.card.slice(0, 300)})`);
   eq(await g.ev(`[...Array(200).keys()].some((id) => ['wantsLesson', 'lessoned', 'first', 'sight'].some((k) => onBoard({ id, [k]: true })))`), false, 'lessons, first-timers and sightseers never do');
   await g.ev(`figAll = false`);
   eq(g.errors, [], 'no errors');
