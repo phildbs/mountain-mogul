@@ -6901,7 +6901,9 @@ const CARPET_TUNNEL = new THREE.MeshLambertMaterial({ color: 0xd6ecff, transpare
 const BUBBLE_MAT = new THREE.MeshLambertMaterial({ color: 0x4d7ea6, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
 const CABLE_MAT = new THREE.LineBasicMaterial({ color: 0x2b313b }), RIB_MAT = new THREE.LineBasicMaterial({ color: 0x8b95a3 });
 const TRAM_WALL = new THREE.MeshLambertMaterial({ color: 0xf0ece4 }), TRAM_DARK_GLASS = new THREE.MeshLambertMaterial({ color: 0x34404f });
-const LIFT_MATS = [STEEL, CONCRETE, WOOD, LIFT_BARN, LIFT_BAND, CARPET_BELT, CARPET_MAT, CARPET_TUNNEL, BUBBLE_MAT, CABLE_MAT, RIB_MAT, TRAM_WALL, TRAM_DARK_GLASS];
+// Windows in chairlift stations and huts: one material for every lift, lit after dark while the resort runs (updateChairs)
+const LIFT_GLASS = new THREE.MeshBasicMaterial({ color: 0x3c4a5a });
+const LIFT_MATS = [LIFT_GLASS, STEEL, CONCRETE, WOOD, LIFT_BARN, LIFT_BAND, CARPET_BELT, CARPET_MAT, CARPET_TUNNEL, BUBBLE_MAT, CABLE_MAT, RIB_MAT, TRAM_WALL, TRAM_DARK_GLASS];
 const POLE_GEO = new THREE.CylinderGeometry(0.045, 0.07, 1, 6).translate(0, 0.5, 0);
 const ARM_GEO = new THREE.BoxGeometry(0.86, 0.07, 0.09);
 const SHEAVE_GEO = new THREE.BoxGeometry(0.16, 0.09, 0.32);
@@ -7167,7 +7169,8 @@ function liftTreeSet(a, b, type, lay) {
 // How far the ground beside a station (x to its side, z along its line) is above the station's own: a wide station's hut
 // stands further out, where a slope would bury it or leave it in the air.
 const besideY = (p, y, heading, x, z) => clamp(heightAt(p.x + Math.cos(heading) * x + Math.sin(heading) * z, p.z - Math.sin(heading) * x + Math.cos(heading) * z) - y, -0.6, 1.2);
-function makeTerminal(p, y, heading, color, top, wide = 1) {
+// The end station of a T-bar or a platter, and a gondola's drive (inside its barn).
+function makeTerminal(p, y, heading, color, top) {
   const t = new THREE.Group();
   t.position.set(p.x, y, p.z);
   t.rotation.y = heading;
@@ -7177,11 +7180,111 @@ function makeTerminal(p, y, heading, color, top, wide = 1) {
   const wheel = new THREE.Mesh(WHEEL_GEO, STEEL); wheel.rotation.x = Math.PI / 2; wheel.position.set(0, 0.85, zEnd);
   const roofMat = accentMat(color);
   const house = new THREE.Mesh(HOUSE_GEO, roofMat); house.position.set(0, 1.04, zEnd);
-  const hx = 1.05 * wide, hz = top ? -0.5 : 0.5, hy = wide > 1 ? besideY(p, y, heading, hx, hz) : 0;
-  pad.scale.x = wheel.scale.x = house.scale.x = wide;
-  const hut = new THREE.Mesh(HUT_GEO, WOOD); hut.position.set(hx, hy + 0.24, hz);
-  const roof = new THREE.Mesh(ROOF_GEO, roofMat); roof.position.set(hx, hy + 0.63, hz);
+  const hz = top ? -0.5 : 0.5;
+  const hut = new THREE.Mesh(HUT_GEO, WOOD); hut.position.set(1.05, 0.24, hz);
+  const roof = new THREE.Mesh(ROOF_GEO, roofMat); roof.position.set(1.05, 0.63, hz);
   for (const m of [pad, col, wheel, house, hut, roof]) { m.castShadow = true; m.receiveShadow = true; t.add(m); }
+  return t;
+}
+
+// A shell with rounded or cut-off ends, for station housings: outlines w either side and from z0 to z1 (corner radius r,
+// n steps a corner), stacked at each ring's height and drawn in by its inset, closed top and bottom.
+function shellGeo(w, z0, z1, r, n, rings) {
+  const ring = ([y, i]) => {
+    const W = w - i, a = z0 + i, b = z1 - i, q = Math.max(0.01, Math.min(r - i * 0.5, W - 0.005, (b - a) / 2 - 0.005)), out = [];
+    for (const [cx, cz, t0] of [[W - q, b - q, 0], [-W + q, b - q, 1], [-W + q, a + q, 2], [W - q, a + q, 3]])
+      for (let k = 0; k <= n; k++) { const t = (t0 + k / n) * Math.PI / 2; out.push([cx + q * Math.cos(t), y, cz + q * Math.sin(t)]); }
+    return out;
+  };
+  const R = rings.map(ring), N = R[0].length, pos = [], tri = (a, b, c) => pos.push(...a, ...b, ...c);
+  for (let k = 0; k < R.length - 1; k++) for (let i = 0; i < N; i++) { const j = (i + 1) % N, a = R[k][i], b = R[k][j], c = R[k + 1][i], d = R[k + 1][j]; tri(a, c, b); tri(b, c, d); }
+  const lo = R[0], hi = R[R.length - 1];
+  for (let i = 1; i < N - 1; i++) { tri(hi[0], hi[i + 1], hi[i]); tri(lo[0], lo[i], lo[i + 1]); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+  return geo;
+}
+// How a chairlift's station sits on its line. An express lift's is long, with room for chairs to let go of the cable, and
+// its front stops short on a steep line, so the cable leaves by the front and not through the roof. `rise`: how much
+// the cable climbs in the first unit out; `room`: how far off the first tower is. `ahead`: how far behind the line's end the big wheel turns.
+const EXPRESS_LEN = { hsq: 3.5, six: 3.9, eight: 4.25 };
+function stationSize(type, rise = 0, room = 9) {
+  const off = liftOff(type), len = EXPRESS_LEN[type];
+  if (!len) return { off, ahead: 0.35 };
+  const front = clamp(0.4 / Math.max(rise, 0.01), 0.4, Math.max(0.4, Math.min(len * 0.5, room - 0.35))), back = Math.min(len - front, 2.1);
+  return { off, front, back, ahead: Math.max(0.35, back - off - 0.24) };
+}
+const stationFit = (type, lay, top) => stationSize(type, lineRise(lay, top), Math.min(...lay.sup.filter((q) => !q.term).map((q) => (top ? 1 - q.s : q.s) * lay.hlen), 9));
+const lineRise = (lay, top) => { const e = Math.min(0.5, 1.2 / lay.hlen); return top ? (cableAt(lay, 1 - e) - cableAt(lay, 1)) / (e * lay.hlen) : (cableAt(lay, e) - cableAt(lay, 0)) / (e * lay.hlen); };
+// An express station's housing over the cable, its floor at the cable's height: white below, a band of windows, and a
+// roof in the lift's colour. Four and six-seaters have a smooth, domed one with a white stripe; the eight-pack's is
+// bigger, with cut corners and a raised glass roof light.
+function expressHouse(add, type, color, z0, z1) {
+  const w = liftOff(type) + 0.12, roof = accentMat(color), mid = (z0 + z1) / 2, len = z1 - z0;
+  if (type === 'eight') {
+    add(shellGeo(w, z0, z1, 0.42, 1, [[0.76, 0.1], [0.9, 0]]), LIFT_BARN);
+    add(shellGeo(w, z0, z1, 0.42, 1, [[0.9, 0.03], [1.16, 0.03]]), LIFT_GLASS);
+    for (let k = -2; k <= 2; k++) add(new THREE.BoxGeometry(2 * w - 0.03, 0.26, 0.05), LIFT_BARN, 0, 1.03, mid + k * (len - 1.1) / 4);
+    add(shellGeo(w, z0, z1, 0.42, 1, [[1.16, -0.04], [1.25, -0.06], [1.42, 0.3]]), roof);
+    add(shellGeo(w * 0.42, z0 + 0.5, z1 - 0.5, 0.2, 1, [[1.4, 0], [1.5, 0.02]]), LIFT_GLASS);
+    add(shellGeo(w * 0.46, z0 + 0.46, z1 - 0.46, 0.22, 1, [[1.5, 0], [1.55, 0.03]]), LIFT_BARN);
+    return;
+  }
+  const r = w * 0.7;
+  add(shellGeo(w, z0, z1, r, 5, [[0.76, 0.12], [0.9, 0]]), LIFT_BARN);
+  add(shellGeo(w, z0, z1, r, 5, [[0.9, 0.025], [1.1, 0.025]]), LIFT_GLASS);
+  add(shellGeo(w, z0, z1, r, 5, [[1.1, -0.025], [1.15, -0.025]]), LIFT_BARN);
+  add(shellGeo(w, z0, z1, r, 5, [[1.15, 0], [1.27, 0.04], [1.36, 0.14], [1.42, 0.3]]), roof);
+  add(shellGeo(0.085, z0 + 0.3, z1 - 0.3, 0.08, 3, [[1.38, 0], [1.44, 0.015]]), LIFT_BARN);
+}
+// The lift operator's hut beside a chairlift station: white with a flat roof at an express lift, a wooden cabin elsewhere.
+function liftHut(add, express, color, x, y, z) {
+  if (express) {
+    add(new THREE.BoxGeometry(0.6, 0.5, 0.72), LIFT_BARN, x, y + 0.2, z);
+    add(new THREE.BoxGeometry(0.62, 0.16, 0.74), LIFT_GLASS, x, y + 0.4, z);
+    add(new THREE.BoxGeometry(0.62, 0.05, 0.74), LIFT_BARN, x, y + 0.5, z);
+    add(new THREE.BoxGeometry(0.76, 0.07, 0.88), accentMat(color), x, y + 0.56, z);
+  } else {
+    add(HUT_GEO, WOOD, x, y + 0.24, z);
+    add(new THREE.BoxGeometry(0.565, 0.15, 0.36), LIFT_GLASS, x, y + 0.3, z); add(new THREE.BoxGeometry(0.32, 0.15, 0.615), LIFT_GLASS, x, y + 0.3, z);
+    add(ROOF_GEO, accentMat(color), x, y + 0.63, z);
+  }
+}
+// A chairlift's end station. z counts toward the line here (`dir` turns it round at the top). An express lift's is a long
+// enclosed house on two masts; a fixed lift's is one mast with its big wheel in the open, under a motor house at the bottom
+// and a small cap at the top (forum, Dec 23: "easier to distinguish between fixed-grip and detachable lifts").
+function chairStation(p, y, heading, color, top, type, S) {
+  const t = new THREE.Group(), dir = top ? -1 : 1, { off, ahead } = S, roof = accentMat(color), out = off + chairHalf(type) + 0.08;
+  t.position.set(p.x, y, p.z); t.rotation.y = heading;
+  const add = (geo, mat, x = 0, yy = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, yy, z); m.castShadow = true; m.receiveShadow = true; t.add(m); return m; };
+  const ends = (a, b) => (top ? [-b, -a] : [a, b]);
+  const mast = (z, r, h) => { // down to the snow under it, on a low concrete foot
+    const gy = Math.min(0.2, heightAt(p.x + Math.sin(heading) * z * dir, p.z + Math.cos(heading) * z * dir) - y), lo = gy - 0.25;
+    add(new THREE.CylinderGeometry(r, r * 1.2, h - lo, 8), STEEL, 0, (h + lo) / 2, z * dir);
+    add(new THREE.CylinderGeometry(r * 1.8, r * 2, 0.45, 8), CONCRETE, 0, Math.max(gy, Math.abs(z) < 0.95 ? 0.09 : gy) - 0.15, z * dir);
+  };
+  // the platform guests load from, level with their skis, down into the slope
+  const [a, b] = ends(EXPRESS_LEN[type] ? -0.9 : -1.0, 1.0);
+  add(shellGeo(out, a, b, 0.22, 2, [[-0.55, 0], [0.09, 0]]), CONCRETE);
+  add(new THREE.BoxGeometry(chairHalf(type) * 2, 0.02, 0.09), roof, -off, 0.1, 0.18 * dir); // where to stand to get on, or off
+  if (S.front) {
+    expressHouse(add, type, color, ...ends(-S.back, S.front));
+    mast(-ahead, 0.13, 0.8); mast(S.front - 0.45, 0.13, 0.8);
+  } else {
+    const wheel = add(new THREE.TorusGeometry(off, 0.04, 6, 24), STEEL, 0, 0.85, -ahead * dir); wheel.rotation.x = Math.PI / 2;
+    for (let k = 0; k < 3; k++) add(new THREE.BoxGeometry(off * 2, 0.035, 0.05), STEEL, 0, 0.85, -ahead * dir).rotation.y = k * Math.PI / 3;
+    mast(-ahead, 0.12, 0.82);
+    if (top) add(shellGeo(0.2, -0.2, 0.2, 0.12, 2, [[0.86, 0], [0.98, 0], [1.03, 0.07]]), roof, 0, 0, -ahead * dir);
+    else { // the motor house, narrower than the wheel below it
+      const w = off * 0.74, [c, d] = ends(-ahead - 0.52, 0.3);
+      add(shellGeo(w, c, d, 0.16, 2, [[0.9, 0.03], [0.98, 0]]), LIFT_BARN);
+      add(shellGeo(w, c, d, 0.16, 2, [[0.98, 0], [1.16, 0], [1.24, 0.09]]), roof);
+      add(new THREE.BoxGeometry(w * 0.9, 0.05, 0.22), LIFT_BAND, 0, 1.25, -ahead * dir - 0.12 * dir); // vents
+    }
+    add(new THREE.BoxGeometry(0.1, 0.1, 0.9), STEEL, 0, 0.8, (0.1 - ahead / 2) * dir);
+  }
+  const hx = 1.05 * stationWide(type), hz = 0.5 * dir;
+  liftHut(add, !!S.front, color, hx, besideY(p, y, heading, hx, hz), hz);
   return t;
 }
 
@@ -7248,6 +7351,11 @@ function makeMidStation(p, y, heading, color, type) {
     add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), LIFT_BARN), 0, 0.9, 0, 2.6, 1.8, 3.6);
     add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), LIFT_BAND), 0, 1.0, 0, 2.63, 0.32, 3.0);
     add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), roofMat), 0, 1.88, 0, 3.0, 0.18, 4.0);
+  } else if (EXPRESS_LEN[type]) {
+    const put = (geo, mat, x = 0, yy = 0, z = 0) => add(new THREE.Mesh(geo, mat), x, yy, z), h = EXPRESS_LEN[type] / 2 - 0.05;
+    expressHouse(put, type, color, -h, h);
+    for (const z of [-h + 0.5, h - 0.5]) add(new THREE.Mesh(COLUMN_GEO, STEEL), 0, 0, z, 1.2, 0.94, 1.2);
+    liftHut(put, true, color, hx, hy, 0);
   } else {
     for (const [x, z] of [[-0.82, -1.3], [0.82, -1.3], [-0.82, 1.3], [0.82, 1.3]]) add(new THREE.Mesh(POLE_GEO, STEEL), x * wide, 0, z, 1, 1.25, 1);
     add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), roofMat), 0, 1.27, 0, 1.9 * wide, 0.1, 2.9);
@@ -7328,7 +7436,7 @@ const stationWide = (type) => seatLift(type) ? Math.max(1, (liftOff(type) + chai
 function buildLiftVisual(L, lay, withChairs) {
   const g = new THREE.Group();
   const { dx, dz, hlen, heading } = lay;
-  const carpet = L.type === 'carpet', tram = L.type === 'tram', rope = L.type === 'rope', wide = stationWide(L.type), big = L.type === 'eight', off = liftOff(L.type);
+  const carpet = L.type === 'carpet', tram = L.type === 'tram', rope = L.type === 'rope', big = L.type === 'eight', off = liftOff(L.type);
   const px = -dz / hlen * off, pz = dx / hlen * off;
   for (const s of lay.sup) {
     if (s.term || s.belt) continue;
@@ -7352,7 +7460,8 @@ function buildLiftVisual(L, lay, withChairs) {
     for (const [p, y, top] of [[L.a, lay.ya, false], [L.b, lay.yb, true]]) g.add(tramStation(p, y, heading, L.color, top, withChairs ? L.stationGlass : null));
   }
   else for (const [p, y, top] of [[L.a, lay.ya, false], [L.b, lay.yb, true]]) {
-    const t = makeTerminal(p, y, heading, L.color, top, wide); // wide chairs need a wide station
+    if (seatLift(L.type)) { g.add(chairStation(p, y, heading, L.color, top, L.type, stationFit(L.type, lay, top))); continue; }
+    const t = makeTerminal(p, y, heading, L.color, top);
     if (dragLift(L.type)) t.scale.set(off / 0.33, 1.18, 0.75); // a T-bar's drive is narrower than a chairlift's, with its wheel up at the cable
 
     if (L.type === 'gondola') {
@@ -7370,14 +7479,16 @@ function buildLiftVisual(L, lay, withChairs) {
   const ms = lay.sup.findIndex((s) => s.mid);
   if (ms >= 0) { const s = lay.sup[ms], p = midAt(L.a, L.b, s.s); g.add(makeMidStation(p, heightAt(p.x, p.z), heading, L.color, L.type)); }
 
+  // how far past each end of the line its chairs go before they swing round the wheel (chairPose)
+  const turn = seatLift(L.type) ? [false, true].map((top) => stationFit(L.type, lay, top).ahead) : null;
   // Cable loop: up on one side, down on the other. A carpet's belt returns underneath itself.
   const up = lay.sup.map((s) => new THREE.Vector3(L.a.x + dx * s.s + px, s.y, L.a.z + dz * s.s + pz));
   const down = lay.sup.map((s) => new THREE.Vector3(L.a.x + dx * s.s - px, s.y - (carpet ? 0.05 : rope ? -ropeBack(lay, s.s) : 0), L.a.z + dz * s.s - pz)).reverse();
   if (rope) { down.unshift(...wheelArc(L.b, up[up.length - 1].y, lay, off, off, 1)); down.push(...wheelArc(L.a, up[0].y, lay, off, off, -1)); } // the handles go round the wheels with the rope
   if (!carpet) {
     const segs = [], rounds = [];
-    // other lifts' cables go round the wheel in each station; their chairs turn out of sight under its roof
-    if (!rope && !tram) for (const [p, path, dir] of [[L.b, up, 1], [L.a, down, -1]]) { const z = 0.35 * (dragLift(L.type) ? 0.75 : L.type === 'gondola' ? 1.35 : 1), arc = wheelArc(p, path[path.length - 1].y, lay, off, 0.33 * z / 0.35, dir, z); rounds.push([path[path.length - 1], ...arc, (dir > 0 ? down : up)[0]]); }
+    // other lifts' cables go round the wheel in each station
+    if (!rope && !tram) for (const [p, path, dir] of [[L.b, up, 1], [L.a, down, -1]]) { if (turn) { rounds.push([path[path.length - 1], ...wheelArc(p, path[path.length - 1].y, lay, off, off, dir, dir > 0 ? turn[1] : turn[0]), (dir > 0 ? down : up)[0]]); continue; } const z = 0.35 * (dragLift(L.type) ? 0.75 : L.type === 'gondola' ? 1.35 : 1), arc = wheelArc(p, path[path.length - 1].y, lay, off, 0.33 * z / 0.35, dir, z); rounds.push([path[path.length - 1], ...arc, (dir > 0 ? down : up)[0]]); }
     for (const path of [up, down, ...rounds]) for (let i = 0; i < path.length - 1; i++) segs.push(path[i], path[i + 1]);
     g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(segs), CABLE_MAT));
   }
@@ -7386,6 +7497,7 @@ function buildLiftVisual(L, lay, withChairs) {
     const cum = (path) => { const c = [0]; for (let i = 1; i < path.length; i++) c.push(c[i - 1] + path[i].distanceTo(path[i - 1])); return c; };
     L.upPath = up; L.downPath = down; L.upCum = cum(up); L.downCum = cum(down);
     L.upLen = L.upCum[L.upCum.length - 1]; L.total = L.upLen + L.downCum[L.downCum.length - 1];
+    L.turn = turn; L.off = off;
     L.midP = ms >= 0 ? L.upCum[ms] : 0; // how far along the cable a chair passes the mid-station
     const type = LIFT_TYPES[L.type];
     L.chairCount = type.tram ? 2 : Math.max(2, Math.floor(L.total / type.spacing));
@@ -7463,13 +7575,32 @@ function tramPoint(L, i, p, out) {
   return out;
 }
 const carrierPoint = (L, i, p, out) => (isTram(L) ? tramPoint(L, i, p, out) : liftPoint(L, p, out));
+// Where a carrier is and which way it faces. A chairlift's chairs swing round the wheel in each station. That part of the
+// loop isn't in the lift's length, which sets ride times, so in the picture a chair that has just let its riders off (or
+// is about to come round for the next) hurries over the last few units of the empty side to fit it in.
+function carrierPose(L, i, p, out) {
+  const up = p < L.upLen, h = L.lay.heading;
+  if (L.turn && !up) {
+    const down = L.total - L.upLen, near = Math.min(5, down / 3), q = p - L.upLen, end = q < near ? 1 : q > down - near ? 0 : -1;
+    if (end >= 0) {
+      const A = L.turn[end], R = L.off, E = 2 * A + Math.PI * R, u = (end ? q : down - q) * (1 + E / near); // how far from the riders' side of the wheel
+      if (u >= E) { liftPoint(L, end ? L.upLen + u - E : L.total - (u - E), out); return h + Math.PI; }
+      const a = clamp((u - A) / R, 0, Math.PI), f = a <= 0 ? u : a >= Math.PI ? E - u : A + R * Math.sin(a), o = R * Math.cos(a);
+      const P = end ? L.b : L.a, d = end ? 1 : -1, ux = L.lay.dx / L.lay.hlen, uz = L.lay.dz / L.lay.hlen, path = L.upPath;
+      out.set(P.x - uz * o + ux * f * d, path[end ? path.length - 1 : 0].y, P.z + ux * o + uz * f * d);
+      return h + a * d;
+    }
+  }
+  carrierPoint(L, i, p, out);
+  return h + (up ? 0 : Math.PI);
+}
 function placeChairs(L) {
   for (let i = 0; i < L.chairCount; i++) {
     const p = ((L.phase + i * L.total / L.chairCount) % L.total + L.total) % L.total;
-    carrierPoint(L, i, p, _cp);
+    const yaw = carrierPose(L, i, p, _cp);
     dummy.position.copy(_cp);
     // Chairs face the way they travel: uphill on the way up, downhill on the way back.
-    dummy.rotation.set(0, L.lay.heading + (p < L.upLen ? 0 : Math.PI), 0);
+    dummy.rotation.set(0, yaw, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     L.chairs.setMatrixAt(i, dummy.matrix);
@@ -7497,6 +7628,8 @@ function updateChairs() {
   if (show !== chairsShown) { chairsShown = show; for (const L of world.lifts) { L.chairs.visible = show || isTram(L); if (L.cover) L.cover.visible = show; } }
   for (const L of world.lifts) if (show || isTram(L)) placeChairs(L); // trams' big cabins show from any distance
   for (const L of world.lifts) if (L.cabinGlow) tramLights(L);
+  const k = lookNow ? (lookLit() ? 1 : 0) : state.phase === 'open' && !state.summer ? sstep(EVENING[0] - 25, EVENING[0] + 15, state.time) : nightK() * 0.35; // a few lamps on overnight
+  LIFT_GLASS.color.setHex(TRAM_GLASS).lerp(_winB.setHex(WIN_ON), k * 0.9);
 }
 
 function liftStats(L, lay) {
@@ -8539,7 +8672,7 @@ function walkHub(g, A, p, then) {
   if (bare && !g.mud) {
     g.mud = 1; g.sat -= 4; today.complaints.hubMud = (today.complaints.hubMud || 0) + 1;
     const m = today.hubMud || (today.hubMud = {}); m[A.id] = (m[A.id] || 0) + 1;
-    if (Math.random() < 0.5) thought(g, `No snow on ${A.name}. Had to carry my skis across the dirt.`);
+    if (Math.random() < 0.5) thought(g, `No snow on ${A.name}. Had to carry my ${kitOf(g)} across the dirt.`);
   }
   const [x, z] = path.shift();
   setMove(g, { x, z }, 'walk', { k: 'hubWalk', path, next: then, sp: Math.round((0.82 + Math.random() * 0.36) * (bare ? 0.75 : 1) * 100) / 100 });
@@ -14631,6 +14764,18 @@ const FIG_GEO = {
     [new THREE.BoxGeometry(0.075, 0.026, 0.02).translate(0, 0.4, 0.038), [0.12, 0.12, 0.15]],
   ]),
 };
+// Snowboards, for the guests who ride one: a deck with turned-up ends in the board's own colour, and two bindings.
+const BOARD_GEO = mergeColored([
+  [new THREE.BoxGeometry(0.092, 0.014, 0.32).translate(0, 0.01, 0), W1],
+  ...[-1, 1].map((e) => [new THREE.BoxGeometry(0.084, 0.013, 0.075).rotateX(-0.42 * e).translate(0, 0.023, e * 0.192), W1]),
+  ...[-1, 1].map((e) => [new THREE.BoxGeometry(0.075, 0.022, 0.04).translate(0, 0.026, e * 0.075), [0.12, 0.12, 0.15]]),
+]);
+const BOARD_COLS = [0xff5a3c, 0x1fb6a6, 0xffc928, 0x7b4fd6, 0x2f7de0, 0xf24f9a, 0x9bd13a, 0x20242c];
+const MAX_BOARDS = 3000;
+const boardMesh = new THREE.InstancedMesh(BOARD_GEO, new THREE.MeshLambertMaterial({ vertexColors: true }), MAX_BOARDS);
+boardMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BOARDS * 3).fill(1), 3);
+boardMesh.count = 0; boardMesh.frustumCulled = false; scene.add(boardMesh);
+let boardN = 0;
 const figMeshes = {};
 for (const k of ['jacket', 'pants', 'head', 'skis']) {
   const m = new THREE.InstancedMesh(FIG_GEO[k], new THREE.MeshLambertMaterial({ vertexColors: true }), MAX_G);
@@ -16206,7 +16351,7 @@ function makeGuest(car, x, z) {
   if (g.first) today.firsts += AGENT;
   if (g.sight) g.fs = false;
   if (g.fs) parkArrival(g);
-  if (today.baseBare) { g.sat -= 5; today.complaints.mud++; g.mud = 1; if (Math.random() < 0.6) thought(g, 'The base area is all mud. Had to carry my skis to the lift.'); }
+  if (today.baseBare) { g.sat -= 5; today.complaints.mud++; g.mud = 1; if (Math.random() < 0.6) thought(g, `The base area is all mud. Had to carry my ${kitOf(g)} to the lift.`); }
   if (today.letdown >= 4 && Math.random() < 0.5) thought(g, today.letdown >= 9 ? 'Half the place is shut today. Not what I paid for.' : 'Looks like they’re running a skeleton crew today.');
   else if (today.letdown < 0 && Math.random() < 0.4) thought(g, 'The staff here are great today.');
   if (ab >= 2 && !summerNow() && !world.trails.some((t) => t.open && t.reachable && trailSign(t) >= ab - 1)) {
@@ -17646,7 +17791,7 @@ function drawSlope(n) {
     }
     if (s > last.s0 - 8) near = true;
     const x = p.cx + p.nx * lat * w, z = p.cz + p.nz * lat * w;
-    writeFig(n++, x, heightAt(x, z) + 0.12 + hop, z, p.yaw + spin, 0.85, RIDER_LOOKS[k % RIDER_LOOKS.length], 0);
+    writeFig(n++, x, heightAt(x, z) + 0.12 + hop, z, p.yaw + spin, 0.85, { ...RIDER_LOOKS[k % RIDER_LOOKS.length], board: k % 2 === 1 }, 0);
   }
   if (t < SLOPE.start - 30 || t > SLOPE.end + 20) return n;
   return drawCrowd(T, n, Math.min(T.len - 1, last.s1 + 7), trailHW(T) * 0.9 + 0.4, near);
@@ -18236,11 +18381,47 @@ function updateEveningGlow() {
 /* ---------- Drawing guests and cars ---------- */
 const _c = new THREE.Color();
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _v = new THREE.Vector3(), _e = new THREE.Euler();
-function writeFig(n, x, y, z, yaw, sy, g, pitch = 0) {
+// About a quarter of guests ride a snowboard, half of those who love the park. It comes from their number, so a day plays out the
+// same and nothing new is saved. Lessons are for skiers, so anyone booked on one skis.
+const boarders = new WeakMap();
+function onBoard(g) {
+  if (g.board != null) return g.board; // an event's riders
+  if (g.id == null || g.sight) return false;
+  let b = boarders.get(g);
+  if (b === undefined) boarders.set(g, b = !g.wantsLesson && !g.lessoned && !g.first && hashR(g.id * 1.37 + 11) < (g.fs ? 0.5 : 0.24));
+  return b;
+}
+const kitOf = (g) => (onBoard(g) ? 'board' : 'skis');
+const _bm = new THREE.Matrix4(), BOARD_CARRY = new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(0.095, 0.2, 0.01); // under an arm
+// A snowboarder: sideways on the board with feet apart and eyes down the hill; facing forward on a chair or in line,
+// with one foot out; and the board under an arm when they walk.
+function writeBoarder(n, x, y, z, yaw, sy, g, pitch, lean) {
+  const side = g.id != null && hashR(g.id * 3.1) < 0.3 ? -1 : 1; // some ride with their right foot in front
+  const cabin = g.st === 'ride' && LIFT_TYPES[g.L.type].cabin, chair = g.st === 'ride' && seatLift(g.L.type);
+  const carry = cabin || ((g.st === 'walk' || g.st === 'watch') && !g.onSkis), ride = !carry && (g.id == null || g.st === 'ski' || (g.st === 'ride' && !chair));
+  const turn = ride ? 1.2 * side : carry || g.st === 'hurt' || g.st === 'tow' ? 0 : chair ? 0 : 0.35 * side;
+  const put = (k, yw, wide = 1) => { _e.set(pitch, yw, 0, 'YXZ'); _q.setFromEuler(_e); _s.set(figScale * wide, sy * figScale, figScale); _m.compose(_v, _q, _s); if (lean) _m.premultiply(_lean); _m.toArray(figMeshes[k].instanceMatrix.array, n * 16); };
+  _v.set(x, y, z);
+  if (lean) _lean.makeTranslation(x, y, z).multiply(_bm.makeRotationAxis(_ax.set(Math.sin(yaw), 0, Math.cos(yaw)), lean)).multiply(_bm.makeTranslation(-x, -y, -z)); // into the turn
+  put('jacket', yaw + turn); put('pants', yaw + turn, ride ? 1.6 : 1); put('head', yaw + turn * 0.25);
+  if (boardN >= MAX_BOARDS) return;
+  _e.set(pitch, yaw + (chair ? 0.3 * side : 0), 0, 'YXZ'); _q.setFromEuler(_e); _s.set(figScale, figScale, figScale); _m.compose(_v, _q, _s);
+  if (carry) _m.multiply(BOARD_CARRY);
+  if (lean) _m.premultiply(_lean);
+  _m.toArray(boardMesh.instanceMatrix.array, boardN * 16);
+  boardMesh.instanceColor.setXYZ(boardN++, ...hexRGB(BOARD_COLS[Math.floor(hashR((g.id ?? g.jc) * 2.3) * BOARD_COLS.length)]));
+}
+const _lean = new THREE.Matrix4(), _ax = new THREE.Vector3();
+function writeFig(n, x, y, z, yaw, sy, g, pitch = 0, lean = 0) {
+  const bare = g.rack != null || g.sight || g.needsRental || g.st === 'zip' || g.st === 'rq'; // sightseers (every summer guest) have no skis, and renters none until they're fitted (forum, Dec 19)
+  const board = !bare && onBoard(g);
+  if (board) { writeBoarder(n, x, y, z, yaw, sy, g, pitch, lean); NO_SKIS.toArray(figMeshes.skis.instanceMatrix.array, n * 16); }
+  else {
   _e.set(pitch, yaw, 0, 'YXZ'); _q.setFromEuler(_e); _s.set(figScale, sy * figScale, figScale); _v.set(x, y, z);
   _m.compose(_v, _q, _s);
   for (const k of ['jacket', 'pants', 'head']) _m.toArray(figMeshes[k].instanceMatrix.array, n * 16);
-  (g.rack != null || g.sight || g.needsRental || g.st === 'zip' || g.st === 'rq' ? NO_SKIS : _m).toArray(figMeshes.skis.instanceMatrix.array, n * 16); // sightseers (every summer guest) have no skis, and renters none until they're fitted (forum, Dec 19)
+  (bare ? NO_SKIS : _m).toArray(figMeshes.skis.instanceMatrix.array, n * 16);
+  }
   figMeshes.jacket.instanceColor.setXYZ(n, ...hexRGB(g.jc));
   figMeshes.pants.instanceColor.setXYZ(n, ...hexRGB(g.pc));
   figMeshes.head.instanceColor.setXYZ(n, ...hexRGB(g.hc));
@@ -18267,16 +18448,25 @@ const rackSkiMesh = new THREE.InstancedMesh(mergeColored([
 rackSkiMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(RACK_SKI_MAX * 3), 3);
 rackSkiMesh.count = 0; rackSkiMesh.frustumCulled = false; rackSkiMesh.castShadow = true;
 scene.add(rackSkiMesh);
+// and a board in about one slot in four
+const rackBoardMesh = new THREE.InstancedMesh(mergeColored([[new THREE.BoxGeometry(0.062, 0.24, 0.008), W1], [new THREE.BoxGeometry(0.05, 0.02, 0.02).translate(0, 0.05, 0.008), [0.12, 0.12, 0.15]], [new THREE.BoxGeometry(0.05, 0.02, 0.02).translate(0, -0.05, 0.008), [0.12, 0.12, 0.15]]]),
+  new THREE.MeshLambertMaterial({ vertexColors: true }), RACK_SKI_MAX / 2);
+rackBoardMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(RACK_SKI_MAX / 2 * 3), 3);
+rackBoardMesh.count = 0; rackBoardMesh.frustumCulled = false; rackBoardMesh.castShadow = true;
+scene.add(rackBoardMesh);
 let rackDrawn = -1;
 function drawRacks(show) {
   const use = state.phase === 'open' ? rackCount() : null, sig = show && use ? rackVer : -2;
   if (sig === rackDrawn) return;
   rackDrawn = sig;
-  let n = 0;
+  let n = 0, nb = 0;
   const put = (p, yaw, lean, i, sink) => {
+    const board = hashR(i * 2.7 + 5) < 0.25 && nb < RACK_SKI_MAX / 2;
     if (n >= RACK_SKI_MAX) return;
     _e.set(lean, yaw, (i % 3 - 1) * (sink ? 0.12 : 0), 'YXZ'); _q.setFromEuler(_e); _s.set(1, 1, 1); _v.set(p.x, p.y + 0.125 - sink, p.z);
-    _m.compose(_v, _q, _s); _m.toArray(rackSkiMesh.instanceMatrix.array, n * 16);
+    _m.compose(_v, _q, _s);
+    if (board) { _m.toArray(rackBoardMesh.instanceMatrix.array, nb * 16); rackBoardMesh.instanceColor.setXYZ(nb++, ...hexRGB(BOARD_COLS[(i * 3 + 1) % BOARD_COLS.length])); return; }
+    _m.toArray(rackSkiMesh.instanceMatrix.array, n * 16);
     rackSkiMesh.instanceColor.setXYZ(n++, ...hexRGB(RACK_SKI_COLS[(i * 5 + 3) % RACK_SKI_COLS.length]));
   };
   if (sig >= 0) for (const B of world.buildings) {
@@ -18290,6 +18480,7 @@ function drawRacks(show) {
   }
   rackSkiMesh.count = n;
   rackSkiMesh.instanceMatrix.needsUpdate = true; rackSkiMesh.instanceColor.needsUpdate = true;
+  rackBoardMesh.count = nb; rackBoardMesh.instanceMatrix.needsUpdate = true; rackBoardMesh.instanceColor.needsUpdate = true;
 }
 
 // Skaters go round the rink's ice, each in their own lane, anticlockwise.
@@ -18334,12 +18525,12 @@ function guestPos(g) {
     if (fp) { off = fp.off; up = fp.y; turn = lerp(turn, 0, Math.min(1, up * 8)) + fp.yaw; }
     const x = lerp(a.x, b.x, t) - dz * off, z = lerp(a.z, b.z, t) + dx * off;
     const ground = surfaceAt(x, z, lerp(a.y, b.y, t), a.bridge || b.bridge);
-    return { x, y: (up > 0 ? Math.max(ground, featGround(x, z)) : ground) + 0.14 + up, z, yaw: Math.atan2(dx, dz) + turn, sy: 1 };
+    return { x, y: (up > 0 ? Math.max(ground, featGround(x, z)) : ground) + 0.14 + up, z, yaw: Math.atan2(dx, dz) + turn, sy: 1, lean: up > 0 ? 0 : -wave * Math.min(0.4, g.ta) };
   }
   if (g.st === 'ride') {
     const L = g.L;
     const p = ((L.phase + g.chair * L.total / L.chairCount) % L.total + L.total) % L.total;
-    carrierPoint(L, g.chair, p, _cp);
+    const yaw = carrierPose(L, g.chair, p, _cp);
     const up = p < L.upLen, seats = LIFT_TYPES[L.type].seats;
     const dx = L.lay.dx / L.lay.hlen, dz = L.lay.dz / L.lay.hlen;
     if (isTram(L)) { // standing, ten rows of ten
@@ -18358,8 +18549,8 @@ function guestPos(g) {
       const o = (g.seat - 0.5) * 0.34, x = _cp.x - dz * o, z = _cp.z + dx * o;
       return { x, y: heightAt(x, z) + 0.14, z, yaw: L.lay.heading, sy: 1 };
     }
-    const off = (g.seat - (seats - 1) / 2) * SEAT_W * (up ? 1 : -1);
-    return { x: _cp.x - dz * off, y: _cp.y - 0.47 - 0.13 * figScale, z: _cp.z + dx * off, yaw: L.lay.heading + (up ? 0 : Math.PI), sy: 0.72 };
+    const off = (g.seat - (seats - 1) / 2) * SEAT_W;
+    return { x: _cp.x - Math.cos(yaw) * off, y: _cp.y - 0.47 - 0.13 * figScale, z: _cp.z + Math.sin(yaw) * off, yaw, sy: 0.72 };
   }
   if ((g.st === 'walk' || g.st === 'glide') && !(g.then && g.then.k === 'hubWalk')) { // guest areas keep lanes of their own
     // Across the base everyone took the very same line, single file. In the picture only, each walker keeps a little to
@@ -18393,6 +18584,7 @@ function drawPeople() {
   const showFigs = cam.viewH <= FIG_LOD;
   if (showFigs) { camera.updateMatrixWorld(); figViewM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); figView.setFromProjectionMatrix(figViewM); }
   let n = 0, nb = 0;
+  boardN = 0;
   oldLessons.clear();
   for (const g of guests) {
     if (g.st === 'incar' || g.gone) continue;
@@ -18401,7 +18593,7 @@ function drawPeople() {
     const p = guestPos(g);
     g.px = p.x; g.py = p.y; g.pz = p.z;
     figBall.center.set(p.x, p.y, p.z); if (!figAll && !figView.intersectsSphere(figBall)) continue; // off the screen: not drawn
-    writeFig(n++, p.x, p.y, p.z, p.yaw, p.sy, g, p.pitch || 0);
+    writeFig(n++, p.x, p.y, p.z, p.yaw, p.sy, g, p.pitch || 0, p.lean || 0);
     const bp = g.bike && nb < 1500 ? bikeAt(g, p) : null; // a rider's mountain bike: under them, beside them, or on the chair
     if (bp) {
       _e.set(0, bp.yaw, bp.tilt || 0, 'YXZ'); _q.setFromEuler(_e); _s.set(figScale, figScale, figScale); _v.set(bp.x, bp.y, bp.z);
@@ -18421,6 +18613,8 @@ function drawPeople() {
     M.instanceMatrix.updateRange.count = n * 16; M.instanceMatrix.needsUpdate = true;
     M.instanceColor.updateRange.count = n * 3; M.instanceColor.needsUpdate = true;
   }
+  boardMesh.count = boardN;
+  if (boardN) { boardMesh.instanceMatrix.updateRange.count = boardN * 16; boardMesh.instanceMatrix.needsUpdate = true; boardMesh.instanceColor.updateRange.count = boardN * 3; boardMesh.instanceColor.needsUpdate = true; }
   let c = 0;
   for (const car of cars) {
     if (c >= MAX_CARS) break;
@@ -23712,13 +23906,13 @@ function dropSkis(g, B, R) {
   if (rackGrace()) { today.rackEasy = true; return; }
   if (g.snowSkis) return; // it only stings the first time each day
   g.snowSkis = true; g.sat = Math.max(0, g.sat - 3); today.complaints.rack = (today.complaints.rack || 0) + 1;
-  if (Math.random() < 0.5) thought(g, `No room on the ski racks at ${B.name}, so my skis are in a snowbank.`);
+  if (Math.random() < 0.5) thought(g, `No room on the ski racks at ${B.name}, ${onBoard(g) ? 'so my board is' : 'so my skis are'} in a snowbank.`);
 }
 // On the way out: walk back for the skis first. False once they're back on (or the rack is gone).
 function fetchSkis(g) {
   const R = bldById(Math.abs(g.rack)), p = R && (g.rack < 0 ? R.door : R.rackP);
   if (p && distXZ(g, p) > 0.4) { setMove(g, p, 'walk', { k: 'skis' }); return true; }
-  if (g.rack < 0 && !rackGrace() && Math.random() < 0.04) { g.sat = Math.max(0, g.sat - 5); thought(g, 'Someone took my skis from the snowbank by mistake. It took ages to swap them back.'); }
+  if (g.rack < 0 && !rackGrace() && Math.random() < 0.04) { g.sat = Math.max(0, g.sat - 5); thought(g, `Someone took my ${kitOf(g)} from the snowbank by mistake. It took ages to swap ${onBoard(g) ? 'it' : 'them'} back.`); }
   skisBack(g);
   return false;
 }
@@ -23930,7 +24124,7 @@ function finishVisit(g) {
   else if (svc === 'dine') { g.ate = true; g.snacked = true; g.sat += 8; thought(g, `What a meal at ${name}!`); }
   else if (svc === 'shop') { shopDone(g, svc); g.sat += 1; thought(g, `Picked up a souvenir at ${name}.`); }
   else if (svc === 'gear') { shopDone(g, svc); g.sat += 6; thought(g, `New goggles from ${name}. I can actually see now!`); }
-  else if (svc === 'tune') { shopDone(g, svc); g.sat += 4; g.onSkis = true; thought(g, `Fresh edges from ${name}. These skis rip!`); }
+  else if (svc === 'tune') { shopDone(g, svc); g.sat += 4; g.onSkis = true; thought(g, `Fresh edges from ${name}. ${onBoard(g) ? 'This board rips!' : 'These skis rip!'}`); }
   else if (svc === 'snack') {
     g.ate = true; g.snacked = true; g.sat += 2;
     const soup = B && B.type === 'truck' && truckMenu(B).warms;
@@ -30656,7 +30850,7 @@ function schoolDemo() {
   toast('Ski school preview: classes are heading out. Follow one from the card, or watch the learning area. Nothing here is saved.');
 }
 /* ---------- New lifts preview (?liftDemo=1) ----------
-   The starter resort in midwinter: its chairlift is an eight-pack with bubble covers, and a learning area by the base has
+   The starter resort in midwinter: its chairlift is an eight-pack with bubble covers (buttons swap it for other kinds), and a learning area by the base has
    a rope tow, a platter and a magic carpet side by side. It opens at mid-morning on a cold day. Never saves. */
 function liftDemo() {
   lookNow = null;
@@ -30684,16 +30878,24 @@ function liftDemo() {
   while (state.phase === 'open' && state.time < DAY_OPEN + 90) simStep(1.5);
   state.speed = 1; refreshTimebar(true);
   let folded = false;
+  const swap = (type) => { // the chairlift as another kind, its riders back at the bottom
+    const on = guests.filter((g) => g.st === 'ride' && g.L === E), queue = E.queue;
+    E.type = type; if (!canBubble(type)) E.bubble = undefined; E.name = `Summit ${LIFT_TYPES[type].name}`; rebuildLift(E); E.riders = Array.from({ length: E.chairCount }, () => []); E.queue = queue; computeNetwork(); syncLabels();
+    for (const g of on) { g.x = E.a.x; g.z = E.a.z; g.chair = -1; baseDecision(g); }
+  };
+  const chairs = ['quad', 'hsq', 'six', 'eight'];
+  let top = false;
   const of = (type) => world.lifts.find((L) => L.type === type);
   const look = (p, h) => { stopFollow(); camTween = null; glide = null; cam.target.set(p.x, heightAt(p.x, p.z), p.z); cam.viewH = h; cam.viewGoal = null; updateCamera(); };
-  const show = (type) => { const L = of(type); if (!L) return toast('That one didn’t fit here: build one from Lifts.', true); select({ kind: 'lift', obj: L }); look(midAt(L.a, L.b, type === 'eight' ? 0.12 : 0.5), type === 'eight' ? 16 : 13); if (isPhone()) { folded = true; draw(); } };
+  const show = (type) => { const L = of(type); if (!L) return toast('That one didn’t fit here: build one from Lifts.', true); const bare = isPhone() && chairs.includes(type); if (bare) select(null); else select({ kind: 'lift', obj: L }); look(chairs.includes(type) ? (top ? L.b : L.a) : midAt(L.a, L.b, 0.5), chairs.includes(type) ? 11 : 13); if (isPhone() && !bare) { folded = true; draw(); } };
   look(E.a, 24);
   const el = document.createElement('div');
   el.id = 'liftDemo'; el.className = 'panel';
   el.style.cssText = 'position:fixed;left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:30;width:280px;max-width:calc(100vw - 24px);padding:10px 12px;font-size:13px';
   document.body.appendChild(el);
-  const draw = () => { el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">New lifts preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px">${folded ? 'Show' : 'Hide'}</button></div>` + (folded ? '' : `<div class="tabs" style="margin-top:8px"><button data-d="eight">Eight-pack</button><button data-d="rope">Rope tow</button><button data-d="platter">Platter</button></div>
-    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="bubble">Bubbles ${E.bubble ? 'off' : 'on'}</button><button class="btn secondary" data-d="again">Start again</button></div>
+  const draw = () => { el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">New lifts preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px">${folded ? 'Show' : 'Hide'}</button></div>` + (folded ? '' : `<div class="tabs" style="margin-top:8px">${chairs.map((k) => `<button data-d="${k}" aria-pressed="${E.type === k}">${{ quad: 'Quad', hsq: 'Express quad', six: 'Six-pack', eight: 'Eight-pack' }[k]}</button>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="end">${top ? 'Bottom' : 'Top'} station</button><button class="btn secondary" data-d="board">Find a snowboarder</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="bubble" ${canBubble(E.type) ? '' : 'disabled'}>Bubbles ${E.bubble ? 'off' : 'on'}</button><button class="btn secondary" data-d="again">Start again</button></div>
     <p class="help" style="margin:6px 0 0">Build your own from Lifts: there’s $30M to spend. Nothing here is saved.</p>`); };
   draw();
   el.onclick = (e) => {
@@ -30703,7 +30905,9 @@ function liftDemo() {
     else if (d === 'again') location.reload();
     else if (d === 'bubble') { // riders keep their seats while the chairs change
       const { riders, queue, phase } = E; E.bubble = !E.bubble || undefined; rebuildLift(E); Object.assign(E, { riders, queue, phase }); computeNetwork(); draw(); renderSheet();
-    } else show(d);
+    } else if (d === 'end') { top = !top; draw(); show(E.type); }
+    else if (d === 'board') { const r = guests.filter((g) => !g.gone && g.st === 'ski' && onBoard(g)); if (!r.length) return toast('No snowboarders on the trails just now. Try again in a moment.'); const g = r[Math.floor(Math.random() * r.length)]; if (isPhone()) select(null); else select({ kind: 'guest', obj: g }); startFollow(g); cam.viewH = 9; cam.viewGoal = null; updateCamera(); }
+    else { if (chairs.includes(d) && E.type !== d) { swap(d); draw(); } show(d); }
   };
 }
 /* ---------- Snowmaking preview (?snowDemo=1) ----------
@@ -32350,7 +32554,7 @@ function guestActivity(g) {
   if (t && t.k === 'pq') return 'Walking to the parking shuttle';
   if (t && t.k === 'bld' && B) return `Heading to ${B.name}`;
   if (t && t.k === 'bus') return 'Walking to the shuttle';
-  if (g.st === 'ski') return `Skiing ${g.T.name}`;
+  if (g.st === 'ski') return `${onBoard(g) ? 'Riding' : 'Skiing'} ${g.T.name}`;
   if (g.st === 'ride') return `Riding ${g.L.name}`;
   if (g.st === 'queue') return `In line for ${g.L.name} · ${Math.max(0, Math.round(state.time - g.qStart))} min so far`;
   if (t && t.k === 'car') return 'Walking back to the car';
@@ -32399,7 +32603,7 @@ function guestSheet(g) {
   const sat = g.sat / 100, energy = 1 - g.fat / g.stam;
   const mood = guestMood(g.sat);
   return `${head}
-    <p class="help"><span class="rsym">${ratingSymbol(g.pref, 12)}</span> ${ABILITY[g.ab]} skier who likes ${RATINGS[g.pref].name.toLowerCase()} runs</p>
+    <p class="help"><span class="rsym">${ratingSymbol(g.pref, 12)}</span> ${ABILITY[g.ab]} ${onBoard(g) ? 'snowboarder' : 'skier'} who likes ${RATINGS[g.pref].name.toLowerCase()} runs</p>
     <p class="conn"><b>${esc(guestActivity(g))}</b></p>
     <button class="btn${follow === g ? ' secondary' : ''} wide" data-action="followGuest">${follow === g ? 'Stop following' : 'Follow with the camera'}</button>
     <div style="display:grid;gap:7px">${meter('Mood', sat, mood)}${meter('Energy', energy, energy > 0.6 ? 'Fresh' : energy > 0.3 ? 'Tiring' : 'Spent')}${meter('Hunger', hungerOf(g), hungerOf(g) > 0.75 ? 'Starving' : hungerOf(g) > 0.5 ? 'Peckish' : 'Fine', true)}</div>
@@ -37167,6 +37371,14 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.86.0', date: 'Dec 23, 2026', title: 'New lift stations and snowboarders', sum: 'Express lifts have long new stations, so you can tell them from other chairlifts at a glance. And about a quarter of your guests now ride a snowboard.', items: [
+    'Express quads and six-packs have a long, rounded station with a band of windows. The eight-pack has a bigger one with a raised roof. Mid-stations match.',
+    'Doubles, triples and quads have a smaller station with the big wheel out in the open.',
+    'Station windows light up in the evening while you’re open.',
+    'Chairs now swing round the wheel at each end instead of jumping across.',
+    'Snowboarders carve sideways down your trails, carry their boards when they walk and leave them on the ski racks. Tap a guest to see who’s who. Lessons are still for skiers.',
+    'It’s all for looks: lifts carry as many guests as before. Thanks to 2ez and Plattiiii for the ideas on the forum!',
+  ] },
   { v: '4.85.1', date: 'Dec 22, 2026', title: 'Remove hydrants', small: true, items: [
     'You can now take hydrants out again. At the bottom of Snowmaking on a trail’s card, Remove hydrants gives back a quarter of what they cost. If the trail has snow guns, they go too. From a forum request!',
   ] },
