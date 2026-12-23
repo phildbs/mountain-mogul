@@ -5583,7 +5583,7 @@ function setTool(tool) {
     toast(state.landMode === 'pond' ? 'Ponds are dug overnight, while the resort is closed.' : state.landMode === 'hub' ? 'Guest areas are painted overnight, while the resort is closed.' : state.landMode === 'area' ? 'Learning areas are painted overnight, while the resort is closed.' : state.landMode === 'glade' ? 'Glades are cut overnight, while the resort is closed.' : state.landMode === 'doze' ? 'Bulldozing happens overnight, while the resort is closed.' : 'Trees can only be cleared overnight. Trails, lifts and buildings can be planned now.', true);
     return;
   }
-  if (tool !== state.tool) { endLiftMove(); resetDraft(); draft.btype = null; draft.moving = null; if (state.tool === 'clear') { clearAreaDraft(); levelKeep(true); } if (state.tool === 'tpark') { parkDraft = { type: null, site: null, sel: null, moving: null }; clearParkGhost(); } if (state.tool === 'midstn') { clearMidGhost(); midDraft = null; } if (state.tool === 'roads') clearRDraft(); }
+  if (tool !== state.tool) { endLiftMove(); resetDraft(); draft.btype = null; draft.moving = null; if (state.tool === 'clear') { clearAreaDraft(); levelKeep(true); } if (state.tool === 'tpark') { parkDraft = { type: null, site: null, sel: null, moving: null }; clearParkGhost(); } if (state.tool === 'midstn') { clearMidGhost(); midDraft = null; } if (state.tool === 'liftline') { clearLineGhost(); lineDraft = null; } if (state.tool === 'roads') clearRDraft(); }
   if (tool === 'lift' && tool !== state.tool && !world.lifts.length) { draft.liftType = 'double'; setTimeout(revealLiftHint, 60); } // a first lift: the affordable chair
   state.tool = tool;
   if (tool !== 'explore' && typeof setBuildTray === 'function') setBuildTray(true);
@@ -7235,9 +7235,9 @@ function snowBank(D) {
   return m;
 }
 // how far above the ground guests stand near a gondola's platform: up on it, or on the snow banked beside it
-function deckUp(x, z, ground) {
+function deckUp(x, z, ground, lifts = world.lifts) {
   let up = 0;
-  for (const L of world.lifts) if (L.decks) for (const D of L.decks) {
+  for (const L of lifts) if (L.decks) for (const D of L.decks) {
     const dx = x - D.x, dz = z - D.z; if (dx * dx + dz * dz > 40) continue;
     const c = Math.cos(D.h), n = Math.sin(D.h); up = Math.max(up, bankTop(D, c * dx - n * dz, n * dx + c * dz) - ground);
   }
@@ -7631,8 +7631,11 @@ function buildLiftVisual(L, lay, withChairs) {
     L.cover = L.bubble && canBubble(L.type) ? new THREE.InstancedMesh(bubbleGeo(type.seats), BUBBLE_MAT, L.chairCount) : null;
     if (L.cover) { L.cover.frustumCulled = false; L.cover.visible = chairsShown; L.cover.renderOrder = 2; g.add(L.cover); }
     placeChairs(L);
+    L.decks = decks; L.pen = null;
   }
-  return mergeStatic(g);
+  const out = mergeStatic(g);
+  if (withChairs) { L.group = out; dressLine(L); }
+  return out;
 }
 // A lift's towers and stations drawn as one mesh per material: separately they were dozens of draw
 // calls a lift, which adds up on phones. Chairs (instanced) and cables (lines) stay as they are.
@@ -7801,7 +7804,7 @@ function rerigCrossing(L) {
   }
 }
 // Lifts are built on one object shape too (see TrailShape): optional fields made four shapes on one resort.
-const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes bubble cover learn lane lessons lay stats upPath downPath upCum downCum upLen total midP chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK ents okT okL osT osV dsE ds hcE hcN'.split(' ')));
+const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes bubble cover learn lane lessons lay stats upPath downPath upCum downCum upLen total midP chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK line pen lineG decks ents okT okL osT osV dsE ds hcE hcN'.split(' ')));
 const liftShell = (o) => Object.assign(new LiftShape(), o);
 function addLift(L) {
   L.lay = layOf(L);
@@ -7859,7 +7862,7 @@ function buildBridges(t) {
 function disposeGroup(g) {
   g.traverse((o) => {
     if (o.geometry && ![POLE_GEO, ARM_GEO, SHEAVE_GEO, PAD_GEO, COLUMN_GEO, WHEEL_GEO, HUT_GEO, ROOF_GEO, ...Object.values(CHAIR_GEOS)].includes(o.geometry)) o.geometry.dispose();
-    if (o.material && ![...LIFT_MATS, BLUEPRINT, BLUEPRINT_LINE].includes(o.material) && ![...accentMats.values()].includes(o.material)) o.material.dispose();
+    if (o.material && ![...LIFT_MATS, BLUEPRINT, BLUEPRINT_LINE].includes(o.material) && ![...accentMats.values(), ...LINE_MATS.values()].includes(o.material)) o.material.dispose();
   });
 }
 // Every lift's towers, stations and cables drawn together: one mesh (or set of lines) per material across all the
@@ -9966,6 +9969,183 @@ function upgradeLift(L, type) {
   toast(`Upgraded to a ${LIFT_TYPES[type].long.toLowerCase()} · −${money(up.cost)}`);
   renderSheet(); scheduleSave();
 }
+/* ---------- Lift lines (lift panel › Lift line) ----------
+   Where guests wait for a lift, and what keeps them in line (Phil, Dec 23). `L.line`: { ang, shape, fence, col }, saved
+   with the lift; without one the line stands where it always has. `ang` is measured at the bottom station from the side
+   guests board on, turning downhill, so it moves with the lift. The wait itself is the same wherever it stands. */
+const LINE_ROWS = 12, LINE_STEP = 0.3, LINE_SHAPES = { straight: ['One lane', 1], lanes: ['Back and forth', 3] }, LINE_FENCES = { rope: 'Rope', mesh: 'Mesh fence', none: 'None' };
+const canLine = (L) => !isVillage(L);
+// Not up the line, where the chairs leave; and a gondola's only up its snow ramp.
+const lineArc = (type) => (type === 'gondola' ? [-0.7, 0.7] : [-0.85, Math.PI + 0.85]);
+function cleanLine(l, L) {
+  if (!l || typeof l !== 'object' || !canLine(L)) return null;
+  const [a, b] = lineArc(L.type);
+  return { ang: clamp(Number.isFinite(l.ang) ? l.ang : 0, a, b), shape: Object.hasOwn(LINE_SHAPES, l.shape) ? l.shape : 'straight', fence: Object.hasOwn(LINE_FENCES, l.fence) ? l.fence : 'rope', col: LIFT_COLORS.includes(l.col) ? l.col : L.color };
+}
+// The strip of snow the line takes: `f` runs away from the lift, `n` across it.
+function penOf(L, line) {
+  const dx = L.lay.dx / L.lay.hlen, dz = L.lay.dz / L.lay.hlen, c = Math.cos(line.ang), s = Math.sin(line.ang);
+  const f = { x: -dz * c - dx * s, z: dx * c - dz * s }, n = { x: -f.z, z: f.x };
+  const lanes = LINE_SHAPES[line.shape][1], w = Math.min(4, LIFT_TYPES[L.type].seats), lw = w * 0.24 + 0.22, hw = lanes * lw / 2, len = LINE_ROWS * LINE_STEP + 0.1;
+  // start just clear of the station: its boarding side, the hut's side and its back
+  const tram = isTram(L), up = tram ? 2.2 : 0.8, hut = tram ? 2.2 : 1.95, back = tram ? 3.6 : dragLift(L.type) ? 1.3 : LIFT_TYPES[L.type].surface ? 0.8 : 2.3, front = tram ? 1.4 : 1.5;
+  let r = 0.4;
+  const hits = (r) => { for (let k = -4; k <= 4; k++) { const o = hw * k / 4, ex = f.x * r + n.x * o, ez = f.z * r + n.z * o, u = -ex * dz + ez * dx, v = ex * dx + ez * dz; if (u < up && u > -hut && v > -back && v < front) return true; } return false; };
+  while (r < 6 && hits(r)) r += 0.05;
+  return { x: L.a.x + f.x * r, z: L.a.z + f.z * r, f, n, lanes, w, lw, hw, len };
+}
+function penSlot(P, k) {
+  const row = Math.floor(k / P.w), lane = Math.min(P.lanes - 1, Math.floor(row / LINE_ROWS)), r = row - lane * LINE_ROWS;
+  const out = 0.2 + (lane % 2 ? LINE_ROWS - 1 - r : r) * LINE_STEP, across = -P.hw + (lane + 0.5) * P.lw + (k % P.w - (P.w - 1) / 2) * 0.24; // a full line carries on past its last lane
+  return { x: P.x + P.f.x * out + P.n.x * across, z: P.z + P.f.z * out + P.n.z * across };
+}
+const LINE_MATS = new Map();
+function lineMat(kind, col) {
+  const key = kind + col; let m = LINE_MATS.get(key);
+  if (!m) {
+    const c = new THREE.Color(col);
+    m = new THREE.MeshLambertMaterial(kind === 'mesh' ? { color: c, emissive: c.clone().multiplyScalar(0.2), map: FENCE_TEX, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide } : { color: c, emissive: c.clone().multiplyScalar(0.15) });
+    LINE_MATS.set(key, m);
+  }
+  return m;
+}
+function lineVisual(L, line, P) {
+  const g = new THREE.Group(), pos = [], uv = [], H = 0.3, V = (o, a) => { const x = P.x + P.f.x * o + P.n.x * a, z = P.z + P.f.z * o + P.n.z * a, y = heightAt(x, z); return new THREE.Vector3(x, y + deckUp(x, z, y, [L]) + 0.02, z); };
+  if (line.fence === 'none') return g;
+  const up = new THREE.Vector3(0, 1, 0), rod = (a, b, w, mat) => { const v = b.clone().sub(a), m = new THREE.Mesh(new THREE.BoxGeometry(w, v.length(), w), mat); m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(up, v.normalize()); g.add(m); };
+  const lift = (p, h) => p.clone().setY(p.y + h), cloth = lineMat(line.fence, line.col);
+  const run = (o0, a0, o1, a1) => { // one stretch of fence, a post every 0.6 or so
+    const L2 = Math.hypot(o1 - o0, a1 - a0), n = Math.max(1, Math.round(L2 / 0.6)), P2 = []; let u = 0;
+    for (let k = 0; k <= n; k++) { const q = V(lerp(o0, o1, k / n), lerp(a0, a1, k / n)); P2.push(q); rod(lift(q, -0.12), lift(q, H + 0.04), 0.03, LIFT_BAND); }
+    for (let k = 0; k < n; k++) { const a = P2[k], b = P2[k + 1];
+      if (line.fence === 'rope') { const m = a.clone().add(b).multiplyScalar(0.5).setY((a.y + b.y) / 2 + H - 0.05); rod(lift(a, H), m, 0.028, cloth); rod(m, lift(b, H), 0.028, cloth); continue; } // a little slack in it
+      const u1 = u + L2 / n / 0.075;
+      pos.push(a.x, a.y, a.z, b.x, b.y, b.z, b.x, b.y + H, b.z, a.x, a.y, a.z, b.x, b.y + H, b.z, a.x, a.y + H, a.z); uv.push(u, 0, u1, 0, u1, 4, u, 0, u1, 4, u, 4); u = u1; }
+  };
+  const E = P.len, edge = (j) => -P.hw + j * P.lw;
+  run(0, edge(0), E, edge(0)); run(0, edge(P.lanes), E, edge(P.lanes));
+  if (P.lanes === 3) { run(0, edge(1), E - 0.75, edge(1)); run(0.75, edge(2), E, edge(2)); run(E, edge(0), E, edge(2)); run(0, edge(1), 0, edge(3)); } // room to turn at each lane's end
+  if (pos.length) { const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); q.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); q.computeVertexNormals(); g.add(new THREE.Mesh(q, cloth)); }
+  // the way in: two poles and a banner over the open end
+  const a = V(E, edge(P.lanes - 1)), b = V(E, edge(P.lanes)), top = Math.max(a.y, b.y) + 0.95, sign = lineMat('rope', line.col);
+  for (const q of [a, b]) rod(lift(q, -0.12), q.clone().setY(top), 0.045, LIFT_BAND);
+  const yaw = Math.atan2(P.f.x, P.f.z), board = (w, h, d, y, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set((a.x + b.x) / 2, y, (a.z + b.z) / 2); m.rotation.y = yaw; g.add(m); };
+  board(P.lw + 0.06, 0.2, 0.05, top - 0.07, sign); board(P.lw - 0.12, 0.05, 0.07, top - 0.07, LIFT_BARN);
+  return g;
+}
+// The fence is its own piece of the lift, so changing it leaves the lift and everyone on it alone.
+function dressLine(L) {
+  if (L.lineG && L.lineG.parent) { L.lineG.parent.remove(L.lineG); disposeGroup(L.lineG); }
+  L.lineG = null;
+  const line = L.line = cleanLine(L.line, L) || undefined;
+  L.pen = line ? penOf(L, line) : null; L.qVersion = (L.qVersion || 0) + 1;
+  if (!line || line.fence === 'none') return;
+  L.lineG = lineVisual(L, line, L.pen);
+  L.lineG.traverse((o) => { if (o.isMesh) { o.castShadow = o.material.map == null; o.receiveShadow = true; } });
+  L.group.add(mergeStatic(L.lineG));
+}
+function lineInfo(L, line) {
+  const P = penOf(L, line), pts = [], treeSet = new Set(), out = [];
+  for (let i = 0; i <= 8; i++) for (let j = 0; j <= 4; j++) { const o = P.len * i / 8, a = P.hw * (j / 2 - 1); pts.push({ x: P.x + P.f.x * o + P.n.x * a, z: P.z + P.f.z * o + P.n.z * a }); }
+  if (pts.some((q) => !inProperty(q.x, q.z))) out.push('The line must be on your property.');
+  const B = world.buildings.find((B) => pts.some((q) => boxDist(q, boxOf(B)) < 0.15)); if (B) out.push(`${B.name} is in the way.`);
+  const M = world.lifts.find((M) => M !== L && [M.a, M.b].some((q) => pts.some((t) => distXZ(t, q) < 1.6))); if (M) out.push(`Too close to a ${M.name} station.`);
+  if (pts.some((q) => lotDist(q) < 0.2)) out.push('Guests can’t line up on the parking lot.');
+  const c = pts[22]; // the middle of the strip
+  treesInBrush(c, Math.hypot(P.len / 2, P.hw) + 0.4, (k) => { const x = trees.x[k] - P.x, z = trees.z[k] - P.z, o = x * P.f.x + z * P.f.z, a = x * P.n.x + z * P.n.z; if (o > -0.3 && o < P.len + 0.4 && Math.abs(a) < P.hw + 0.3) treeSet.add(k); });
+  if (treeSet.size && !overnightOk()) out.push('Trees are in the way. They can be cleared overnight, while the resort is closed.');
+  return { P, treeSet, cost: treeSet.size * TREE_COST, problems: out };
+}
+var lineDraft = null, lineGhost = null; // var: setTool can run before this line on load
+function clearLineGhost() {
+  if (lineGhost) { scene.remove(lineGhost); lineGhost.traverse((o) => { if (o.isMesh) o.geometry.dispose(); }); lineGhost = null; }
+  if (lineDraft && lineDraft.L.lineG) lineDraft.L.lineG.traverse((o) => { if (o.isMesh) o.visible = true; });
+}
+function showLineGhost() {
+  clearLineGhost();
+  const d = lineDraft; if (!d) return;
+  if (d.L.lineG) d.L.lineG.traverse((o) => { if (o.isMesh) o.visible = false; }); // the one that's there now
+  const info = d.info = lineInfo(d.L, d.line), P = info.P, bad = info.problems.length, g = lineVisual(d.L, d.line, P), pos = [];
+  if (bad) g.traverse((o) => { if (o.isMesh) o.material = FEAT_GHOST_BAD; });
+  const at = (i, j) => { const o = P.len * i / 8, a = P.hw * (j / 2 - 1), x = P.x + P.f.x * o + P.n.x * a, z = P.z + P.f.z * o + P.n.z * a, y = heightAt(x, z); return [x, y + deckUp(x, z, y) + 0.2, z]; };
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 4; j++) pos.push(...at(i, j), ...at(i + 1, j), ...at(i + 1, j + 1), ...at(i, j), ...at(i + 1, j + 1), ...at(i, j + 1));
+  const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const pad = new THREE.Mesh(q, bad ? FEAT_GHOST_BAD : FEAT_GHOST_OK); pad.renderOrder = 5; g.add(pad);
+  lineGhost = g; scene.add(g);
+}
+// A first spot to show: the free one nearest where the line is now.
+function lineDefault(L) {
+  const line = cleanLine({}, L), [a, b] = lineArc(L.type);
+  for (let k = 0; k <= 36; k++) for (const ang of [k * Math.PI / 36, -k * Math.PI / 36]) { if (ang < a || ang > b) continue; const i = lineInfo(L, { ...line, ang }); if (!i.problems.length && !i.treeSet.size) return { ...line, ang }; }
+  return line;
+}
+function openLineTool(L) {
+  if (visiting || !canLine(L)) return;
+  setTool('liftline');
+  lineDraft = { L, line: { ...(L.line || lineDefault(L)) } };
+  showLineGhost(); renderSheet();
+  if (isPhone()) { // the card covers the bottom of the screen: bring the station up above it, near enough to see
+    stopFollow(); camTween = null; glide = null; cam.target.set(L.a.x, heightAt(L.a.x, L.a.z), L.a.z); cam.viewH = clamp(cam.viewH, 22, 30); cam.viewGoal = null; updateCamera();
+    const q = project(L.a.x, heightAt(L.a.x, L.a.z), L.a.z), y = (150 + sheet.getBoundingClientRect().top) / 2;
+    panScreen(q.x, q.y, W / 2, y); hover.dirty = true;
+  }
+}
+function closeLineTool() { const L = lineDraft && lineDraft.L; clearLineGhost(); lineDraft = null; setTool('explore'); if (L && world.lifts.includes(L)) select({ kind: 'lift', obj: L }); }
+// Point the line at a spot on the map. Near the up side of the lift it stops at the nearest angle that works.
+function lineAim(p) {
+  const d = lineDraft; if (!d || !p) return;
+  const L = d.L, dx = L.lay.dx / L.lay.hlen, dz = L.lay.dz / L.lay.hlen, x = p.x - L.a.x, z = p.z - L.a.z;
+  if (x * x + z * z < 0.25) return;
+  let t = Math.atan2(-(x * dx + z * dz), -x * dz + z * dx); if (t < -Math.PI / 2) t += 2 * Math.PI;
+  setLineAng(t);
+}
+function setLineAng(t) {
+  const d = lineDraft, [a, b] = lineArc(d.L.type), mid = (a + b) / 2;
+  if (t > mid + Math.PI) t -= 2 * Math.PI; else if (t < mid - Math.PI) t += 2 * Math.PI;
+  t = clamp(Math.round(t * 36 / Math.PI) * Math.PI / 36, a, b);
+  if (t !== d.line.ang) { d.line.ang = t; showLineGhost(); renderSheet(); }
+}
+function lineTap(p) {
+  if (!p || !lineDraft) return;
+  if (distXZ(p, lineDraft.L.a) > 14) { toast(`${isCoarse ? 'Tap' : 'Click'} near the bottom of the lift, where you want the line to go.`, true); return; }
+  lineAim(p);
+}
+// A press on the strip itself takes hold of it; anywhere else still moves the map.
+function lineGrab(p) {
+  const P = lineDraft && lineDraft.info && lineDraft.info.P; if (!P || !p) return false;
+  const x = p.x - P.x, z = p.z - P.z, o = x * P.f.x + z * P.f.z, a = x * P.n.x + z * P.n.z;
+  return o > -0.3 && o < P.len + 1 && Math.abs(a) < P.hw + 0.5;
+}
+function lineToolSheet() {
+  const d = lineDraft; if (!d) return '';
+  const { L, line, info } = d, small = isPhone(), label = (t) => (small ? '' : `<div class="field-label">${t}</div>`), short = info.cost > state.cash, press = (k, v, on, label) => `<button data-action="${k}" data-v="${v}" aria-pressed="${on}">${label}</button>`;
+  return `<div class="sheet-title"><h3>Line for ${esc(L.name)}</h3><button class="x" data-action="exitTool" aria-label="Close" title="Close (Esc)">✕</button></div>
+    <p class="help"><b>Drag the green strip around the station</b>, or ${isCoarse ? 'tap' : 'click'} where the line should go.${L.type === 'gondola' ? ' A gondola’s line stays on its snow ramp.' : ''}</p>
+    <div class="row" style="margin-bottom:8px"><button class="btn secondary" data-action="lineTurn" data-v="-1">↺ Turn</button><button class="btn secondary" data-action="lineTurn" data-v="1">Turn ↻</button></div>
+    ${problemsHtml(info.problems)}
+    ${label('Shape')}<div class="seg" style="margin-bottom:8px" role="group" aria-label="Shape">${Object.entries(LINE_SHAPES).map(([k, v]) => press('lineShape', k, line.shape === k, v[0])).join('')}</div>
+    ${label('Barrier')}<div class="seg" style="margin-bottom:8px" role="group" aria-label="Barrier">${Object.entries(LINE_FENCES).map(([k, v]) => press('lineFence', k, line.fence === k, v)).join('')}</div>
+    ${line.fence === 'none' ? '' : `${label('Barrier color')}<div class="lift-colors" role="group" aria-label="Barrier color">${LIFT_COLORS.map((c, i) => `<button data-action="lineCol" data-v="${c}" aria-pressed="${line.col === c}" aria-label="${LIFT_COLOR_NAMES[i]}" title="${LIFT_COLOR_NAMES[i]}"><span style="background:${hexOf(c)}"></span></button>`).join('')}</div>`}
+    ${info.treeSet.size && overnightOk() ? `<div class="costs"><span>Clearing ${info.treeSet.size} tree${info.treeSet.size === 1 ? '' : 's'}</span><span>${money(info.cost)}</span></div>` : ''}
+    ${small ? '' : '<p class="help">Just for looks: the wait is the same. A very long line carries on past the end.</p>'}
+    <button class="btn wide" data-action="lineSave" ${info.problems.length || short ? 'disabled' : ''}>${short ? `Need ${money(info.cost - state.cash)} more` : info.cost ? `Set up · ${money(info.cost)}` : 'Set up · free'}</button>
+    ${L.line ? '<button class="link" data-action="lineReset">Go back to a plain line</button>' : ''}
+    ${small ? '' : '<button class="link" data-action="exitTool">Not now</button>'}`;
+}
+function saveLine() {
+  const d = lineDraft; if (!d || visiting) return;
+  const L = d.L, info = lineInfo(L, d.line); if (info.problems.length || info.cost > state.cash) return;
+  pushUndo(`changing the line for ${L.name}`);
+  if (info.treeSet.size) { clearTreeSet(info.treeSet); state.cash -= info.cost; updateCash(true); }
+  L.line = { ...d.line }; clearLineGhost(); dressLine(L); closeLineTool();
+  toast(`${L.name}’s line is set up.`); scheduleSave();
+}
+function resetLine() {
+  const d = lineDraft; if (!d || visiting || !d.L.line) return;
+  pushUndo(`changing the line for ${d.L.name}`);
+  clearLineGhost(); d.L.line = undefined; dressLine(d.L); closeLineTool(); scheduleSave();
+}
+const lineSection = (L) => (visiting || !canLine(L) ? '' : `<button class="btn secondary" data-action="lineOpen">${L.line ? 'Change the lift line' : 'Place the lift line'}</button>`);
 /* ---------- Mid-stations (lift panel › Add a mid-station) ----------
    Overnight, tap along the lift's line to place one; the panel shows the price or what's wrong with the spot. */
 const ftOfU = (u) => fmtFt(Math.round(u * 32.81 / 10) * 10);
@@ -10542,6 +10722,7 @@ function renderSheet() {
   else if (state.tool === 'shape') html = shapeSheet();
   else if (state.tool === 'tpark') html = parkToolSheet();
   else if (state.tool === 'midstn') html = midToolSheet();
+  else if (state.tool === 'liftline') html = lineToolSheet();
   else if (state.tool === 'roads') html = roadsToolSheet();
   else if (state.tool === 'explore' && selected) html = ({ lot: lotSheet, proad: proadSheet, trail: trailSheet, lift: liftSheet, guest: guestSheet, resort: resortSheet, bld: bldSheet, area: areaSheet, pond: pondSheet, plan: planSheet, weather: weatherSheet, community: communitySheet, manage: managePanel, advice: adviceSheet })[selected.kind](selected.obj);
   if (html && listBack && selected && ['trail', 'lift', 'bld', 'plan', 'area'].includes(selected.kind)) html = `<button class="link back" data-action="manage" data-v="${listBack}">‹ ${MANAGE_TITLE[listBack]}</button>` + html;
@@ -11169,6 +11350,7 @@ function liftSheet(L) {
     ${assetPlans('lift', L)}
     ${liftColorPicker(L)}
     ${notes.filter(Boolean).length ? `<ul class="problems soft">${notes.filter(Boolean).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${lineSection(L)}
     ${liftMidSection(L)}
     ${liftUpgradeSection(L)}
     ${learnerSection(L)}
@@ -11241,6 +11423,11 @@ function sheetAct(b) {
   else if (a === 'liftUpClose') { liftUpFor = null; renderSheet(); }
   else if (a === 'liftUp' && obj) upgradeLift(obj, b.dataset.v);
   else if (a === 'midOpen' && obj) openMidTool(obj);
+  else if (a === 'lineOpen' && selected?.kind === 'lift') openLineTool(obj);
+  else if (a === 'lineTurn' && lineDraft) setLineAng(lineDraft.line.ang + b.dataset.v * Math.PI / 12);
+  else if ((a === 'lineShape' || a === 'lineFence' || a === 'lineCol') && lineDraft) { const l = lineDraft.line, v = b.dataset.v; if (a === 'lineShape') l.shape = v; else if (a === 'lineFence') l.fence = v; else l.col = +v; showLineGhost(); renderSheet(); }
+  else if (a === 'lineSave') saveLine();
+  else if (a === 'lineReset') resetLine();
   else if (a === 'midRemove' && obj) removeMid(obj);
   else if (a === 'midBuild') buildMid();
   else if (a === 'rTab') setRoadsTab(b.dataset.v);
@@ -11285,7 +11472,7 @@ function sheetAct(b) {
   else if (a === 'cloudNow') { CLOUD.lastUp = 0; cloudSave(true); }
   else if (a === 'share') shareResort();
   else if (a === 'evDone' || (a === 'exitTool' && draft.evItem)) { setTool('explore'); openManage('events'); }
-  else if (a === 'exitTool') { if (state.tool === 'midstn') closeMidTool(); else if (state.tool === 'roads') { clearRDraft(); setTool('explore'); } else if (draft.shaping) cancelShape(); else if (draft.movingTrail) cancelTrailMove(); else if (draft.movingLift) cancelLiftMove(); else if (levelDraft) leaveLevelDraft(() => setTool('explore')); else leaveDraft(() => setTool('explore')); }
+  else if (a === 'exitTool') { if (state.tool === 'midstn') closeMidTool(); else if (state.tool === 'liftline') closeLineTool(); else if (state.tool === 'roads') { clearRDraft(); setTool('explore'); } else if (draft.shaping) cancelShape(); else if (draft.movingTrail) cancelTrailMove(); else if (draft.movingLift) cancelLiftMove(); else if (levelDraft) leaveLevelDraft(() => setTool('explore')); else leaveDraft(() => setTool('explore')); }
   else if (a === 'startSelf') { select(null); setTool('lift'); }
   else if (a === 'startAuto') { select(null); buildStarter(); }
   else if (a === 'advice') { const it = adviceShown[+b.dataset.v]; select(null); if (it) it.act(); }
@@ -12274,7 +12461,7 @@ function serializeWorld() {
   return {
     nextId: world.nextId,
     trails: realTrails().map((t) => ({ id: t.id, name: t.name, pts: t.pts, width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn == null ? undefined : t.gn, bumps: t.bumps ? Math.round(t.bumps * 100) / 100 : undefined, heaps: t.heaps ? Math.round(t.heaps * 10) / 10 : undefined, machine: t.machine, sm: t.sm, lit: t.lit, litCost: t.litCost, icy: t.icy, sinceSnow: t.sinceSnow, ws: t.ws || undefined, snowClosed: t.snowClosed || undefined, mate: t.mate || undefined, part: t.part || undefined, feats: t.feats && t.feats.length ? t.feats.map((f) => ({ id: f.id, type: f.type, at: f.at, off: f.off, rm: f.rm || undefined })) : undefined })),
-    lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, bubble: L.bubble || undefined, learn: L.learn || undefined, lane: L.lane || undefined, lessons: L.lessons || undefined })),
+    lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, bubble: L.bubble || undefined, line: L.line || undefined, learn: L.learn || undefined, lane: L.lane || undefined, lessons: L.lessons || undefined })),
     buildings: world.buildings.filter((B) => !B.temp).map((B) => ({ ...bldCore(B), bare: B.bare || undefined, hue: B.hue || undefined, cols: B.cols && B.cols.length ? B.cols : undefined, pts: B.pts || undefined, cats: B.cats || undefined, free: B.free || undefined, patrollers: B.type === 'patrol' ? patrolSize(B) : undefined, ice: B.ice || undefined, style: B.style || undefined, sold: B.sold || undefined, sales: B.sales || undefined, road: B.road || undefined, keep: B.keep || undefined, wear: B.wear ? Math.round(B.wear * 1000) / 1000 : undefined, crewOff: B.crewOff || undefined, winter: B.winter || undefined, instr: B.type === 'school' && Number.isFinite(B.instr) ? B.instr : undefined })),
     areas: world.areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind, cells: a.cells, cost: a.cost, sm: a.sm, fenced: a.fenced || undefined, noFence: a.noFence && a.noFence.length ? a.noFence : undefined, thin: a.thin, trees0: a.trees0, signs: a.signs, closed: a.closed || undefined, snowClosed: a.snowClosed || undefined, lessons: a.lessons || undefined })),
     ponds: world.ponds.length ? world.ponds.map((P) => ({ id: P.id, name: P.name, cells: P.cells, cost: P.cost, water: P.water, orig: P.orig, pump: P.pump, free: P.free || undefined, pumps: P.pumps, pumpsFree: P.pumpsFree || undefined, lv: P.lv == null ? undefined : Math.round(P.lv) })) : undefined,
@@ -15630,6 +15817,7 @@ function baseWay(g, p) {
   return path.length > 1 ? path : null;
 }
 function queueSlot(L, k) {
+  if (L.pen) return penSlot(L.pen, k);
   const dx = L.lay.dx / L.lay.hlen, dz = L.lay.dz / L.lay.hlen, px = -dz, pz = dx;
   const w = LIFT_TYPES[L.type].seats;
   const row = Math.floor(k / w), col = k % w, lane = Math.floor(row / 12), r = row % 12;
@@ -30992,6 +31180,7 @@ function liftDemo() {
     break;
   }
   clearAreaDraft(); state.landMode = keep;
+  { const set = new Set(); treesInBrush(E.a, 9, (k) => set.add(k)); clearTreeSet(set); } // room to try the line anywhere
   state.cash = 3e7; computeNetwork(); syncLabels(); updateCash(false);
   openDay();
   while (state.phase === 'open' && state.time < DAY_OPEN + 90) simStep(1.5);
@@ -31012,8 +31201,8 @@ function liftDemo() {
   el.id = 'liftDemo'; el.className = 'panel';
   el.style.cssText = 'position:fixed;left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:30;width:280px;max-width:calc(100vw - 24px);padding:10px 12px;font-size:13px';
   document.body.appendChild(el);
-  const draw = () => { el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">New lifts preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px">${folded ? 'Show' : 'Hide'}</button></div>` + (folded ? '' : `<div class="tabs" style="margin-top:8px">${chairs.map((k) => `<button data-d="${k}" aria-pressed="${E.type === k}">${{ gondola: 'Gondola', tbar: 'T-bar', quad: 'Quad', hsq: 'Express quad', six: 'Six-pack', eight: 'Eight-pack' }[k]}</button>`).join('')}</div>
-    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="end">${top ? 'Bottom' : 'Top'} station</button><button class="btn secondary" data-d="board">Find a snowboarder</button></div>
+  const draw = () => { el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Lifts preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px">${folded ? 'Show' : 'Hide'}</button></div>` + (folded ? '' : `<div class="tabs" style="margin-top:8px">${chairs.map((k) => `<button data-d="${k}" aria-pressed="${E.type === k}">${{ gondola: 'Gondola', tbar: 'T-bar', quad: 'Quad', hsq: 'Express quad', six: 'Six-pack', eight: 'Eight-pack' }[k]}</button>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="line">Place the line</button><button class="btn secondary" data-d="end">${top ? 'Bottom' : 'Top'} station</button><button class="btn secondary" data-d="board">Find a snowboarder</button></div>
     <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="bubble" ${canBubble(E.type) ? '' : 'disabled'}>Bubbles ${E.bubble ? 'off' : 'on'}</button><button class="btn secondary" data-d="again">Start again</button></div>
     <p class="help" style="margin:6px 0 0">Build your own from Lifts: there’s $30M to spend. Nothing here is saved.</p>`); };
   draw();
@@ -31024,6 +31213,7 @@ function liftDemo() {
     else if (d === 'again') location.reload();
     else if (d === 'bubble') { // riders keep their seats while the chairs change
       const { riders, queue, phase } = E; E.bubble = !E.bubble || undefined; rebuildLift(E); Object.assign(E, { riders, queue, phase }); computeNetwork(); draw(); renderSheet();
+    } else if (d === 'line') { top = false; folded = isPhone(); el.style.bottom = isPhone() ? 'auto' : ''; if (isPhone()) el.style.top = '150px'; draw(); show(E.type); openLineTool(E);
     } else if (d === 'end') { top = !top; draw(); show(E.type); }
     else if (d === 'board') { const r = guests.filter((g) => !g.gone && g.st === 'ski' && onBoard(g)); if (!r.length) return toast('No snowboarders on the trails just now. Try again in a moment.'); const g = r[Math.floor(Math.random() * r.length)]; if (isPhone()) select(null); else select({ kind: 'guest', obj: g }); startFollow(g); cam.viewH = 9; cam.viewGoal = null; updateCamera(); }
     else { if (chairs.includes(d) && E.type !== d) { swap(d); draw(); } show(d); }
@@ -32782,6 +32972,7 @@ canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && (e.button === 2 || (e.button === 0 && e.altKey))) { camTween = null; gesture = { type: 'orbit', x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY }; canvas.classList.add('grabbing'); return; }
     // Roads tool: one finger (or the mouse) draws a lot, or paints a road from a road; anywhere else it pans
     if (state.tool === 'roads' && !spaceDown && (e.pointerType !== 'mouse' || e.button === 0)) { const g = roadsGestureStart(pickTerrain(e.clientX, e.clientY)); if (g) { gesture = g; return; } }
+    if (state.tool === 'liftline' && !spaceDown && (e.pointerType !== 'mouse' || e.button === 0) && lineGrab(pickTerrain(e.clientX, e.clientY))) { gesture = { type: 'liftline' }; return; }
     // The mountain editor: one finger (or the mouse) is the brush while Shape is on
     if (EDITOR && ED.paint && !spaceDown && (e.pointerType !== 'mouse' || e.button === 0) && edStrokeStart(pickTerrain(e.clientX, e.clientY))) { gesture = { type: 'sculpt' }; return; }
     const paint = state.tool === 'clear' && state.landMode !== 'doze' && !spaceDown && (e.pointerType !== 'mouse' || e.button === 0);
@@ -32843,6 +33034,8 @@ canvas.addEventListener('pointermove', (e) => {
     gesture.x = e.clientX; gesture.y = e.clientY;
     if (Math.hypot(e.clientX - gesture.sx, e.clientY - gesture.sy) > (e.pointerType === 'mouse' ? 4 : 9)) gesture.moved = true;
     if (gesture.moved && follow) stopFollow(); // dragging the map lets go of the guest
+  } else if (gesture.type === 'liftline') {
+    lineAim(pickTerrain(e.clientX, e.clientY));
   } else if (gesture.type === 'rdraw') {
     roadsGestureMove(gesture, pickTerrain(e.clientX, e.clientY));
   } else if (gesture.type === 'sculpt' && ED.draw && ED.draw.kind !== 'pond') {
@@ -32906,6 +33099,7 @@ function onTap(x, y, ptype) {
   const p = pickTerrain(x, y);
   if (state.tool === 'tpark') parkTap(p);
   else if (state.tool === 'midstn') midTap(p);
+  else if (state.tool === 'liftline') lineTap(p);
   else if (state.tool === 'roads') roadsTap(p);
   else if (draft.kind) draftTap(p);
   else if (state.tool === 'clear' && state.landMode === 'doze') dozeAt(x, y);
@@ -32985,6 +33179,7 @@ window.addEventListener('keydown', (e) => {
     $('menu').hidden = true; $('badge').setAttribute('aria-expanded', 'false');
     if (!$('labelPop').hidden) return openLabelPop(false);
     if (state.tool === 'midstn') closeMidTool();
+    else if (state.tool === 'liftline') closeLineTool();
     else if (state.tool === 'roads') { if (rdraft || ldraft) { clearRDraft(); renderSheet(); } else setTool('explore'); }
     else if (draft.shaping) cancelShape();
     else if (draft.movingTrail) cancelTrailMove();
@@ -37490,6 +37685,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.88.0', date: 'Dec 23, 2026', title: 'Place your lift lines', sum: 'Choose where guests line up for each lift, and rope or fence the line in any lift color. Tap a lift, then “Place the lift line”.', items: [
+    'Tap a lift and choose “Place the lift line”. Drag the strip around the station to where you want guests to wait.',
+    'Pick one lane, or three lanes back and forth.',
+    'Pick a rope, a mesh fence or no barrier, in any of the eight lift colors. Ropes and fences get a sign over the way in.',
+    'It’s free, unless there are trees to clear. It turns red if something’s in the way.',
+    'It’s for looks: a line in a new place takes as long as before. Your lifts keep the lines they have until you change them. A gondola’s line stays on its snow ramp, and village gondolas don’t have this yet.',
+  ] },
   { v: '4.87.0', date: 'Dec 23, 2026', title: 'New gondola and T-bar stations', sum: 'Gondolas have long glass stations and rounder cabins, and T-bars and platters turn round a big painted wheel. All modeled on photos of real lifts.', items: [
     'Gondola and village gondola stations are a long glass house over an open platform, with roof lights. Snow is banked up to it, so guests ski or shuffle straight on. Mid-stations on gondolas match, and the glass lights up in the evening while you’re open.',
     'Gondola cabins are rounder, with more glass, and hang from a curved arm. They swing round inside the station now.',
