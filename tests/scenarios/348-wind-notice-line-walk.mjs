@@ -11,13 +11,13 @@ export default async function ({ browser, url }) {
   const note = `(() => { refreshTimebar(true); const el = $('windNote'); return el.hidden ? '' : el.innerText.replace(/\\s+/g, ' ').trim(); })()`;
   await g.ev(`(() => { const w = todayWx(); w.type = 'sunny'; w.wind = w.windPm = 10; openDay(); state.speed = 0; })()`);
   eq(await g.ev(note), '', 'nothing on a calm day');
-  await g.ev(`(() => { const w = todayWx(); w.wind = 66; w.windPm = 64; setWindHolds(66); })()`);
+  await g.ev(`(() => { const w = todayWx(); w.wind = 66; w.windPm = 65; setWindHolds(66); })()`);
   const said = await g.ev(note);
   assert(/^Wind hold: .+ is stopped by 66 mph winds\. It may ease by noon\./.test(said), said);
   await g.click('#windNote [data-w=see]');
   assert(await g.ev(`selected.kind === 'lift' && /On wind hold/.test($('sheet').innerText) && /stops in wind over/i.test($('sheet').innerText)`), 'it opens the lift, which says why');
   await g.ev(`(() => { while (!today.pmDone) simStep(1.5); })()`);
-  assert(/64 mph winds\. ✕$/.test(await g.ev(note)), 'after noon, the afternoon’s wind');
+  assert(/65 mph winds\. ✕$/.test(await g.ev(note)), 'after noon, the afternoon’s wind');
   await g.click('#windNote [data-w=x]'); eq(await g.ev(note), '', 'closed');
   await g.ev(`setWindHolds(10)`); eq(await g.ev(note), '', 'and gone when it drops');
 
