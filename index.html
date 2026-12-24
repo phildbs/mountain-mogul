@@ -1651,6 +1651,10 @@ a.vtag { text-decoration: none; }
 .tb-sub { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tb-st { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-chips { display: contents; }
+.windnote { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; width: max-content; max-width: 100%; white-space: normal; border-radius: 10px; background: #fff4dc; color: #5c3d05; border: 1px solid rgba(190, 130, 20, 0.45); box-shadow: 0 2px 8px rgba(20, 36, 58, 0.14); }
+.windnote[hidden] { display: none; }
+.windnote button { border: 0; background: none; color: inherit; font: 500 13px/1.3 var(--ui); padding: 7px 4px 7px 11px; text-align: left; cursor: pointer; }
+.windnote button[data-w=x] { flex: none; padding: 7px 11px; font-weight: 700; }
 .tb-plan { flex: none; border: 1px solid rgba(223, 86, 44, 0.35); background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 1px 7px; font: 700 10.5px var(--ui); cursor: pointer; }
 .tb-plan:disabled { cursor: default; opacity: 0.7; }
 .tb-ev { border-color: rgba(122, 76, 196, 0.4); background: rgba(122, 76, 196, 0.12); color: #6a3fb8; }
@@ -2050,6 +2054,8 @@ body.visiting #tbAuto, body.visiting .rp-auto { display: none; }
   body.ph-bar .timebar { top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(8px + env(safe-area-inset-right, 0px));
     grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "clock when wx" "speed speed go"; row-gap: 6px; column-gap: 8px; padding: 7px 7px 7px 11px; }
   body.ph-bar .tb-clock { font-size: 20px; white-space: nowrap; }
+  body.ph-bar .windnote { top: calc(100% + 48px); width: 100%; } /* under the name and cash */
+  body.ph-bar .windnote button:first-child { flex: 1; }
   body.ph-bar .tb-sub { display: grid; gap: 3px; }
   body.ph-bar .tb-st { display: block; }
   body.ph-bar .tb-chips { display: flex; gap: 4px; min-width: 0; overflow: hidden; }
@@ -2184,6 +2190,7 @@ body.visiting #tbAuto, body.visiting .rp-auto { display: none; }
       <button class="tb-wx" id="tbWx" title="Weather and snow report"></button>
       <button class="btn secondary tb-wait" id="tbWait" title="Stay closed today and skip to tomorrow">Wait a day</button>
       <button class="btn tb-go" id="tbGo">Open for the day</button>
+      <div class="windnote" id="windNote" role="status" hidden></div>
     </div>
     <div class="panel skipcard" id="skipCard" role="status" hidden>
       <div><b>Skipping to the day report</b><span id="skipClock"></span></div>
@@ -8754,6 +8761,7 @@ function viaHub(g, p, then) {
   setMove(g, e, g.onSkis ? 'glide' : 'walk', { k: 'hubEnter', aid: A.id, x: p.x, z: p.z, next: then }); return true;
 }
 function walkHub(g, A, p, then) {
+  if (then.k === 'hubQueue') { const P = penOn(liftById(then.lid)), q = P && lineDoor(P); if (q && hubAt(q) === A) p = q; } // through a guest area: to the sign, not up to the lift itself
   const route = hubRoute(A, p, g), cells = [];
   let k = route && hubStart(route, g);
   if (k == null) return false;
@@ -9992,13 +10000,59 @@ function penOf(L, line) {
   let r = 0.4;
   const hits = (r) => { for (let k = -4; k <= 4; k++) { const o = hw * k / 4, ex = f.x * r + n.x * o, ez = f.z * r + n.z * o, u = -ex * dz + ez * dx, v = ex * dx + ez * dz; if (u < up && u > -hut && v > -back && v < front) return true; } return false; };
   while (r < 6 && hits(r)) r += 0.05;
-  return { x: L.a.x + f.x * r, z: L.a.z + f.z * r, f, n, lanes, w, lw, hw, len };
+  return { x: L.a.x + f.x * r, z: L.a.z + f.z * r, f, n, lanes, w, lw, hw, len, at: L.a };
 }
 function penSlot(P, k) {
   const row = Math.floor(k / P.w), lane = Math.min(P.lanes - 1, Math.floor(row / LINE_ROWS)), r = row - lane * LINE_ROWS;
   const out = 0.2 + (lane % 2 ? LINE_ROWS - 1 - r : r) * LINE_STEP, across = -P.hw + (lane + 0.5) * P.lw + (k % P.w - (P.w - 1) / 2) * 0.24; // a full line carries on past its last lane
   return { x: P.x + P.f.x * out + P.n.x * across, z: P.z + P.f.z * out + P.n.z * across };
 }
+// How guests get to their place in a line with a barrier: round the outside to the sign, in, and along the lanes. Only
+// where they're drawn: each still arrives when they would have, so the wait doesn't change with the line's shape.
+const penWorld = (P, o, a) => ({ x: P.x + P.f.x * o + P.n.x * a, z: P.z + P.f.z * o + P.n.z * a });
+const penLocal = (P, q) => { const x = q.x - P.x, z = q.z - P.z; return [x * P.f.x + z * P.f.z, x * P.n.x + z * P.n.z]; };
+// which row of the line a spot is in (counted from the front), and how far it is to one side of its lane
+function penRow(P, x, z) {
+  const [o, a] = penLocal(P, { x, z }), lane = clamp(Math.floor((a + P.hw) / P.lw), 0, P.lanes - 1), r = (o - 0.2) / LINE_STEP;
+  return { row: lane * LINE_ROWS + (lane % 2 ? LINE_ROWS - 1 - r : r), side: a + P.hw - (lane + 0.5) * P.lw };
+}
+function penSpot(P, row, side) { // the middle of a row, moved to one side
+  const lane = Math.min(P.lanes - 1, Math.floor(row / LINE_ROWS)), r = row - lane * LINE_ROWS;
+  return penWorld(P, 0.2 + (lane % 2 ? LINE_ROWS - 1 - r : r) * LINE_STEP, -P.hw + (lane + 0.5) * P.lw + side);
+}
+function penRoute(P, from, tx, tz, inLine) {
+  const { row, side } = penRow(P, tx, tz), n = Math.max(0, Math.round(row)), last = P.lanes - 1, E = P.len, a1 = -P.hw + (last + 0.5) * P.lw + side, wide = P.hw + 0.4, pts = [{ x: from.x, z: from.z }];
+  const [o, a] = penLocal(P, from), out = (n - last * LINE_ROWS) * LINE_STEP + 0.2; // `out`: past the sign if the line has spilled out of it
+  const inside = Math.abs(a) < P.hw && (inLine ? o > -0.1 : o > 0.05 && o < E);
+  let top = last;
+  if (inside) { // already in it: along the lanes from here
+    const at = Math.max(0, penRow(P, from.x, from.z).row); top = Math.min(last, Math.floor((at + 0.5) / LINE_ROWS));
+    if (at < n - 0.5) top = Math.min(last, Math.floor(n / LINE_ROWS)); // sent back a place or two
+  } else if (o < E + 0.3) { // from beside or behind the strip: round its nearer side
+    const s = Math.abs(a) > 0.5 ? Math.sign(a) : 1;
+    if (Math.abs(a) <= P.hw) pts.push(penWorld(P, Math.min(o, -0.15), s * wide)); // from the lift's end of it
+    pts.push(penWorld(P, E + 0.45, s * wide));
+  }
+  if (!inside && out < E) pts.push(penWorld(P, E + 0.45, a1));
+  for (let lane = top; lane >= 0; lane--) {
+    if (n >= lane * LINE_ROWS) { pts.push(penSpot(P, n, side)); break; }
+    pts.push(penSpot(P, lane * LINE_ROWS, side), penSpot(P, lane * LINE_ROWS - 1, side));
+  }
+  const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + distXZ(pts[i], pts[i - 1]));
+  return { pts, cum };
+}
+const penWalks = new WeakMap(); // each guest's way in or along, from where they were last drawn
+function penWalk(P, g) {
+  let w = penWalks.get(g); const left = Math.hypot(g.tx - g.x, g.tz - g.z), inLine = g.st === 'queue';
+  if (!w || w.P !== P || w.tx !== g.tx || w.tz !== g.tz || left > w.D + 0.01) penWalks.set(g, w = { P, tx: g.tx, tz: g.tz, D: left, x: g.x, z: g.z, ...penRoute(P, w && w.P === P && inLine ? w : g, g.tx, g.tz, inLine) });
+  const d = (w.D > 0.001 ? 1 - left / w.D : 1) * w.cum[w.cum.length - 1]; let i = 1; while (i < w.pts.length - 1 && w.cum[i] < d) i++;
+  const a = w.pts[i - 1], b = w.pts[i], f = clamp((d - w.cum[i - 1]) / Math.max(0.001, w.cum[i] - w.cum[i - 1]), 0, 1);
+  w.x = lerp(a.x, b.x, f); w.z = lerp(a.z, b.z, f);
+  let to = b, fr = a; if (inLine && left < 0.02) { const { row, side } = penRow(P, g.tx, g.tz), k = Math.round(row); fr = w; to = k > 0 ? penSpot(P, k - 1, side) : P.at; } // standing: facing the one in front
+  return { x: w.x, z: w.z, yaw: Math.atan2(to.x - fr.x, to.z - fr.z) };
+}
+const penOn = (L) => L && L.pen && L.line && L.line.fence !== 'none' ? L.pen : null;
+const lineDoor = (P) => penWorld(P, P.len + 0.45, P.hw - P.lw / 2);
 const LINE_MATS = new Map();
 function lineMat(kind, col) {
   const key = kind + col; let m = LINE_MATS.get(key);
@@ -11332,17 +11386,19 @@ function liftSheet(L) {
       <input class="name" id="nameInput" value="${esc(L.name)}" maxlength="28" aria-label="Lift name">${NAME_DICE}
       <button class="x" data-action="close" aria-label="Close">✕</button>
     </div>
-    <div class="status"><span class="pill ${L.planOff || !L.open || liftPlanMode(L) === 'off' ? 'off' : liftPlanMode(L) === 'slow' ? 'slow' : 'on'}">${L.planOff ? 'Off today' : !L.open ? 'Stopped' : liftPlanMode(L) === 'off' ? 'Off in plan' : liftPlanMode(L) === 'slow' ? 'Running slow' : 'Running'}</span>
+    <div class="status"><span class="pill ${L.planOff || !L.open || liftPlanMode(L) === 'off' ? 'off' : (L.windHold && !state.summer) || liftPlanMode(L) === 'slow' ? 'slow' : 'on'}">${L.planOff ? 'Off today' : !L.open ? 'Stopped' : L.windHold && !state.summer ? 'Wind hold' : liftPlanMode(L) === 'off' ? 'Off in plan' : liftPlanMode(L) === 'slow' ? 'Running slow' : 'Running'}</span>
       <span class="muted">${type.long}${L.learn ? ' · learners only' : ''}</span>
       <button class="link" data-action="toggleOpen">${L.open ? 'Stop lift' : 'Start lift'}</button></div>
     ${state.phase === 'open' && today ? `<div class="field-label">Today</div><p class="conn"><b>${liftInLine(L) * AGENT}</b> in line · about ${Math.round(liftWaitShown(L))} min wait · ${liftRiding(L) * AGENT} riding<br>${((today.liftRiders[L.id] || 0) * AGENT).toLocaleString('en-US')} rides so far · power ${money(Math.round((today.liftCost || {})[L.id] || 0))}</p>${visiting ? '' : `<div class="asset-plan"><span>Right now</span>${opsSeg('liftNow', L.id, liftNowMode(L), LIFT_MODES, `Right now: ${L.name}`)}</div>
       <p class="help">Until tonight. Slow carries ${Math.round((1 - SLOW.speed) * 100)}% fewer guests for ${Math.round((1 - SLOW.cost) * 100)}% less power; Off saves it all. Guests notice cutbacks.</p>`}` : ''}
+    ${L.windHold && L.open && !state.summer ? `<p class="help lotwarn"><b>On wind hold.</b> Today’s winds are ${fmtWind(windNow())}, and this lift stops above ${fmtWind(windLimit(L))}.${LIFT_TYPES[L.type].surface ? '' : ' Carpets and other surface lifts keep running in much stronger wind.'}</p>` : ''}
     <dl class="kv">
       <div><dt>Capacity</dt><dd>${slow ? `${liftCapShown(L).toLocaleString('en-US')}/hr<br><small class="muted">Slow · ${s.cap.toLocaleString('en-US')} at full speed</small>` : `${s.cap.toLocaleString('en-US')}/hr`}</dd></div>
       <div><dt>Ride time</dt><dd>${fmtTime(slow ? s.ride / SLOW.speed : s.ride)}</dd></div>
       <div><dt>Length</dt><dd>${fmtFt(s.lenFt)}</dd></div>
       <div><dt>Vertical</dt><dd>${fmtFt(s.vertFt)}</dd></div>
       <div><dt>Towers</dt><dd>${s.towers}</dd></div>
+      <div><dt>Stops in wind over</dt><dd>${fmtWind(windLimit(L))}</dd></div>
       <div><dt>${type.cabin ? 'Cabins' : { rope: 'Handles', platter: 'Platters', tbar: 'T-bars', carpet: 'Belt slats' }[L.type] || 'Chairs'}</dt><dd>${type.tram ? `${L.chairCount} × ${type.seats}` : L.chairCount}</dd></div>
     </dl>
     ${type.tram ? `<p class="help">${tramNote(L)}</p>` : ''}
@@ -18855,6 +18911,10 @@ function guestPos(g) {
     }
     const off = (g.seat - (seats - 1) / 2) * SEAT_W;
     return { x: _cp.x - Math.cos(yaw) * off, y: _cp.y - 0.47 - 0.13 * figScale, z: _cp.z + Math.sin(yaw) * off, yaw, sy: 0.72 };
+  }
+  if (g.st === 'queue' || (g.then && g.then.k === 'queue' && (g.st === 'walk' || g.st === 'glide'))) { // a line with a rope or fence: in by the sign and along it
+    const P = penOn(g.L);
+    if (P) { const q = penWalk(P, g), y = heightAt(q.x, q.z); return { x: q.x, y: y + deckUp(q.x, q.z, y) + (g.onSkis ? 0.14 : 0.1), z: q.z, yaw: q.yaw, sy: 1 }; }
   }
   if ((g.st === 'walk' || g.st === 'glide') && !(g.then && g.then.k === 'hubWalk')) { // guest areas keep lanes of their own
     // Across the base everyone took the very same line, single file. In the picture only, each walker keeps a little to
@@ -28012,13 +28072,32 @@ function startOfDaySnow() {
 }
 // Any lift stops above 62 mph. Lifts that top out high on the mountain are exposed
 // and stop above 46 mph (52 for heavy express chairs).
-function windHoldAt(L, wind) {
-  if (LIFT_TYPES[L.type].surface) return wind > 75; // surface lifts keep running in all but a gale
+function windLimit(L) {
+  if (LIFT_TYPES[L.type].surface) return 75; // surface lifts keep running in all but a gale
   const exposed = elevFrac(trueY(L.b.x, L.b.z)) > 0.55;
-  if (L.type === 'gondola') return wind > 52 || (exposed && wind > 40); // cabins swing: gondolas stop first
-  if (isTram(L)) return wind > 70 || (exposed && wind > 60); // heavy cabins on fixed ropes ride out most wind
-  return wind > 62 || (exposed && wind > (LIFT_TYPES[L.type].express ? 52 : 46));
+  if (L.type === 'gondola') return exposed ? 40 : 52; // cabins swing: gondolas stop first
+  if (isTram(L)) return exposed ? 60 : 70; // heavy cabins on fixed ropes ride out most wind
+  return !exposed ? 62 : LIFT_TYPES[L.type].express ? 52 : 46;
 }
+const windHoldAt = (L, wind) => wind > windLimit(L);
+const windNow = () => { const w = todayWx(); return state.phase === 'open' && today && today.pmDone ? w.windPm ?? w.wind : w.wind; };
+// A notice under the time bar for as long as wind stops any lift (Phil, Dec 24: two chairs were held all day, and it
+// looked as if guests had given up on them). The message at opening goes in a few seconds.
+let windHidden = '';
+function windNote() {
+  const el = $('windNote'), held = !state.summer && (state.phase === 'closed' || (state.phase === 'open' && state.time < closeTime())) ? world.lifts.filter((L) => L.windHold && L.open && !L.planOff) : [];
+  const key = held.length ? `${state.day}:${held.map((L) => L.id).join()}` : '';
+  el.hidden = !key || key === windHidden; if (el.hidden) return;
+  const names = held.length > 2 ? `${held.length} lifts` : held.map((L) => L.name).join(' and '), are = held.length > 1 ? 'are' : 'is', on = state.phase === 'open';
+  const html = `<button data-w="see"><b>Wind hold:</b> ${esc(names)} ${on ? `${are} stopped by` : 'can’t open in today’s'} ${fmtWind(windNow())} wind${on ? 's' : ''}.${on && !(today && today.pmDone) ? ' It may ease by noon.' : ''}</button><button data-w="x" aria-label="Hide until this changes" title="Hide until this changes">✕</button>`;
+  if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+  el.dataset.key = key;
+}
+$('windNote').onclick = (e) => {
+  const b = e.target.closest('[data-w]'); if (!b) return;
+  if (b.dataset.w === 'x') { windHidden = $('windNote').dataset.key; return windNote(); }
+  const L = world.lifts.find((L) => L.windHold && L.open && !L.planOff); if (L) select({ kind: 'lift', obj: L });
+};
 function setWindHolds(wind) {
   baseLoadTick = -1; okEpoch++; // the lifts loading this step change with the wind
   for (const L of world.lifts) L.windHold = windHoldAt(L, wind);
@@ -29780,10 +29859,10 @@ function refreshTimebar(force) {
   const w = todayWx();
   const base = avgBase();
   const wxKey = state.summer ? `summer${w.type}${w.hi}` : `${w.type}${w.hi}${Math.round(base)}${w.snow}`;
-  const key = [state.day, state.phase, Math.floor(state.time), sub, state.speed, wxKey, showSlow()].join('|');
+  const key = [state.day, state.phase, Math.floor(state.time), sub, state.speed, wxKey, showSlow(), world.lifts.reduce((n, L) => n + (L.windHold && L.open && !L.planOff ? L.id : 0), 0)].join('|');
   if (key === tbCache && !force) return;
   tbCache = key;
-  refreshTips(); cmpFabSync();
+  refreshTips(); cmpFabSync(); windNote();
   $('tbDate').textContent = state.summer && !summerLeft() ? 'Summer' : dateLabel(state.day);
   $('tbWx').innerHTML = state.summer ? `<span class="ic" aria-hidden="true">${WX[w.type].icon}</span><b>${tempF(w.hi)}</b>`
     : `<span class="ic" aria-hidden="true">${WX[w.type].icon}</span><b>${tempF(w.hi)}</b><span class="lbl">·</span><b>${inch(base)}</b><span class="lbl">base</span>${w.snow >= 1 && w.type !== 'rain' ? `<span class="new">+${inch(w.snow)}</span>` : ''}`;
@@ -31203,7 +31282,7 @@ function liftDemo() {
   document.body.appendChild(el);
   const draw = () => { el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Lifts preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px">${folded ? 'Show' : 'Hide'}</button></div>` + (folded ? '' : `<div class="tabs" style="margin-top:8px">${chairs.map((k) => `<button data-d="${k}" aria-pressed="${E.type === k}">${{ gondola: 'Gondola', tbar: 'T-bar', quad: 'Quad', hsq: 'Express quad', six: 'Six-pack', eight: 'Eight-pack' }[k]}</button>`).join('')}</div>
     <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="line">Place the line</button><button class="btn secondary" data-d="end">${top ? 'Bottom' : 'Top'} station</button><button class="btn secondary" data-d="board">Find a snowboarder</button></div>
-    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="bubble" ${canBubble(E.type) ? '' : 'disabled'}>Bubbles ${E.bubble ? 'off' : 'on'}</button><button class="btn secondary" data-d="again">Start again</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="bubble" ${canBubble(E.type) ? '' : 'disabled'}>Bubbles ${E.bubble ? 'off' : 'on'}</button><button class="btn secondary" data-d="wind">${E.windHold ? 'Calm' : 'Windy'}</button><button class="btn secondary" data-d="again">Start again</button></div>
     <p class="help" style="margin:6px 0 0">Build your own from Lifts: there’s $30M to spend. Nothing here is saved.</p>`); };
   draw();
   el.onclick = (e) => {
@@ -31213,6 +31292,7 @@ function liftDemo() {
     else if (d === 'again') location.reload();
     else if (d === 'bubble') { // riders keep their seats while the chairs change
       const { riders, queue, phase } = E; E.bubble = !E.bubble || undefined; rebuildLift(E); Object.assign(E, { riders, queue, phase }); computeNetwork(); draw(); renderSheet();
+    } else if (d === 'wind') { const w = todayWx(); w.wind = w.windPm = E.windHold ? 8 : 70; setWindHolds(w.wind); draw(); refreshTimebar(true); renderSheet();
     } else if (d === 'line') { top = false; folded = isPhone(); el.style.bottom = isPhone() ? 'auto' : ''; if (isPhone()) el.style.top = '150px'; draw(); show(E.type); openLineTool(E);
     } else if (d === 'end') { top = !top; draw(); show(E.type); }
     else if (d === 'board') { const r = guests.filter((g) => !g.gone && g.st === 'ski' && onBoard(g)); if (!r.length) return toast('No snowboarders on the trails just now. Try again in a moment.'); const g = r[Math.floor(Math.random() * r.length)]; if (isPhone()) select(null); else select({ kind: 'guest', obj: g }); startFollow(g); cam.viewH = 9; cam.viewGoal = null; updateCamera(); }
@@ -37685,6 +37765,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.89.0', date: 'Dec 24, 2026', title: 'Wind notices, and lines guests follow', sum: 'When wind stops your lifts, a notice stays under the time bar until they run again. Guests now walk in under the sign of a lift line and follow its lanes.', items: [
+    'When wind stops a lift, a notice under the time bar names it and gives the wind speed. It stays until the wind drops or you close it. Tap it to open the lift.',
+    'Every lift’s card shows the wind speed that stops it, and says so when it’s on wind hold.',
+    'If you’ve placed a lift line with a rope or fence, guests go around it, in under the sign and along the lanes. They used to walk straight through the rope.',
+    'Lift capacity and the order guests load in are the same as before.',
+  ] },
   { v: '4.88.0', date: 'Dec 23, 2026', title: 'Place your lift lines', sum: 'Choose where guests line up for each lift, and rope or fence the line in any lift color. Tap a lift, then “Place the lift line”.', items: [
     'Tap a lift and choose “Place the lift line”. Drag the strip around the station to where you want guests to wait.',
     'Pick one lane, or three lanes back and forth.',
