@@ -13,7 +13,7 @@ const ctx={world,state,netGen:0,terrainRev:0,nightLightsOn:()=>false,lastCallGon
  LIFT_TYPES:types,
  distXZ:(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),trueY:()=>0,inProperty:()=>true,lerp:(a,b,f)=>a+(b-a)*f,
  isVillage:()=>false,cabinLift:L=>!!L&&(L.type==='gondola'||L.type==='tram'),isTram:L=>!!L&&L.type==='tram',isBase:p=>p.z>50,TRAIL_WIDTHS:{medium:{hw:2}},trailHW:t=>2,sampleHW:()=>2,
- syncAreaLines:noop,syncLinks:noop,condoHomes:noop,upRoutes:noop,rebuildPads:noop,surfaceIndex:noop,refreshTrailMesh:noop,refreshTrailMeshes:noop,rebuildGuns:noop,rebuildLights:noop,drawTrailMap:noop,aimFlood:noop,faceTrail:noop,
+ syncAreaLines:noop,syncLinks:noop,condoHomes:noop,upRoutes:noop,rebuildPads:noop,surfaceIndex:noop,refreshTrailMesh:noop,refreshTrailMeshes:noop,rebuildGuns:noop,rebuildLights:noop,drawTrailMap:noop,layingOut:false,aimFlood:noop,faceTrail:noop,
  offers:()=>[],liftById:id=>world.lifts.find(L=>L.id===id),
  canLoad:L=>L.open&&!L.windHold,runnable:t=>t.open!==false,lessonsOnly:L=>!!L.lessons,
  liftWait:L=>(L.queue.length+L.incoming)/10,liftMode:L=>L.mode||'normal',
