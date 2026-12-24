@@ -2923,13 +2923,15 @@ function easeBends(pts, r, keep = 3, keepEnd = keep) {
 }
 const easePath = (P, r, keep, keepEnd) => easeBends(P.map((p) => [p.x, p.z]), r, keep, keepEnd).map(([x, z]) => ({ x, z }));
 function distPoly(u, v, pts) {
-  let best = 1e9, bu = 0, bv = 0;
+  let best = 1e9, bu = 0, bv = 0, b2 = Infinity; // Math.hypot is slow, so pieces plainly further off are ruled out first
   for (let k = 0; k < pts.length - 1; k++) {
-    const ax = pts[k][0], ay = pts[k][1], dx = pts[k + 1][0] - ax, dy = pts[k + 1][1] - ay;
+    const p = pts[k], q = pts[k + 1], ax = p[0], ay = p[1], dx = q[0] - ax, dy = q[1] - ay;
     let t = ((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy);
     t = t < 0 ? 0 : t > 1 ? 1 : t;
-    const px = ax + dx * t, py = ay + dy * t, d = Math.hypot(u - px, v - py);
-    if (d < best) { best = d; bu = px; bv = py; }
+    const px = ax + dx * t, py = ay + dy * t, d2 = (u - px) * (u - px) + (v - py) * (v - py);
+    if (d2 > b2) continue;
+    const d = Math.hypot(u - px, v - py);
+    if (d < best) { best = d; bu = px; bv = py; b2 = d2 * 1.000001; }
   }
   return [best, bu, bv];
 }
@@ -3737,9 +3739,16 @@ function inProperty(x, z) { return inGridLand(x + HALF, z + HALF); }
 // How far a grid point is from land you hold.
 function landDist(gx, gz) {
   if (OWNSQ) {
-    let d = 1e9;
-    for (let b = 0; b < LN; b++) for (let a = 0; a < LN; a++) if (OWNSQ[b * LN + a] === 1) d = Math.min(d, Math.hypot(Math.max(a * LSQ - gx, gx - a * LSQ - LSQ, 0), Math.max(b * LSQ - gz, gz - b * LSQ - LSQ, 0)));
-    return d;
+    let d2 = Infinity, dx = 1e9, dz = 0; // the nearest square first, then its distance
+    for (let b = 0; b < LN; b++) {
+      const z0 = b * LSQ, z = gz < z0 ? z0 - gz : gz > z0 + LSQ ? gz - z0 - LSQ : 0;
+      if (z * z >= d2) continue;
+      for (let a = 0; a < LN; a++) if (OWNSQ[b * LN + a] === 1) {
+        const x0 = a * LSQ, x = gx < x0 ? x0 - gx : gx > x0 + LSQ ? gx - x0 - LSQ : 0, e = x * x + z * z;
+        if (e < d2) { d2 = e; dx = x; dz = z; if (!e) return 0; }
+      }
+    }
+    return Math.hypot(dx, dz);
   }
   let d = Math.hypot(Math.max(PLAY0 - gx, gx - PLAY1, 0), Math.max(PLAY0 - gz, gz - PLAY1, 0));
   for (const p of landRects) d = Math.min(d, Math.hypot(Math.max(p.i0 - gx, gx - p.i1, 0), Math.max(p.j0 - gz, gz - p.j1, 0)));
@@ -3924,6 +3933,20 @@ function setDpr(v, start) {
   renderer.setPixelRatio(v); PR_U.value = v;
   for (const [m, size] of glowMats) m.size = size * v;
   if (!start) renderer.setSize(W, H, false);
+}
+// Reading each shader's log back waits for the graphics chip, a hitch the first time every material shows: skip it.
+renderer.debug.checkShaderErrors = false;
+// three.js works out every object's matrix again each frame, moved or not. A big resort has about 6,000 (2 ms a frame):
+// an object that hasn't moved, turned or changed size keeps the one it has, and so do the parts inside it.
+{
+  const P = THREE.Object3D.prototype, add = P.add;
+  P.updateMatrix = function () {
+    const p = this.position, q = this.quaternion, s = this.scale, k = this._mk || (this._mk = new Float64Array(10).fill(NaN));
+    if (k[0] === p.x && k[1] === p.y && k[2] === p.z && k[3] === q._x && k[4] === q._y && k[5] === q._z && k[6] === q._w && k[7] === s.x && k[8] === s.y && k[9] === s.z) return;
+    k[0] = p.x; k[1] = p.y; k[2] = p.z; k[3] = q._x; k[4] = q._y; k[5] = q._z; k[6] = q._w; k[7] = s.x; k[8] = s.y; k[9] = s.z;
+    this.matrix.compose(p, q, s); this.matrixWorldNeedsUpdate = true;
+  };
+  P.add = function (o) { if (arguments.length === 1 && o) o.matrixWorldNeedsUpdate = true; return add.apply(this, arguments); }; // under a new parent: its place in the world is worked out again (several at once come back through here one by one)
 }
 setDpr((() => { try { const v = +localStorage.getItem('mm.dpr'); if (v >= 1) return Math.min(DPR_MAX, v); } catch (e) { /* ignore */ } return DPR_MAX; })(), true);
 renderer.setClearColor(0x000000, 0);
@@ -5271,7 +5294,8 @@ function applySave(sv) {
   state.land = ok && sv.clock && Array.isArray(sv.clock.land) ? sv.clock.land : [];
   for (const l of state.land) l.wait = 0; // permits still pending from before 4.73 go through
   applyLand();
-  rebuildWorld(ok ? sv.world : null);
+  layingOut = true;
+  try { rebuildWorld(ok ? sv.world : null); } finally { layingOut = false; }
   if (!ok && MOUNTAIN.ponds && !EDITOR) mountainPonds();
   Object.assign(state, SIM_DEFAULTS, ok && sv.clock ? sv.clock : {});
   { const sl = !visiting && !practice && onThisMountain() ? activeSlot() : null;
@@ -7242,7 +7266,8 @@ function snowBank(D) {
   return m;
 }
 // how far above the ground guests stand near a gondola's platform: up on it, or on the snow banked beside it
-function deckUp(x, z, ground, lifts = world.lifts) {
+let decksNow = null; // every lift with a platform, listed once a frame while guests are drawn (drawPeople)
+function deckUp(x, z, ground, lifts = decksNow || world.lifts) {
   let up = 0;
   for (const L of lifts) if (L.decks) for (const D of L.decks) {
     const dx = x - D.x, dz = z - D.z; if (dx * dx + dz * dz > 40) continue;
@@ -7627,14 +7652,14 @@ function buildLiftVisual(L, lay, withChairs) {
       : new THREE.InstancedMesh(CHAIR_GEOS[L.type], new THREE.MeshLambertMaterial({ color: L.color, vertexColors: true }), L.chairCount);
     L.chairs.castShadow = false;
     L.chairs.frustumCulled = false;
-    L.chairs.visible = chairsShown || type.tram;
+    L.chairs.visible = chairsShown || !!type.tram; // never undefined: three.js draws anything not exactly false, so a resort opened zoomed out drew every chair on it
     L.phase = L.phase || 0;
     g.add(L.chairs);
     if (type.tram) { // the cabins' windows, lit from inside after dark (tramLights): drawn over the glass, under the frames
       L.cabinGlow = new THREE.InstancedMesh(new THREE.BoxGeometry(1.185, 0.44, 1.865).translate(0, -1.05, 0), new THREE.MeshBasicMaterial({ color: 0xffcf7a }), L.chairCount);
       L.cabinGlow.frustumCulled = false; L.cabinGlow.visible = false;
       g.add(L.cabinGlow);
-    }
+    } else if (L.cabinGlow) L.cabinGlow = null; // a tram changed into another lift
     L.cover = L.bubble && canBubble(L.type) ? new THREE.InstancedMesh(bubbleGeo(type.seats), BUBBLE_MAT, L.chairCount) : null;
     if (L.cover) { L.cover.frustumCulled = false; L.cover.visible = chairsShown; L.cover.renderOrder = 2; g.add(L.cover); }
     placeChairs(L);
@@ -7720,21 +7745,30 @@ function carrierPose(L, i, p, out) {
   return h + (up ? 0 : Math.PI);
 }
 function placeChairs(L) {
-  for (let i = 0; i < L.chairCount; i++) {
+  const M = L.chairs, k = M.userData;
+  if (k.ph === L.phase) return; // stopped, or the game is paused: they're where they were
+  k.ph = L.phase;
+  const A = M.instanceMatrix.array;
+  for (let i = 0, o = 0; i < L.chairCount; i++, o += 16) {
     const p = ((L.phase + i * L.total / L.chairCount) % L.total + L.total) % L.total;
-    const yaw = carrierPose(L, i, p, _cp);
-    dummy.position.copy(_cp);
     // Chairs face the way they travel: uphill on the way up, downhill on the way back.
-    dummy.rotation.set(0, yaw, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    L.chairs.setMatrixAt(i, dummy.matrix);
-    if (L.cabinGlow) L.cabinGlow.setMatrixAt(i, dummy.matrix);
-    if (L.cover) L.cover.setMatrixAt(i, dummy.matrix);
+    const yaw = carrierPose(L, i, p, _cp), c = Math.cos(yaw), n = Math.sin(yaw);
+    A[o] = c; A[o + 1] = 0; A[o + 2] = -n; A[o + 3] = 0; A[o + 4] = 0; A[o + 5] = 1; A[o + 6] = 0; A[o + 7] = 0;
+    A[o + 8] = n; A[o + 9] = 0; A[o + 10] = c; A[o + 11] = 0; A[o + 12] = _cp.x; A[o + 13] = _cp.y; A[o + 14] = _cp.z; A[o + 15] = 1;
   }
-  L.chairs.instanceMatrix.needsUpdate = true;
-  if (L.cabinGlow) L.cabinGlow.instanceMatrix.needsUpdate = true;
-  if (L.cover) L.cover.instanceMatrix.needsUpdate = true;
+  for (const o of [M, L.cabinGlow, L.cover]) if (o) { if (o !== M) o.instanceMatrix.array.set(A); o.instanceMatrix.needsUpdate = true; }
+}
+// Whether any of a lift's line is on the screen, with room for its chairs. Zoomed in, most lifts aren't: theirs aren't
+// placed or drawn. The view is flat (no perspective), so the line's points put on the screen box it in.
+const _lv = new THREE.Vector3();
+function liftInView(L) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const path of [L.upPath, L.downPath]) for (const q of path) {
+    _lv.copy(q).applyMatrix4(figViewM);
+    if (_lv.x < x0) x0 = _lv.x; if (_lv.x > x1) x1 = _lv.x; if (_lv.y < y0) y0 = _lv.y; if (_lv.y > y1) y1 = _lv.y;
+  }
+  const my = 12 / cam.viewH, mx = my * H / W;
+  return x0 < 1 + mx && x1 > -1 - mx && y0 < 1 + my && y1 > -1 - my;
 }
 // A running tram's cabins light up inside as dusk falls, like the buildings' windows (updateEveningGlow), and stay lit
 // while it runs after dark. A Dusk or Night photo lights them too.
@@ -7750,8 +7784,13 @@ function tramLights(L) {
 let chairsShown = true;
 function updateChairs() {
   const show = cam.viewH <= CHAIR_LOD;
-  if (show !== chairsShown) { chairsShown = show; for (const L of world.lifts) { L.chairs.visible = show || isTram(L); if (L.cover) L.cover.visible = show; } }
-  for (const L of world.lifts) if (show || isTram(L)) placeChairs(L); // trams' big cabins show from any distance
+  chairsShown = show;
+  seeView();
+  for (const L of world.lifts) {
+    const on = isTram(L) || (show && (figAll || liftInView(L))); // trams' big cabins show from any distance
+    L.chairs.visible = on; if (L.cover) L.cover.visible = on;
+    if (on) placeChairs(L);
+  }
   for (const L of world.lifts) if (L.cabinGlow) tramLights(L);
   const k = lookNow ? (lookLit() ? 1 : 0) : state.phase === 'open' && !state.summer ? sstep(EVENING[0] - 25, EVENING[0] + 15, state.time) : nightK() * 0.35; // a few lamps on overnight
   LIFT_GLASS.color.setHex(TRAM_GLASS).lerp(_winB.setHex(WIN_ON), k * 0.9);
@@ -7878,14 +7917,25 @@ function disposeGroup(g) {
 // (not drawn), so moving, recolouring, closing or removing one works as before; a batch is made again when any of
 // them changes (a hash each frame, like the buildings' batches). Chairs and cabins stay as they are.
 const LIFT_BATCH = { g: new THREE.Group(), sig: 0 }, PARK_BATCH = { g: new THREE.Group(), sig: 0 };
-scene.add(LIFT_BATCH.g, PARK_BATCH.g);
+const TRAIL_BATCH = { g: new THREE.Group(), sig: 0 }, POND_BATCH = { g: new THREE.Group(), sig: 0 }; // trails' park features and bridges, and ponds' pumphouses, rocks and reeds
+scene.add(LIFT_BATCH.g, PARK_BATCH.g, TRAIL_BATCH.g, POND_BATCH.g);
 const batchable = (o) => ((o.isMesh && !o.isInstancedMesh) || o.isLineSegments) && !Array.isArray(o.material) && !!o.geometry.attributes.position;
 const shownUp = (o) => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
+// A number that changes when any part of g does: what the batches check each frame, so written out plainly for speed.
+// Chairs come and go with the view and are never batched, so whether they show doesn't count.
+function partsHash(o, h) {
+  if (o.isMesh || o.isLine) h = (Math.imul(h, 31) + o.material.id * 13 + o.geometry.id * 3 + o.renderOrder * 5 + (o.castShadow ? 1 : 2) + (o.receiveShadow ? 16 : 32) + (o.visible || o.isInstancedMesh ? 4 : 8)) | 0;
+  const C = o.children, n = C.length;
+  if (n) { h = (h + n * 101) | 0; for (let i = 0; i < n; i++) h = partsHash(C[i], h); }
+  return h;
+}
+// Whether anything inside g still has to be drawn on its own, not in a batch (batched parts sit on layer 2).
+const drawsAlone = (g) => { let any = false; g.traverse((o) => { if (o.layers.mask !== 4 && !(o.isGroup || o.type === 'Object3D')) any = true; }); return any; };
 function batchTick(bt, roots, force) {
   let h = roots.length + 1;
   for (const g of roots) {
     h = (Math.imul(h, 31) + g.id * 7 + (shownUp(g) ? 1 : 2)) | 0;
-    g.traverse((o) => { if (o.isMesh || o.isLine) h = (Math.imul(h, 31) + o.material.id * 13 + o.geometry.id * 3 + o.renderOrder * 5 + (o.castShadow ? 1 : 2) + (o.receiveShadow ? 16 : 32) + (o.visible ? 4 : 8)) | 0; });
+    h = partsHash(g, h);
   }
   if (h === bt.sig && !force) return;
   bt.sig = h;
@@ -7937,10 +7987,40 @@ function batchTick(bt, roots, force) {
     m.matrixAutoUpdate = false;
     bt.g.add(m);
   }
+  for (const g of roots) g.userData.alone = g.children.filter(drawsAlone);
+  bt.roots = bt === PARK_BATCH ? roots.slice() : roots;
   if (renderer) renderer.shadowMap.needsUpdate = true;
 }
 function liftBatchTick(force) { batchTick(LIFT_BATCH, world.lifts.map((L) => L.group).filter((g) => g && g.parent === liftGroup), force); }
 function parkBatchTick(force) { batchTick(PARK_BATCH, parkGroup.children, force); }
+function trailBatchTick(force) {
+  const roots = []; for (const t of world.trails) { if (t.fxGroup) roots.push(t.fxGroup); if (t.bridgeGroup) roots.push(t.bridgeGroup); }
+  batchTick(TRAIL_BATCH, roots, force); batchTick(POND_BATCH, pondGroup.children, force);
+}
+/* Drawing the scene. Buildings, lifts and lots drawn in batches keep their own parts for clicks, thousands of them on a big
+   resort, and three.js walked over every one each frame. The ones with nothing left to draw themselves sit out while the
+   picture is made; their places in the world were worked out when the batch was (bldBatchTick, batchTick). */
+let bldAlone = null; // the buildings that still draw something of their own
+const aside = [];
+function drawScene(cam3) {
+  const B = bldGroup.children;
+  aside.length = 0;
+  for (const bt of [LIFT_BATCH, PARK_BATCH, TRAIL_BATCH, POND_BATCH]) for (const g of bt.roots || []) if (g.userData.alone) { aside.push(g, g.children); g.children = g.userData.alone; }
+  if (bldAlone) bldGroup.children = bldAlone;
+  try { renderer.render(scene, cam3); } finally { bldGroup.children = B; for (let i = 0; i < aside.length; i += 2) aside[i].children = aside[i + 1]; }
+}
+/* Looking over every part for changes takes a millisecond on a big resort, so it's done a few times a second, and at once
+   after a tap, a click or a key, or when a building, lift, lot, trail or pond comes or goes. */
+let batchN = 0, batchTop = 0, actN = 0;
+for (const ev of ['pointerup', 'click', 'keydown', 'change']) addEventListener(ev, () => { actN = 3; }, { capture: true, passive: true });
+function batchesTick() {
+  let top = 0;
+  for (const g of [bldGroup, liftGroup, parkGroup, trailGroup, pondGroup]) { const C = g.children, n = C.length; top = (Math.imul(top, 31) + n * 7 + (n ? C[n - 1].id : 0)) | 0; }
+  if (top === batchTop && actN <= 0 && ++batchN % 8) return;
+  if (actN > 0) actN--;
+  batchTop = top;
+  bldBatchTick(); liftBatchTick(); parkBatchTick(); trailBatchTick();
+}
 function removeLift(L) {
   liftGroup.remove(L.group);
   disposeGroup(L.group);
@@ -8158,10 +8238,15 @@ function cellsEdgeGeo(cells, gaps, removed) {
 }
 // Trail samples are half a unit apart. A conservative cell mask leaves the entire ribbon clear.
 function fenceTrailCells() {
-  const out = new Set();
+  // Neighbouring samples cover mostly the same cells: a flat grid says which are in already, much quicker than asking the set.
+  const out = new Set(), W = NV + 64, H = W >> 1, had = new Uint8Array(W * W);
   for (const T of realTrails()) {
-    for (const p of T.samples) for (let r = sampleHW(T, p) + 1.5, z = Math.floor(p.z - r); z <= Math.ceil(p.z + r); z++) for (let x = Math.floor(p.x - r); x <= Math.ceil(p.x + r); x++)
-      if ((x - p.x) ** 2 + (z - p.z) ** 2 <= r * r) out.add(cellKey(x, z));
+    for (const p of T.samples) for (let r = sampleHW(T, p) + 1.5, r2 = r * r, z = Math.floor(p.z - r), z1 = Math.ceil(p.z + r), x0 = Math.floor(p.x - r), x1 = Math.ceil(p.x + r); z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      const dx = x - p.x, dz = z - p.z; if (dx * dx + dz * dz > r2) continue;
+      const i = x + H, j = z + H;
+      if (i >= 0 && j >= 0 && i < W && j < W) { if (had[j * W + i]) continue; had[j * W + i] = 1; }
+      out.add(cellKey(x, z));
+    }
   }
   return out;
 }
@@ -8205,7 +8290,7 @@ function areaFence(a, trailCells) {
 const GLADE_COL = 0x2f7d55, BOWL_COL = 0x5aa0d8; // forest green, and a pale sky blue for open bowls
 const GLADE_TINT = () => new THREE.MeshBasicMaterial({ color: GLADE_COL, transparent: true, opacity: 0.26, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
 function addArea(a) {
-  const trailCells = isHub(a) ? fenceTrailCells() : null;
+  const trailCells = !isHub(a) ? null : layingOut ? new Set() : fenceTrailCells();
   a.set = new Set(a.cells);
   a.mesh = isHub(a) ? new THREE.LineSegments(cellsEdgeGeo(a.set, trailCells, new Set(a.noFence || [])), new THREE.LineBasicMaterial({ color: 0xdf562c })) : isGlade(a) ? new THREE.Mesh(cellsGeo(a.set, 0.16, null), GLADE_TINT()) : new THREE.Mesh(cellsGeo(a.set, 0.13, edgeTint(0)), trailMaterial());
   if (isGlade(a) || isHub(a)) a.mesh.visible = false;
@@ -9155,12 +9240,15 @@ function flowSets(ok, okL = () => true) { // okL: which lifts are running (at ni
   return { liftR, trailR, hubR, ret, hubRet, liftRet };
 }
 let netGen = 0; // counts network rebuilds, so caches built on lift and trail links know when to start again
+// While a save is being put back, the routes are worked out twice: before its lots and roads are in, and after. What's only
+// for show (trail edges, lights, the map board) waits for the second time.
+let layingOut = false;
 function computeNetwork() {
   netGen++;
   syncAreaLines();
   syncLinks();
   hubStations();
-  refreshHubEdges();
+  if (!layingOut) refreshHubEdges();
   cacheHubs();
   for (const t of world.trails) {
     if (t.link) { t.from = t.link === 'top' ? { kind: 'lift', obj: t.L } : { kind: 'trail', obj: t.parent }; t.to = t.link === 'top' ? { kind: 'trail', obj: t.parent } : { kind: 'lift', obj: t.L }; continue; }
@@ -9243,10 +9331,10 @@ function computeNetwork() {
   upRoutes();
   condoHomes();
   rebuildPads();
-  refreshTrailMeshes();
-  rebuildGuns(); rebuildLights();
+  if (!layingOut) refreshTrailMeshes();
+  rebuildGuns(); if (!layingOut) rebuildLights();
   for (const B of world.buildings) if (B.type === 'tlight') faceTrail(B); else if (B.type === 'flood') aimFlood(B);
-  drawTrailMap();
+  if (!layingOut) drawTrailMap();
   if (state.started) refreshTips();
 }
 
@@ -12126,11 +12214,9 @@ function updateChips() {
 }
 // Middle of the parking lot, where its tag floats.
 function lotCenter() {
-  const main = stalls.filter((s) => !s.sat && !s.lot);
-  if (!main.length) return null;
-  let x = 0, z = 0;
-  for (const s of main) { x += s.x; z += s.z; }
-  return { x: x / main.length, z: z / main.length };
+  let x = 0, z = 0, n = 0;
+  for (const s of stalls) if (!s.sat && !s.lot) { x += s.x; z += s.z; n++; }
+  return n ? { x: x / n, z: z / n } : null;
 }
 // A split trail's label, on its top part: one name, which part is open, and everyone skiing either part.
 function pairLabel(t, open) {
@@ -12218,7 +12304,7 @@ function updateLabels() {
   while (lotWarns.length < cut.length) { const el = document.createElement('button'); el.className = 'flabel lot'; el.onclick = () => leaveDraft(() => { openRoads('roads'); toast(`Draw a road from the access road, or one of yours, to an edge of ${el._lot}. Cars park there once one reaches it.`); }); labelLayer.appendChild(el); lotWarns.push(el); }
   lotWarns.forEach((el, k) => {
     const P = cut[k];
-    if (!P) { el.hidden = true; el._on = false; return; }
+    if (!P) { el.hidden = true; el._on = false; el._k = null; return; }
     el._lot = P.name; setLabel(el, `<i class="pk">P</i><span>${esc(P.name)}</span><em>No road in</em>`); el._prio = 3;
     const c = parkAt(P, parkW(P) / 2, parkD(P) / 2);
     placeLabel(el, c.x, heightAt(c.x, c.z) + 1.2 + (isGarage(P) ? parkLv(P) * 0.5 : 0), c.z, (show && state.tool !== 'lift' && !draft.movingLift) || state.tool === 'roads');
@@ -12249,19 +12335,27 @@ function setLabel(el, html) {
 function placeLabel(el, x, y, z, visible) {
   if (!el) return; // a label not made yet (it comes with the next labels sync)
   el._on = false;
-  if (!visible) { if (!el.hidden) el.hidden = true; return; }
+  if (!visible) { if (!el.hidden) el.hidden = true; el._k = null; return; }
   const p = project(x, y, z);
   const on = p.ok && p.x > -80 && p.x < W + 80 && p.y > -30 && p.y < H + 30;
   // On screen, declutterLabels decides: showing it here first made the browser restyle every label that then bowed out,
   // each frame (Großer Arber, Dec 20: 166 lift labels, most of them hidden by their neighbours).
-  if (!on && !el.hidden) el.hidden = true;
+  if (!on) { if (!el.hidden) el.hidden = true; el._k = null; }
   if (on) { el._on = true; el._x = p.x; el._y = p.y; }
 }
 // Labels that would overlap step up out of the way, or bow out: the selected one, then lifts,
 // buildings and trails get first claim on the space.
+let labelsPlaced = -1;
 function declutterLabels() {
-  const els = [];
-  for (const el of labelLayer.children) if (el._on) { el._sel = el.classList.contains('sel'); els.push(el); }
+  // Nothing moved, changed or was picked since the last time: every label is already where it goes.
+  const els = []; let same = true;
+  for (let el = labelLayer.firstElementChild; el; el = el.nextElementSibling) if (el._on) {
+    const k = el._k || (el._k = [NaN, 0, false, 0, -1]), sel = el.classList.contains('sel');
+    if (!el._w || k[0] !== el._x || k[1] !== el._y || k[2] !== sel || k[3] !== el._prio || k[4] !== els.length) { same = false; k[0] = el._x; k[1] = el._y; k[2] = sel; k[3] = el._prio; k[4] = els.length; }
+    el._sel = sel; els.push(el);
+  }
+  if (same && els.length === labelsPlaced) return;
+  labelsPlaced = els.length;
   els.sort((a, b) => (b._sel - a._sel) || ((b._prio || 0) - (a._prio || 0)));
   // Measure every label that changed first, then move them: reading sizes between moves would make
   // the browser lay the page out again for each label.
@@ -12981,7 +13075,8 @@ function roadDecks() {
       if (!over[k]) continue;
       let j = k; while (j + 1 < P.length && over[j + 1]) j++;
       const i0 = Math.max(0, k - 2), i1 = Math.min(P.length - 1, j + 2), ya = heightAt(P[i0].x, P[i0].z), yb = heightAt(P[i1].x, P[i1].z);
-      roadBridges.push({ i0, i1, hw, pts: P.slice(i0, i1 + 1).map((p, n) => ({ x: p.x, z: p.z, y: lerp(ya, yb, n / (i1 - i0)) })) });
+      const pts = P.slice(i0, i1 + 1).map((p, n) => ({ x: p.x, z: p.z, y: lerp(ya, yb, n / (i1 - i0)) })), r = hw + 0.6, xs = pts.map((p) => p.x), zs = pts.map((p) => p.z);
+      roadBridges.push({ i0, i1, hw, pts, x0: Math.min(...xs) - r, x1: Math.max(...xs) + r, z0: Math.min(...zs) - r, z1: Math.max(...zs) + r }); // the box round it: most cars are nowhere near (roadY)
       k = j;
     }
   }
@@ -12989,12 +13084,12 @@ function roadDecks() {
 }
 // The height of the road surface: the bridge deck over the creek, the ground everywhere else.
 function roadY(x, z) {
-  for (const B of roadDecks()) for (const p of B.pts) if (Math.hypot(p.x - x, p.z - z) < B.hw + 0.6) return Math.max(heightAt(x, z), p.y);
+  for (const B of roadDecks()) if (x > B.x0 && x < B.x1 && z > B.z0 && z < B.z1) for (const p of B.pts) if (Math.hypot(p.x - x, p.z - z) < B.hw + 0.6) return Math.max(heightAt(x, z), p.y);
   return heightAt(x, z);
 }
 const BRIDGE_CONCRETE = new THREE.MeshLambertMaterial({ color: 0x9aa1ab }), BRIDGE_STEEL = new THREE.MeshLambertMaterial({ color: 0x5d6673 });
 function buildRoadBridges() {
-  if (roadBridgeGroup) { scene.remove(roadBridgeGroup); roadBridgeGroup = null; }
+  if (roadBridgeGroup) { scene.remove(roadBridgeGroup); roadBridgeGroup.traverse((o) => { if (o.userData.merged) o.geometry.dispose(); }); roadBridgeGroup = null; }
   const g = new THREE.Group();
   const box = (mat, x, y, z, sx, sy, sz, yaw, pitch) => { const m = new THREE.Mesh(UNIT_BOX, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.set(0, yaw, 0, 'YXZ'); m.rotateX(-pitch || 0); m.castShadow = true; m.receiveShadow = true; g.add(m); };
   for (const B of roadDecks()) {
@@ -13013,7 +13108,7 @@ function buildRoadBridges() {
     // a pier down to the creek bed at each end of the span over the water
     for (const p of [Q[1], Q[Q.length - 2]]) { const bed = heightAt(p.x, p.z), h = p.y - bed + 0.2; if (h > 0.3) box(BRIDGE_CONCRETE, p.x, bed + h / 2 - 0.35, p.z, 2 * B.hw + 0.3, h, 0.5, Math.atan2(Q[Q.length - 1].x - Q[0].x, Q[Q.length - 1].z - Q[0].z), 0); }
   }
-  if (g.children.length) { roadBridgeGroup = g; scene.add(g); }
+  if (g.children.length) { roadBridgeGroup = mergeStatic(g, true); scene.add(roadBridgeGroup); } // one mesh per material: a town's bridges were about 100 draws
 }
 /* ---------- Town ----------
    A small town where the roads come in (MOUNTAIN.town), on land that isn't for sale: houses along the roads, a
@@ -18777,16 +18872,15 @@ function writeFig(n, x, y, z, yaw, sy, g, pitch = 0, lean = 0) {
   const board = !bare && onBoard(g);
   if (board) { writeBoarder(n, x, y, z, yaw, sy, g, pitch, lean); NO_SKIS.toArray(figMeshes.skis.instanceMatrix.array, n * 16); }
   else {
-  _e.set(pitch, yaw, 0, 'YXZ'); _q.setFromEuler(_e); _s.set(figScale, sy * figScale, figScale); _v.set(x, y, z);
-  _m.compose(_v, _q, _s);
+  if (pitch) { _e.set(pitch, yaw, 0, 'YXZ'); _q.setFromEuler(_e); _s.set(figScale, sy * figScale, figScale); _v.set(x, y, z); _m.compose(_v, _q, _s); }
+  else { const e = _m.elements, c = Math.cos(yaw) * figScale, i = Math.sin(yaw) * figScale; e[0] = c; e[1] = 0; e[2] = -i; e[4] = 0; e[5] = sy * figScale; e[6] = 0; e[8] = i; e[9] = 0; e[10] = c; e[12] = x; e[13] = y; e[14] = z; e[3] = e[7] = e[11] = 0; e[15] = 1; } // upright, as nearly everyone is: only turned
   for (const k of ['jacket', 'pants', 'head']) _m.toArray(figMeshes[k].instanceMatrix.array, n * 16);
   (bare ? NO_SKIS : _m).toArray(figMeshes.skis.instanceMatrix.array, n * 16);
   }
-  figMeshes.jacket.instanceColor.setXYZ(n, ...hexRGB(g.jc));
-  figMeshes.pants.instanceColor.setXYZ(n, ...hexRGB(g.pc));
-  figMeshes.head.instanceColor.setXYZ(n, ...hexRGB(g.hc));
+  putRGB(figMeshes.jacket, n, g.jc); putRGB(figMeshes.pants, n, g.pc); putRGB(figMeshes.head, n, g.hc);
 }
 const NO_SKIS = new THREE.Matrix4().makeScale(0, 0, 0);
+function putRGB(M, n, h) { const v = hexRGB(h), a = M.instanceColor.array; n *= 3; a[n] = v[0]; a[n + 1] = v[1]; a[n + 2] = v[2]; }
 const rgbCache = new Map();
 function hexRGB(h) {
   let v = rgbCache.get(h);
@@ -18943,12 +19037,34 @@ function countCrowd() {
 const FIG_LOD = 80, CHAIR_LOD = 110; // zoomed out past these, skiers and chairs aren't drawn
 // What the camera sees, for leaving out figures off the screen: zoomed in on a big resort, most of its thousands of guests
 // are out of view, and placing them all cost 8 to 13 ms a frame (Granite Ridge, Glacier Hollow, Dec 3).
-const figView = new THREE.Frustum(), figViewM = new THREE.Matrix4(), figBall = new THREE.Sphere(new THREE.Vector3(), 2.5);
+const figView = new THREE.Frustum(), figViewM = new THREE.Matrix4();
 let figAll = false; // a photo: every figure, whatever the player's view
+function seeView() { camera.updateMatrixWorld(); figViewM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); figView.setFromProjectionMatrix(figViewM); const e = figViewM.elements; seeX = Math.hypot(e[0], e[4], e[8]); seeY = Math.hypot(e[1], e[5], e[9]); }
+// Whether a ball of radius r round a point touches the screen. The view has no perspective, so it's two sums.
+let seeX = 1, seeY = 1;
+function onScreen(x, y, z, r) {
+  const e = figViewM.elements, u = e[0] * x + e[4] * y + e[8] * z + e[12], v = e[1] * x + e[5] * y + e[9] * z + e[13], a = 1 + r * seeX, b = 1 + r * seeY;
+  return u < a && u > -a && v < b && v > -b;
+}
+// Most guests off the screen can be told from the trail, chair or spot they're at, before working out exactly how they
+// stand (guestPos): half the cost of drawing people close up. Anyone it isn't sure of is placed as usual.
+function wellOff(g) {
+  let x = g.x, y, z = g.z, r = 6;
+  if (g.st === 'ski') {
+    const T = g.T, n = T.samples.length, a = T.samples[Math.max(0, Math.min(n - 2, Math.floor(g.s / 0.5)))];
+    x = a.x; z = a.z; r += T.hwMax || trailHW(T);
+  } else if (g.st === 'ride') {
+    const L = g.L; if (!L.chairs.visible) return true; // the whole line is out of view
+    if (L.chairs.userData.ph !== L.phase) return false;
+    const A = L.chairs.instanceMatrix.array, o = g.chair * 16 + 12; x = A[o]; z = A[o + 2]; y = A[o + 1];
+  } else if ((g.st !== 'walk' && g.st !== 'glide' && g.st !== 'queue') || g.st === 'queue' || (g.then && g.then.k === 'queue')) return false; // lines, seats and lessons place guests away from where they stand
+  return !onScreen(x, y ?? heightAt(x, z), z, r);
+}
 function drawPeople() {
   figScale = clamp(cam.viewH / 55, 1, 1.4);
   const showFigs = cam.viewH <= FIG_LOD;
-  if (showFigs) { camera.updateMatrixWorld(); figViewM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); figView.setFromProjectionMatrix(figViewM); }
+  if (showFigs) seeView();
+  decksNow = world.lifts.filter((L) => L.decks);
   let n = 0, nb = 0;
   boardN = 0;
   oldLessons.clear();
@@ -18956,9 +19072,10 @@ function drawPeople() {
     if (g.st === 'incar' || g.gone) continue;
     if (g.st === 'lesson') noteLesson(g);
     if (!showFigs || n >= MAX_G || (g.st === 'inside' && g.deck < 0 && g.svc !== 'skate') || g.st === 'room' || g.st === 'xride' || g.st === 'xbus') { g.px = null; continue; }
+    if (!figAll && wellOff(g)) { g.px = null; continue; }
     const p = guestPos(g);
     g.px = p.x; g.py = p.y; g.pz = p.z;
-    figBall.center.set(p.x, p.y, p.z); if (!figAll && !figView.intersectsSphere(figBall)) continue; // off the screen: not drawn
+    if (!figAll && !onScreen(p.x, p.y, p.z, 2.5)) continue; // off the screen: not drawn
     writeFig(n++, p.x, p.y, p.z, p.yaw, p.sy, g, p.pitch || 0, p.lean || 0);
     const bp = g.bike && nb < 1500 ? bikeAt(g, p) : null; // a rider's mountain bike: under them, beside them, or on the chair
     if (bp) {
@@ -18971,6 +19088,7 @@ function drawPeople() {
   if (showFigs && state.phase === 'open') n = drawStaff(n);
   // event figures; with figures hidden, only the torch glows still show
   if (state.phase === 'open') { const m = drawStands(drawSlope(drawPond(drawRace(drawTorches(showFigs ? n : MAX_G))))); if (showFigs) n = m; } else torchGlow.geometry.setDrawRange(0, 0);
+  decksNow = null;
   updateGlowSticks();
   drawBuses();
   drawRacks(showFigs);
@@ -18981,37 +19099,40 @@ function drawPeople() {
   }
   boardMesh.count = boardN;
   if (boardN) { boardMesh.instanceMatrix.updateRange.count = boardN * 16; boardMesh.instanceMatrix.needsUpdate = true; boardMesh.instanceColor.updateRange.count = boardN * 3; boardMesh.instanceColor.needsUpdate = true; }
-  let c = 0;
+  // A parked car stays put until the lots or the ground change: it's written once, and nothing is sent while none move.
+  let c = 0, sent = false; const M0 = carMeshes.body;
+  if (carDrawn.stalls !== stalls || carDrawn.n !== stalls.length || carDrawn.net !== netRev || carDrawn.ground !== terrainRev) Object.assign(carDrawn, { stalls, n: stalls.length, net: netRev, ground: terrainRev, who: [], stall: [] });
+  const put = (who, stall, x, y, z, yaw, col) => {
+    carDrawn.who[c] = who; carDrawn.stall[c] = stall; sent = true;
+    _e.set(0, yaw, 0); _q.setFromEuler(_e); _s.set(1, 1, 1); _v.set(x, y, z);
+    _m.compose(_v, _q, _s);
+    _m.toArray(M0.instanceMatrix.array, c * 16); _m.toArray(carMeshes.cabin.instanceMatrix.array, c * 16);
+    putRGB(M0, c, col);
+  };
   for (const car of cars) {
     if (c >= MAX_CARS) break;
-    let x, z, yaw, y = null;
-    if (car.st === 'parked') { const s = stalls[car.stall]; x = s.x; z = s.z; yaw = s.heading; if (s.y != null) y = s.y; }
-    else {
-      let d = car.pd, i = 0;
-      while (i < car.path.length - 2) { const sl = Math.hypot(car.path[i + 1].x - car.path[i].x, car.path[i + 1].z - car.path[i].z); if (d <= sl) break; d -= sl; i++; }
-      const a = car.path[i], b = car.path[i + 1], sl = Math.hypot(b.x - a.x, b.z - a.z) || 1, t = Math.min(1, d / sl);
-      x = lerp(a.x, b.x, t); z = lerp(a.z, b.z, t); yaw = Math.atan2(b.x - a.x, b.z - a.z);
-      if (a.y != null || b.y != null) y = lerp(a.y ?? roadY(a.x, a.z) + 0.1, b.y ?? roadY(b.x, b.z) + 0.1, t); // up a garage's ramps
-    }
-    _e.set(0, yaw, 0); _q.setFromEuler(_e); _s.set(1, 1, 1); _v.set(x, y ?? roadY(x, z) + 0.1, z);
-    _m.compose(_v, _q, _s);
-    _m.toArray(carMeshes.body.instanceMatrix.array, c * 16);
-    _m.toArray(carMeshes.cabin.instanceMatrix.array, c * 16);
-    carMeshes.body.instanceColor.setXYZ(c, ...hexRGB(car.color));
-    c++;
-    if (car.st === 'parked') for (const e of car.extra || []) {
-      if (c >= MAX_CARS) break;
-      const s = stalls[e.i];
-      _e.set(0, s.heading, 0); _q.setFromEuler(_e); _v.set(s.x, s.y ?? heightAt(s.x, s.z) + 0.1, s.z);
-      _m.compose(_v, _q, _s);
-      _m.toArray(carMeshes.body.instanceMatrix.array, c * 16);
-      _m.toArray(carMeshes.cabin.instanceMatrix.array, c * 16);
-      carMeshes.body.instanceColor.setXYZ(c, ...hexRGB(e.color));
+    if (car.st === 'parked') {
+      if (carDrawn.who[c] !== car || carDrawn.stall[c] !== car.stall) { const s = stalls[car.stall]; put(car, car.stall, s.x, s.y ?? roadY(s.x, s.z) + 0.1, s.z, s.heading, car.color); }
       c++;
+      if (car.extra) for (const e of car.extra) {
+        if (c >= MAX_CARS) break;
+        if (carDrawn.who[c] !== e || carDrawn.stall[c] !== e.i) { const s = stalls[e.i]; put(e, e.i, s.x, s.y ?? heightAt(s.x, s.z) + 0.1, s.z, s.heading, e.color); }
+        c++;
+      }
+      continue;
     }
+    let d = car.pd, i = 0, y = null;
+    while (i < car.path.length - 2) { const sl = Math.hypot(car.path[i + 1].x - car.path[i].x, car.path[i + 1].z - car.path[i].z); if (d <= sl) break; d -= sl; i++; }
+    const a = car.path[i], b = car.path[i + 1], sl = Math.hypot(b.x - a.x, b.z - a.z) || 1, t = Math.min(1, d / sl);
+    const x = lerp(a.x, b.x, t), z = lerp(a.z, b.z, t);
+    if (a.y != null || b.y != null) y = lerp(a.y ?? roadY(a.x, a.z) + 0.1, b.y ?? roadY(b.x, b.z) + 0.1, t); // up a garage's ramps
+    put(null, -1, x, y ?? roadY(x, z) + 0.1, z, Math.atan2(b.x - a.x, b.z - a.z), car.color);
+    c++;
   }
-  for (const k of ['body', 'cabin']) { const M = carMeshes[k]; M.count = c; if (!c) continue; M.instanceMatrix.updateRange.count = c * 16; M.instanceMatrix.needsUpdate = true; M.instanceColor.updateRange.count = c * 3; M.instanceColor.needsUpdate = true; } // the cars in use only
+  if (M0.count !== c) sent = true;
+  if (sent) for (const k of ['body', 'cabin']) { const M = carMeshes[k]; M.count = c; if (!c) continue; M.instanceMatrix.updateRange.count = c * 16; M.instanceMatrix.needsUpdate = true; M.instanceColor.updateRange.count = c * 3; M.instanceColor.needsUpdate = true; } // the cars in use only
 }
+const carDrawn = { stalls: null, n: 0, net: 0, ground: 0, who: [], stall: [] }; // which parked car is in each place of the drawing, and its space
 function pickGuest(x, y) {
   let best = null, bd = isCoarse ? 22 : 14;
   for (const g of guests) {
@@ -19809,10 +19930,39 @@ if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => {
 });
 
 // Box with texture coordinates in world units, so textures keep their scale on any size.
+// Stretched from one unit box: a big resort's buildings are made of tens of thousands of them.
+const BX1 = new THREE.BoxGeometry(1, 1, 1);
 function bx(w, h, d) {
-  const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv;
-  const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
-  for (let f = 0; f < 6; f++) for (let v = 0; v < 4; v++) { const i = f * 4 + v; uv.setXY(i, uv.getX(i) * dims[f][0], uv.getY(i) * dims[f][1]); }
+  const g = new THREE.BufferGeometry(), A = BX1.attributes, p = A.position.array.slice(), uv = A.uv.array.slice();
+  for (let i = 0; i < 24; i++) {
+    p[i * 3] *= w; p[i * 3 + 1] *= h; p[i * 3 + 2] *= d;
+    uv[i * 2] *= i < 8 ? d : w; uv[i * 2 + 1] *= i >= 8 && i < 16 ? d : h;
+  }
+  g.setIndex(new THREE.BufferAttribute(BX1.index.array.slice(), 1));
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(A.normal.array.slice(), 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+// A shape moved into place, corner by corner with nothing shared: what clone, applyMatrix4 and toNonIndexed gave in
+// three passes (a third of the wait to open a big resort), in one.
+const _placeN = new THREE.Matrix3();
+function placedGeo(geo, M) {
+  const A = geo.attributes, ix = geo.index && geo.index.array, P = A.position.array, N = A.normal && A.normal.array, U = A.uv && A.uv.array, n = ix ? ix.length : A.position.count;
+  const e = M.elements, k = _placeN.getNormalMatrix(M).elements, pos = new Float32Array(n * 3), nor = N && new Float32Array(n * 3), uv = U && new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    const v = ix ? ix[i] : i, a = v * 3, o = i * 3, x = P[a], y = P[a + 1], z = P[a + 2];
+    pos[o] = e[0] * x + e[4] * y + e[8] * z + e[12]; pos[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; pos[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+    if (N) {
+      const p = N[a], q = N[a + 1], r = N[a + 2], nx = k[0] * p + k[3] * q + k[6] * r, ny = k[1] * p + k[4] * q + k[7] * r, nz = k[2] * p + k[5] * q + k[8] * r, l = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+      nor[o] = nx * l; nor[o + 1] = ny * l; nor[o + 2] = nz * l;
+    }
+    if (U) { uv[i * 2] = U[v * 2]; uv[i * 2 + 1] = U[v * 2 + 1]; }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  if (N) g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  if (U) g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   return g;
 }
 const _kv = new THREE.Vector3(), _kq = new THREE.Quaternion(), _ke = new THREE.Euler(), _ks = new THREE.Vector3(1, 1, 1);
@@ -19823,7 +19973,7 @@ class Kit {
   pop() { this.stack.pop(); }
   add(geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
     const m = new THREE.Matrix4().compose(_kv.set(x, y, z), _kq.setFromEuler(_ke.set(rx, ry, rz)), _ks);
-    this.parts.push([geo.clone().applyMatrix4(this.top().clone().multiply(m)), mat]);
+    this.parts.push([placedGeo(geo, m.premultiply(this.top())), mat]);
   }
   seat(x, y, z, yaw) {
     const m = this.top(), p = new THREE.Vector3(x, y, z).applyMatrix4(m), e = m.elements;
@@ -21023,7 +21173,7 @@ function modelDome() {
   k.add(bx(0.5, 0.012, 0.18), accentMat(0x4a5566), 0, 0.006, z1 + 0.12); // a mat at the door
   // a picnic table inside, with its seats, and a lantern on it
   const t = modelPicnic(), m = k.top();
-  for (const [g, mat] of t.parts) k.parts.push([g.clone().applyMatrix4(m), mat]);
+  for (const [g, mat] of t.parts) k.parts.push([placedGeo(g, m), mat]);
   for (const st of t.seats) k.seat(st.x, st.y, st.z, st.yaw);
   k.add(bx(0.06, 0.08, 0.06), BM.glow, 0.1, 0.26, 0);
   for (const ring of [r1, r2]) ring.forEach((p, j) => { // fairy lights along the frame
@@ -23149,13 +23299,13 @@ const BLD_TILE = 512; // the whole map: buildings are few triangles, so fewer dr
 const BLD_BATCH = new THREE.Group();
 scene.add(BLD_BATCH);
 let bldBatchSig = 0;
-const bldBatchable = (o) => o.isMesh && !o.isInstancedMesh && o.renderOrder === 0 && !o.material.transparent && !o.geometry.index &&
+const bldBatchable = (o) => o.isMesh && !o.isInstancedMesh && o.renderOrder === 0 && !(o.material.transparent && o.material.depthWrite) && !o.geometry.index && // glass and the like doesn't hide what's behind it, so it can be joined too
   Object.keys(o.geometry.attributes).length === 3 && o.geometry.attributes.normal && o.geometry.attributes.uv && o.geometry.attributes.position;
 function bldBatchTick(force) {
   let h = bldGroup.children.length + 1;
   for (const g of bldGroup.children) {
     h = (Math.imul(h, 31) + g.id * 7 + (g.visible ? 1 : 2) + Math.round(g.position.x * 64) + Math.round(g.position.z * 32) + Math.round(g.rotation.y * 4096)) | 0;
-    g.traverse((o) => { if (o.isMesh) h = (Math.imul(h, 31) + o.material.id * 13 + o.geometry.id * 3 + o.renderOrder * 5 + (o.castShadow ? 1 : 2) + (o.visible ? 4 : 8)) | 0; });
+    h = partsHash(g, h);
   }
   if (h === bldBatchSig && !force) return;
   bldBatchSig = h;
@@ -23213,6 +23363,7 @@ function bldBatchTick(force) {
     BLD_BATCH.add(m);
   }
   glowBatchColors();
+  bldAlone = bldGroup.children.filter(drawsAlone);
   if (renderer) renderer.shadowMap.needsUpdate = true;
 }
 const GLOW_BATCH = new THREE.MeshBasicMaterial({ vertexColors: true });
@@ -25811,7 +25962,7 @@ function groomRoutes() {
   if (groomRt.key === key) return groomRt;
   const nodes = [], adj = [], tn = [], add = (x, z, hw = 0) => { nodes.push({ x, z, hw }); adj.push([]); return nodes.length - 1; };
   const linked = new Set(), link = (a, b) => {
-    if (a === b) return; const k = a < b ? a + ',' + b : b + ',' + a; if (linked.has(k)) return; linked.add(k);
+    if (a === b) return; const k = a < b ? a * 65536 + b : b * 65536 + a; if (linked.has(k)) return; linked.add(k); // a number: as text, a base full of lifts took most of a 0.2 s hitch
     const d = Math.hypot(nodes[a].x - nodes[b].x, nodes[a].z - nodes[b].z); adj[a].push(b, d); adj[b].push(a, d);
   };
   const places = new Map(), put = (k, n) => { if (!k) return; if (!places.has(k)) places.set(k, new Set()); places.get(k).add(n); };
@@ -26092,9 +26243,29 @@ function catMesh() {
     for (const p of k.parts) p[1] = p[1] === BM.glow ? CAT_GLOW : p[1] === amber ? CAT_BEACON : p[1];
     catTemplate = k.build();
   }
-  const g = catTemplate.clone(); g.rotation.order = 'YXZ';
+  const g = new THREE.Group(); g.rotation.order = 'YXZ'; // its body is drawn with everyone else's (drawCats)
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.5), CAT_POOL); pool.rotation.x = -Math.PI / 2 + 0.12; pool.position.set(0, 0.32, 1.2); pool.renderOrder = 3; pool.name = 'pool'; // tipped up a little, to clear a slope ahead
   g.add(pool); return g;
+}
+// Every groomer's body in one go, a mesh for each material: drawn one by one, a big fleet was over 100 draws.
+let catInst = null;
+function drawCats() {
+  const cats = catGroup.children, n = cats.length;
+  if (!n) { if (catInst) for (const m of catInst) m.count = 0; return; }
+  if (!catInst || catInst[0].instanceMatrix.count < n) {
+    const old = catInst;
+    catInst = catTemplate.children.map((o, k) => {
+      let mat = old ? old[k].material : o.material;
+      if (!old && mat !== CAT_GLOW && mat !== CAT_BEACON) { mat = mat.clone(); delete mat.userData.mmLit; if (mat.isMeshLambertMaterial) nightLit(mat, true); } // its own copy: one material drawn both ways is set up again each time
+      const m = new THREE.InstancedMesh(o.geometry, mat, n + 8);
+      m.castShadow = o.castShadow; m.receiveShadow = o.receiveShadow; m.frustumCulled = false; scene.add(m); return m;
+    });
+    if (old) for (const m of old) { scene.remove(m); m.dispose(); }
+  }
+  const A = catInst[0].instanceMatrix.array; let k = 0, moved = catInst[0].count;
+  for (const c of cats) { if (!c.visible) continue; c.updateMatrix(); const e = c.matrix.elements; for (let i = 0; i < 16; i++) { const f = Math.fround(e[i]); if (A[k * 16 + i] !== f) { A[k * 16 + i] = f; moved = -1; } } k++; }
+  if (moved === k) return;
+  for (const m of catInst) { m.count = k; if (m !== catInst[0]) m.instanceMatrix.array.set(A); m.instanceMatrix.needsUpdate = true; }
 }
 // The route a job drives before its work starts (or the whole of a trip home).
 function jobRoute(job) {
@@ -26194,6 +26365,7 @@ function drawGroomers() {
     m.position.set(at.x, y + 0.14, at.z);
     m.rotation.set(-Math.atan2(ahead - y, 0.5) * 0.8, Math.atan2(ux, uz), 0);
   });
+  drawCats();
   CAT_BEACON.color.setHex(moving && (clock * 2.5) % 1 < 0.5 ? 0xffb52e : 0x8a5a1a);
   CAT_GLOW.color.setHex(WIN_DAY).lerp(_winB.setHex(0xfff2c4), duskK);
   CAT_POOL.opacity = 0.55 * duskK;
@@ -26538,14 +26710,14 @@ const classIn = (c) => c.st !== 'meet' && c.st !== 'warm' && c.st !== 'yard'; //
 
 /* Where each level laps from a school: a lift and the runs back down to it. A run is a list of [trail id, from sample]:
    a trail from the lift's top, then any trails it runs into, ending at the lift or the base beside it. */
-let routeMemo = new Map(), routeSig = '', routeAt = -1;
+let routeMemo = new Map(), tourMemo = new Map(), routeSig = '', routeAt = -1;
 // A lift classes can use: one loading now, or overnight one that's open, so the school's card shows tomorrow's routes while you build.
 const classLift = (L) => (state.phase === 'open' ? canLoad(L) : L.open);
 function classRoute(B, lv) {
   if (routeAt !== state.time || state.phase !== 'open') { // overnight the clock stands still while you build
     routeAt = state.time;
     const sig = `${areaSig}|${state.phase}|${netGen}|${world.lifts.map((L) => `${L.id}${classLift(L) ? 'o' : ''}`).join(',')}|${world.trails.map((t) => (runnable(t) ? trailSign(t) : 'x')).join('')}|${world.buildings.length}`;
-    if (sig !== routeSig) { routeSig = sig; routeMemo.clear(); }
+    if (sig !== routeSig) { routeSig = sig; routeMemo.clear(); tourMemo.clear(); }
   }
   const key = `${B.id}:${B.x},${B.z}:${lv}`;
   if (!routeMemo.has(key)) routeMemo.set(key, findRoute(B, lv));
@@ -26567,7 +26739,7 @@ function classRuns(L) {
 }
 // A class's first lap, with the walk from the school and back: the lift, the runs (an average), the stop at the bottom.
 function lapMinutes(B, L, P, runs, back) {
-  const ski = runs.map((r) => runPts(r, L).len).reduce((a, b) => a + b, 0) / runs.length;
+  const ski = runs.map((r) => runLen(r, L)).reduce((a, b) => a + b, 0) / runs.length;
   return liftRideMinutes(L) + ski / P.ski + P.stop + 3 + back / runs.length / CLASS_WALK + distXZ(B.door, L.a) / CLASS_WALK * 2;
 }
 // Why a school has no Level 2 or 3 classes, naming the lift that comes closest.
@@ -26628,7 +26800,7 @@ function tourEdges(cap) {
       for (let k = 0; k < 4 && t.to && t.to.kind === 'trail' && runnable(t.to.obj); k++) { const at = t.joinIdx; t = t.to.obj; segs.push([t.id, at]); top = Math.max(top, trailSign(t)); }
       if (top > cap) continue;
       const end = t.samples[t.samples.length - 1];
-      const ski = runPts(segs, L).len / CLASS_LV[cap + 2].ski + CLASS_LV[cap + 2].stop + liftRideMinutes(L) + 1;
+      const ski = runLen(segs, L) / CLASS_LV[cap + 2].ski + CLASS_LV[cap + 2].stop + liftRideMinutes(L) + 1;
       for (const M of lifts) if ((t.to && t.to.kind === 'lift' && t.to.obj === M) || distXZ(end, M.a) < 25 || (t.to && t.to.kind === 'base' && distXZ(end, M.a) <= CLASS_BASE_WALK)) list.push({ to: M.id, segs, top, min: ski + distXZ(end, M.a) / CLASS_WALK }); // the lift it runs to, or any it ends beside
 
     }
@@ -26637,26 +26809,30 @@ function tourEdges(cap) {
   return out;
 }
 function findTour(B, lv) {
-  const P = CLASS_LV[lv], E = tourEdges(P.sign);
+  const P = CLASS_LV[lv]; let E = tourMemo.get(P.sign);
+  if (!E) tourMemo.set(P.sign, E = tourEdges(P.sign)); // the same for every school
+  // Tries thousands of ways round, in the middle of a day, so nothing is made (lists, sets) until one is the best so far.
   let best = null, tries = 0;
-  const better = (a, b) => !b || a.top - b.top || a.lifts - b.lifts || b.est - a.est;
+  const lids = [], segs = []; // the lap so far: lifts and the run from each
   for (const [id] of E) {
     const L0 = liftById(id), walk = distXZ(B.door, L0.a) / CLASS_WALK * 2;
     if (distXZ(B.door, L0.a) > CLASS_REACH[lv]) continue;
-    const go = (lid, steps, seen, min, top) => {
+    const go = (lid, n, min, top) => {
       if (++tries > 20000) return;
+      lids[n] = lid;
       for (const e of E.get(lid) || []) {
         const m = min + e.min, t = Math.max(top, e.top);
         if (m + walk > 100) continue;
-        const next = [...steps, [lid, e.segs]];
+        segs[n] = e.segs;
         if (e.to === id) {
-          const cand = { lid: id, tour: next, est: m + walk, top: t, lifts: next.length, home: (E.get(id) || []).filter((o) => o.to === id).sort((p, q) => q.top - p.top)[0] };
-          if (t >= P.min && (!best || better(cand, best) > 0)) best = cand;
-        } else if (!seen.has(e.to) && next.length < 4) go(e.to, next, new Set([...seen, e.to]), m, t);
+          const est = m + walk; // the hardest runs, then the most lifts, then the quickest
+          if (t >= P.min && (!best || (t - best.top || n + 1 - best.lifts || best.est - est) > 0)) best = { lid: id, tour: segs.slice(0, n + 1).map((r, i) => [lids[i], r]), est, top: t, lifts: n + 1 };
+        } else if (n < 3 && lids[0] !== e.to && (n < 1 || lids[1] !== e.to) && (n < 2 || lids[2] !== e.to)) go(e.to, n + 1, m, t);
       }
     };
-    go(id, [], new Set([id]), 0, 0);
+    go(id, 0, 0, 0);
   }
+  if (best) best.home = (E.get(best.lid) || []).filter((o) => o.to === best.lid).sort((p, q) => q.top - p.top)[0];
   return best && { lid: best.lid, runs: [best.tour[0][1]], tour: best.tour, est: best.est, top: best.top, home: best.home && [best.home.segs, best.home.min] };
 }
 // The line a class skis down: from the gathering spot at the top, along the run, every other sample.
@@ -26668,6 +26844,16 @@ function runPts(run, L, from) {
     for (let i = at; i <= n; i = i < n && i + 2 > n ? n : i + 2) pts.push({ x: T.samples[i].x, z: T.samples[i].z });
   }
   return mkLeg(pts);
+}
+// How long that line is, without making it: routes weigh hundreds of them.
+function runLen(run, L) {
+  let len = 0, x = L.b.x, z = L.b.z;
+  for (const [id, at] of run) {
+    const T = trailById(id); if (!T) continue;
+    const n = T.samples.length - 1;
+    for (let i = at; i <= n; i = i < n && i + 2 > n ? n : i + 2) { const p = T.samples[i]; len += Math.hypot(p.x - x, p.z - z); x = p.x; z = p.z; }
+  }
+  return len;
 }
 function mkLeg(pts) {
   const cum = [0];
@@ -27644,7 +27830,7 @@ function addPond(P) {
   P.waterMesh.receiveShadow = true; P.waterMesh.renderOrder = 2; P.waterKeys = [...at.keys()];
   g.add(P.waterMesh);
   // The pumphouse on the bank, and its intake pipe running into the water.
-  const ph = new THREE.Mesh(PUMP_GEO, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const ph = new THREE.Mesh(PUMP_GEO, PUMP_MAT);
   ph.position.set(P.pump.x, heightAt(P.pump.x, P.pump.z) - 0.05, P.pump.z); ph.rotation.y = P.pump.rot; ph.castShadow = true; ph.receiveShadow = true;
   g.add(ph); P.ph = ph; dressPump(P);
   let tgt = null, td = Infinity;
@@ -37765,6 +37951,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.90.0', date: 'Dec 24, 2026', title: 'Smoother big resorts', sum: 'Big resorts run more smoothly and open faster, most of all when you zoom out. Nothing looks or plays differently, and there is nothing to turn on.', items: [
+    'The game does much less work to draw a big resort. Zoomed out, the biggest ones we tried need less than half the drawing they did.',
+    'Zoomed in, the game skips the guests and chairs that are off your screen, and parked cars and trail features take less work.',
+    'Big resorts open about a quarter to a third faster.',
+    'Fewer small freezes during the day on resorts with ski schools or a groomer garage.',
+    'Chairs no longer show from far away on a lift you just built or loaded while zoomed out. They appear as you zoom in, like on every other lift.',
+  ] },
   { v: '4.89.0', date: 'Dec 24, 2026', title: 'Wind notices, and lines guests follow', sum: 'When wind stops your lifts, a notice stays under the time bar until they run again. Guests now walk in under the sign of a lift line and follow its lanes.', items: [
     'When wind stops a lift, a notice under the time bar names it and gives the wind speed. It stays until the wind drops or you close it. Tap it to open the lift.',
     'Every lift’s card shows the wind speed that stops it, and says so when it’s on wind hold.',
@@ -39896,9 +40089,9 @@ function captureSceneCanvas(shot, width, height) {
   const transient = [brushMesh, draftGroup, band, ...treeMeshes.map((m) => m.userData.view)].filter(Boolean).map(obj => [obj, obj.visible]);
   try {
     for (const [obj] of transient) obj.visible = false;
-    figAll = true; drawPeople(); // guests out of the player's view are left out of it, but belong in the photo
+    figAll = true; updateChairs(); drawPeople(); // guests out of the player's view are left out of it, but belong in the photo
     if (SHF.half < SHADOW_MAX) fitShadow(true); // and so do shadows: the whole mountain's
-    renderer.setRenderTarget(target); renderer.render(scene, shot);
+    renderer.setRenderTarget(target); drawScene(shot);
     const pixels = new Uint8Array(width * height * 4);
     renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
     const cv = document.createElement('canvas'); cv.width = width; cv.height = height;
@@ -39909,7 +40102,7 @@ function captureSceneCanvas(shot, width, height) {
   } finally {
     renderer.setRenderTarget(previous); target.dispose();
     for (const [obj, visible] of transient) obj.visible = visible;
-    if (figAll) { figAll = false; drawPeople(); }
+    if (figAll) { figAll = false; updateChairs(); drawPeople(); }
     fitShadow();
   }
 }
@@ -41533,10 +41726,10 @@ function frame(now) {
   if (EDITOR) edTick(dt);
   updateLotMarks(); updateRoadMarks();
   updateHandles();
-  treeLod(); bldBatchTick(); liftBatchTick(); parkBatchTick();
+  treeLod(); batchesTick();
   if (perfLast) perfWatch(now - perfLast, performance.now() - fs);
   perfLast = gap > 10 ? 0 : now; // a slowed picture isn't a slow computer
-  if (!NO_RENDER && !glLost) renderer.render(scene, camera); // nothing to draw on while the graphics are reset
+  if (!NO_RENDER && !glLost) drawScene(camera); // nothing to draw on while the graphics are reset
   requestAnimationFrame(frame);
 }
 
