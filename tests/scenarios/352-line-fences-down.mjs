@@ -13,6 +13,8 @@ export default async function ({ browser, url }) {
   await g.ev(`(() => { const w = todayWx(); w.wind = w.windPm = 5; setWindHolds(5); openDay(); state.speed = 0; while (state.time < 600) simStep(1.5); })()`);
   eq(await g.ev(up), true, 'up while it runs');
   await g.ev(`setWindHolds(90)`); eq(await g.ev(up), true, 'and in a wind hold'); await g.ev(`setWindHolds(5)`);
+  // drawn on its own: a part in the lifts' shared batch would stay on screen when the fence is hidden
+  eq(await g.ev(`(() => { liftBatchTick(true); const out = []; world.lifts[0].lineG.traverse((o) => { if (o.isMesh) out.push(o.layers.mask); }); return out.length > 1 && out.every((m) => m === 1); })()`), true, 'posts and all');
   // by hand
   await g.ev(`setLiftNow(world.lifts[0], 'off'), select({ kind: 'lift', obj: world.lifts[0] })`); eq(await g.ev(up), false, 'down when switched off, even with its card open');
   await g.ev(`setLiftNow(world.lifts[0], 'full')`); await g.ev(`world.lifts[0].open`); eq(await g.ev(up), true, 'back up');
