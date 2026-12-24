@@ -7849,6 +7849,7 @@ function updateChairs() {
     if (on) placeChairs(L);
   }
   for (const L of world.lifts) if (L.cabinGlow) tramLights(L);
+  syncFences();
   const k = lookNow ? (lookLit() ? 1 : 0) : state.phase === 'open' && !state.summer ? sstep(EVENING[0] - 25, EVENING[0] + 15, state.time) : nightK() * 0.35; // a few lamps on overnight
   LIFT_GLASS.color.setHex(TRAM_GLASS).lerp(_winB.setHex(WIN_ON), k * 0.9);
   LIFT_SKY.color.setHex(0x6d93b3).lerp(_winB.setHex(0xffdf9e), k * 0.9);
@@ -10242,7 +10243,21 @@ function dressLine(L) {
   if (!line || line.fence === 'none') return;
   L.lineG = lineVisual(L, line, L.pen);
   L.lineG.traverse((o) => { if (o.isMesh) { o.castShadow = o.material.map == null; o.receiveShadow = true; } });
-  L.group.add(mergeStatic(L.lineG));
+  L.group.add(L.lineG = mergeStatic(L.lineG));
+}
+// The fence comes down while its lift is closed (James Rothman, forum thread 52): once the last of its line has boarded,
+// and overnight. It stays up in a wind hold, which may lift by noon. Overnight, a picked lift shows its fence, and so do
+// the line tool, photos and visits. Looks only.
+function lineUp(L) {
+  const day = state.phase === 'open';
+  if (state.tool === 'liftline' || (!day && (figAll || lookNow || (selected && selected.obj === L)))) return true;
+  if (!L.open || L.planOff || liftPlanMode(L) === 'off') return false;
+  if (!day) return !!visiting;
+  if (L.lineG.visible && (L.queue.length || L.incoming)) return true; // still clearing; once down it stays down for a straggler
+  return state.time < closeTime() ? !hrsShut(L) : nightNow() && liftLit(L);
+}
+function syncFences() {
+  for (const L of world.lifts) if (L.lineG) { const up = lineUp(L); if (up !== L.lineG.visible) { L.lineG.visible = up; renderer.shadowMap.needsUpdate = true; } }
 }
 function lineInfo(L, line) {
   const P = penOf(L, line), pts = [], treeSet = new Set(), out = [];
@@ -10327,7 +10342,7 @@ function lineToolSheet() {
     ${label('Barrier')}<div class="seg" style="margin-bottom:8px" role="group" aria-label="Barrier">${Object.entries(LINE_FENCES).map(([k, v]) => press('lineFence', k, line.fence === k, v)).join('')}</div>
     ${line.fence === 'none' ? '' : `${label('Barrier color')}<div class="lift-colors" role="group" aria-label="Barrier color">${LIFT_COLORS.map((c, i) => `<button data-action="lineCol" data-v="${c}" aria-pressed="${line.col === c}" aria-label="${LIFT_COLOR_NAMES[i]}" title="${LIFT_COLOR_NAMES[i]}"><span style="background:${hexOf(c)}"></span></button>`).join('')}</div>`}
     ${info.treeSet.size && overnightOk() ? `<div class="costs"><span>Clearing ${info.treeSet.size} tree${info.treeSet.size === 1 ? '' : 's'}</span><span>${money(info.cost)}</span></div>` : ''}
-    ${small ? '' : '<p class="help">Just for looks: the wait is the same. A very long line carries on past the end.</p>'}
+    ${small ? '' : '<p class="help">Just for looks: the wait is the same. A very long line carries on past the end. The barrier comes down while the lift is closed.</p>'}
     <button class="btn wide" data-action="lineSave" ${info.problems.length || short ? 'disabled' : ''}>${short ? `Need ${money(info.cost - state.cash)} more` : info.cost ? `Set up · ${money(info.cost)}` : 'Set up · free'}</button>
     ${L.line ? '<button class="link" data-action="lineReset">Go back to a plain line</button>' : ''}
     ${small ? '' : '<button class="link" data-action="exitTool">Not now</button>'}`;
@@ -31599,7 +31614,7 @@ function liftDemo() {
   state.day = 40; Object.assign(todayWx(), { hi: 12, lo: 1 }); refreshSnowState(todayWx()); styleSnowVisuals();
   state.cash = 5e7;
   const E = world.lifts[0], keep = state.landMode;
-  E.type = 'eight'; E.bubble = true; E.name = 'Summit Express 8'; rebuildLift(E); computeNetwork();
+  E.type = 'eight'; E.bubble = true; E.name = 'Summit Express 8'; E.line = { ...lineDefault(E), shape: 'lanes', fence: 'mesh' }; rebuildLift(E); computeNetwork();
   state.landMode = 'area'; state.brushR = 3.6;
   for (const x0 of [-6, -10, -14, 0]) {
     clearAreaDraft();
@@ -31638,6 +31653,7 @@ function liftDemo() {
   const draw = () => { el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Lifts preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px">${folded ? 'Show' : 'Hide'}</button></div>` + (folded ? '' : `<div class="tabs" style="margin-top:8px">${chairs.map((k) => `<button data-d="${k}" aria-pressed="${E.type === k}">${{ gondola: 'Gondola', tbar: 'T-bar', quad: 'Quad', hsq: 'Express quad', six: 'Six-pack', eight: 'Eight-pack' }[k]}</button>`).join('')}</div>
     <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="line">Place the line</button><button class="btn secondary" data-d="end">${top ? 'Bottom' : 'Top'} station</button><button class="btn secondary" data-d="board">Find a snowboarder</button></div>
     <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="bubble" ${canBubble(E.type) ? '' : 'disabled'}>Bubbles ${E.bubble ? 'off' : 'on'}</button><button class="btn secondary" data-d="wind">${E.windHold ? 'Calm' : 'Windy'}</button><button class="btn secondary" data-d="again">Start again</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="shut">${hrsShut(E) ? 'Open the lift again' : 'Closing time for this lift'}</button></div>
     <p class="help" style="margin:6px 0 0">Build your own from Lifts: there’s $30M to spend. Nothing here is saved.</p>`); };
   draw();
   el.onclick = (e) => {
@@ -31648,6 +31664,7 @@ function liftDemo() {
     else if (d === 'bubble') { // riders keep their seats while the chairs change
       const { riders, queue, phase } = E; E.bubble = !E.bubble || undefined; rebuildLift(E); Object.assign(E, { riders, queue, phase }); computeNetwork(); draw(); renderSheet();
     } else if (d === 'wind') { const w = todayWx(); w.wind = w.windPm = E.windHold ? 8 : 70; setWindHolds(w.wind); draw(); refreshTimebar(true); renderSheet();
+    } else if (d === 'shut') { hrsMap = hrsShut(E) ? null : { [E.id]: [0, state.time] }; labelsDirty = true; top = false; draw(); show(E.type); // its line boards, then the fence comes down
     } else if (d === 'line') { top = false; folded = isPhone(); el.style.bottom = isPhone() ? 'auto' : ''; if (isPhone()) el.style.top = '150px'; draw(); show(E.type); openLineTool(E);
     } else if (d === 'end') { top = !top; draw(); show(E.type); }
     else if (d === 'board') { const r = guests.filter((g) => !g.gone && g.st === 'ski' && onBoard(g)); if (!r.length) return toast('No snowboarders on the trails just now. Try again in a moment.'); const g = r[Math.floor(Math.random() * r.length)]; if (isPhone()) select(null); else select({ kind: 'guest', obj: g }); startFollow(g); cam.viewH = 9; cam.viewGoal = null; updateCamera(); }
@@ -38166,6 +38183,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.91.1', date: 'Dec 24, 2026', title: 'Lift lines come down at closing', small: true, items: [
+    'When a lift closes, the rope or fence around its line comes down, along with the posts and banner. It goes back up when the lift opens. Thanks to James Rothman on the forum.',
+    'That covers opening hours, lifts you switch off, and the end of the day. Guests already in line board first, and lifts running for night skiing keep theirs up.',
+    'A wind hold leaves it up, since the lift may start again by noon. Overnight, select a lift to see its fence.',
+    'This only changes how lifts look. Waits and prices are the same.',
+  ] },
   { v: '4.91.0', date: 'Dec 24, 2026', title: 'Opening hours for lifts and trails', sum: 'Open a lift or trail later, or close it earlier than the rest of the resort. Set it under Opening hours on its card, or for every lift in Operations. Guests always get home.', items: [
     'Lifts, trails, glades and bowls can have their own opening hours, in half hours. Set them for weekdays, weekends and the quiet season, on the card or in Operations. Without any, nothing changes. Thanks to Dowager and James Rothman on the forum.',
     'Nobody gets stuck. At closing, a lift clears its line, then runs again only for guests who need it to get out or home. Guests with no other way down can still ski a closed trail.',
