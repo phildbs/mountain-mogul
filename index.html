@@ -7362,17 +7362,63 @@ function shellGeo(w, z0, z1, r, n, rings) {
 }
 // How a chairlift's station sits on its line. An express lift's is long, with room for chairs to let go of the cable, and
 // its front stops short on a steep line, so the cable leaves by the front and not through the roof. `rise`: how much
-// the cable climbs in the first unit out; `room`: how far off the first tower is. `ahead`: how far behind the line's end the big wheel turns.
+// the cable climbs in the first unit out, after running level for `flat`; `room`: how far off the first tower is. `ahead`: how far behind the line's end the big wheel turns.
 const EXPRESS_LEN = { hsq: 3.5, six: 3.9, eight: 4.25 };
-function stationSize(type, rise = 0, room = 9) {
+function stationSize(type, rise = 0, room = 9, flat = 0) {
   const off = liftOff(type), gon = GON_LEN[type], len = EXPRESS_LEN[type] || gon;
   if (dragLift(type)) return { off, ahead: DRAG_AHEAD };
   if (!len) return { off, ahead: 0.35 };
-  const front = clamp((gon ? 0.55 : 0.4) / Math.max(rise, 0.01), 0.4, Math.max(0.4, Math.min(len * 0.5, room - 0.35))), back = Math.min(len - front, 2.1);
+  const front = clamp(flat + (gon ? 0.55 : 0.4) / Math.max(rise, 0.01), 0.4, Math.max(0.4, Math.min(len * 0.5, room - 0.35))), back = Math.min(len - front, 2.1);
   return { off, front, back, ahead: Math.max(0.35, back - off - (gon ? 0.42 : 0.24)) };
 }
-const stationFit = (type, lay, top) => stationSize(type, lineRise(lay, top), Math.min(...lay.sup.filter((q) => !q.term).map((q) => (top ? 1 - q.s : q.s) * lay.hlen), 9));
-const lineRise = (lay, top) => { const e = Math.min(0.5, 1.2 / lay.hlen); return top ? (cableAt(lay, 1 - e) - cableAt(lay, 1)) / (e * lay.hlen) : (cableAt(lay, e) - cableAt(lay, 0)) / (e * lay.hlen); };
+const stationFit = (type, lay, top) => { const flat = lay.flat ? lay.flat[+top] : 0, line = lay.line || lay.sup;
+  return stationSize(type, lineRise({ sup: line, hlen: lay.hlen }, top, flat), Math.min(...line.filter((q) => !q.term && !q.bare).map((q) => (top ? 1 - q.s : q.s) * lay.hlen), 9), flat); };
+const lineRise = (lay, top, flat = 0) => { const o = flat / lay.hlen, e = Math.min(0.5, o + 1.2 / lay.hlen), y = (d) => cableAt(lay, top ? 1 - d : d); return (y(e) - y(o)) / ((e - o) * lay.hlen); };
+// The cable as it's drawn (`lay.line`): it runs level through each chairlift and gondola station and turns onto the slope
+// at a breakover tower just outside (forum thread 49: "the line is not coming into the terminal at the correct angle").
+// Where the ground climbs away from a station it runs level only as far as the chairs clear the snow. A picture only:
+// `lay.sup` still sets ride times, tower counts and how lifts cross. `lay.flat`: how far it runs level, bottom and top.
+function bendLine(L, lay) {
+  const { type } = L, { hlen } = lay, gon = GON_LEN[type], len = EXPRESS_LEN[type] || gon;
+  lay.line = lay.sup; lay.flat = [0, 0];
+  if (!seatLift(type) && !gon) return lay;
+  const D = (len ? len / 2 : 1.3) + 0.35, need = (gon ? gonCable(type) - 0.2 : 0.5);
+  if (hlen < 4 * D) return lay;
+  const ground = (s) => heightAt(L.a.x + lay.dx * s, L.a.z + lay.dz * s), over = lineCrossings(L);
+  for (const top of [false, true]) {
+    const old = lay.line, at = (d) => (top ? 1 - d / hlen : d / hlen), out = (p) => (top ? 1 - p.s : p.s) * hlen;
+    const T = cableAt(lay, at(0)), rise = lineRise(lay, top), mid = old.find((p) => p.mid);
+    if (Math.abs(rise) < 0.08 || (mid && out(mid) < 2 * D)) continue;
+    const near = old.filter((p) => !p.term && out(p) < D + 1.6), first = Math.min(...old.filter((p) => out(p) > 0.01).map(out)), tight = first < D + 1.6;
+    const clear = (line) => over.every((c) => { // no closer to a lift it crosses than it was, or than a chair needs
+      const y = cableAt(c.o.lay.line ? { sup: c.o.lay.line } : c.o.lay, c.u), g0 = y - cableAt(lay, c.s), g1 = y - cableAt({ sup: line }, c.s); return g0 * g1 > 0 && Math.abs(g1) >= Math.min(Math.abs(g0), 1.3) - 0.05; });
+    const bend = (d) => [...old, { s: at(d), y: T, bend: true, bare: rise > 0 && (d < D || tight) && (!!len || d < 1.05 || tight) }].sort((p, q) => p.s - q.s);
+    let line = null, flat = 0;
+    if (rise < 0) { // the slope falls away outside: the tower stands up to the station's height
+      flat = near.length ? Math.max(...near.map(out)) : D;
+      line = near.length ? old.map((p) => (near.includes(p) ? { ...p, y: Math.max(p.y, T), bend: true } : p)) : bend(D);
+      if (near.some((p) => p.y > T + 0.05) || !clear(line)) line = null;
+    } else for (let d = tight ? Math.min(len ? len / 2 : 0.7, first - 0.5) : D; // a tower close by: the cable turns inside the station, with no second one crowding it
+       d >= 0.4 && !line; d -= 0.15) {
+      const to = Math.min(...old.filter((p) => out(p) > d).map(out)), l = bend(d); let ok = clear(l);
+      for (let k = 1; k <= 24 && ok; k++) { const s = at(to * k / 24), g = ground(s); ok = cableAt({ sup: l }, s) - g >= Math.min(need, cableAt(lay, s) - g) - 0.02; }
+      if (ok) { line = l; flat = d; }
+    }
+    if (line) { lay.line = line; lay.flat[+top] = flat; }
+  }
+  return lay;
+}
+// Where other lifts' cables cross this one: how far along each (s here, u there).
+function lineCrossings({ a, b }) {
+  const out = [], dx = b.x - a.x, dz = b.z - a.z;
+  for (const o of world.lifts) {
+    if (!o.lay || snowLift(o.type) || (o.a === a && o.b === b)) continue;
+    const ex = o.b.x - o.a.x, ez = o.b.z - o.a.z, den = dx * ez - dz * ex; if (Math.abs(den) < 1e-6) continue;
+    const s = ((o.a.x - a.x) * ez - (o.a.z - a.z) * ex) / den, u = ((o.a.x - a.x) * dz - (o.a.z - a.z) * dx) / den;
+    if (s > 0 && s < 1 && u > 0 && u < 1) out.push({ o, s, u });
+  }
+  return out;
+}
 // An express station's housing over the cable, its floor at the cable's height: white below, a band of windows, and a
 // roof in the lift's colour. Four and six-seaters have a smooth, domed one with a white stripe; the eight-pack's is
 // bigger, with cut corners and a raised glass roof light.
@@ -7595,8 +7641,9 @@ function buildLiftVisual(L, lay, withChairs) {
   const { dx, dz, hlen, heading } = lay;
   const carpet = L.type === 'carpet', tram = L.type === 'tram', rope = L.type === 'rope', big = L.type === 'eight', off = liftOff(L.type);
   const px = -dz / hlen * off, pz = dx / hlen * off;
-  for (const s of lay.sup) {
-    if (s.term || s.belt) continue;
+  bendLine(L, lay);
+  for (const s of lay.line) {
+    if (s.term || s.belt || s.bare) continue;
     const x = L.a.x + dx * s.s, z = L.a.z + dz * s.s, gy = heightAt(x, z);
     if (tram) { tramTower(g, x, gy, z, s.y, heading); continue; }
     const pole = new THREE.Mesh(POLE_GEO, STEEL);
@@ -7607,6 +7654,7 @@ function buildLiftVisual(L, lay, withChairs) {
     const sh1 = new THREE.Mesh(SHEAVE_GEO, STEEL), sh2 = new THREE.Mesh(SHEAVE_GEO, STEEL);
     sh1.position.set(x + px, s.y - 0.03, z + pz); sh2.position.set(x - px, s.y - 0.03, z - pz);
     sh1.rotation.y = sh2.rotation.y = heading;
+    if (s.bend) sh1.scale.z = sh2.scale.z = 1.7; // more wheels where the cable turns
     for (const m of [pole, arm, sh1, sh2]) { m.castShadow = true; g.add(m); }
   }
   if (carpet) g.add(carpetVisual(L, lay));
@@ -7629,8 +7677,7 @@ function buildLiftVisual(L, lay, withChairs) {
   // how far past each end of the line its chairs go before they swing round the wheel (chairPose)
   const turn = !carpet && !rope && !tram ? [false, true].map((top) => stationFit(L.type, lay, top).ahead) : null;
   // Cable loop: up on one side, down on the other. A carpet's belt returns underneath itself.
-  const up = lay.sup.map((s) => new THREE.Vector3(L.a.x + dx * s.s + px, s.y, L.a.z + dz * s.s + pz));
-  const down = lay.sup.map((s) => new THREE.Vector3(L.a.x + dx * s.s - px, s.y - (carpet ? 0.05 : rope ? -ropeBack(lay, s.s) : 0), L.a.z + dz * s.s - pz)).reverse();
+  const side = (sup) => [sup.map((s) => new THREE.Vector3(L.a.x + dx * s.s + px, s.y, L.a.z + dz * s.s + pz)), sup.map((s) => new THREE.Vector3(L.a.x + dx * s.s - px, s.y - (carpet ? 0.05 : rope ? -ropeBack(lay, s.s) : 0), L.a.z + dz * s.s - pz)).reverse()], [up, down] = side(lay.line);
   if (rope) { down.unshift(...wheelArc(L.b, up[up.length - 1].y, lay, off, off, 1)); down.push(...wheelArc(L.a, up[0].y, lay, off, off, -1)); } // the handles go round the wheels with the rope
   if (!carpet) {
     const segs = [], rounds = [];
@@ -7643,9 +7690,15 @@ function buildLiftVisual(L, lay, withChairs) {
   if (withChairs) {
     const cum = (path) => { const c = [0]; for (let i = 1; i < path.length; i++) c.push(c[i - 1] + path[i].distanceTo(path[i - 1])); return c; };
     L.upPath = up; L.downPath = down; L.upCum = cum(up); L.downCum = cum(down);
+    const midCum = ms >= 0 ? (lay.line === lay.sup ? L.upCum : cum(side(lay.sup)[0]))[ms] : 0;
+    if (lay.line !== lay.sup) { // the bends are only drawn: riders are as far along at each point as on the line without them
+      const [u0, d0] = side(lay.sup).map(cum), n = lay.sup.length - 1;
+      const far = (c, s, r) => { const k = clamp(lay.sup.findIndex((p) => p.s >= s), 1, n), t = (s - lay.sup[k - 1].s) / (lay.sup[k].s - lay.sup[k - 1].s); return r ? lerp(c[n - k + 1], c[n - k], t) : lerp(c[k - 1], c[k], t); };
+      L.upCum = lay.line.map((p) => far(u0, p.s)); L.downCum = lay.line.map((p) => far(d0, p.s, true)).reverse();
+    }
     L.upLen = L.upCum[L.upCum.length - 1]; L.total = L.upLen + L.downCum[L.downCum.length - 1];
     L.turn = turn; L.off = off; L.decks = decks;
-    L.midP = ms >= 0 ? L.upCum[ms] : 0; // how far along the cable a chair passes the mid-station
+    L.midP = midCum; // how far along the cable a chair passes the mid-station
     const type = LIFT_TYPES[L.type];
     L.chairCount = type.tram ? 2 : Math.max(2, Math.floor(L.total / type.spacing));
     L.chairs = type.cabin && !type.tram ? new THREE.InstancedMesh(cabinGeo(L.color), new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), L.chairCount) : type.tram ? new THREE.InstancedMesh(tramCabinGeo(L.color), new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), L.chairCount)
@@ -7836,7 +7889,8 @@ function rerigCrossing(L) {
   const rank = (o) => liftRank(o.type, o);
   for (const o of [...set].sort((p, q) => rank(p)[0] - rank(q)[0] || rank(p)[1] - rank(q)[1])) {
     const lay = layOf(o);
-    if (JSON.stringify(lay.sup.map((p) => [p.s, p.y])) === JSON.stringify(o.lay.sup.map((p) => [p.s, p.y]))) continue;
+    const ys = (l) => JSON.stringify([l.sup, l.line].map((q) => q.map((p) => [p.s, p.y])));
+    if (ys(bendLine(o, lay)) === ys(o.lay)) continue;
     const riders = o.riders || [];
     liftGroup.remove(o.group); disposeGroup(o.group);
     o.lay = lay; o.stats = liftStats(o, lay);
@@ -37951,6 +38005,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.90.1', date: 'Dec 24, 2026', title: 'Level lines into lift stations', small: true, items: [
+    'Chairlift and gondola cables now run level into their stations. Where the hill drops away, a breakover tower just outside turns the cable onto the slope. It used to slant up through the station floor.',
+    'Where the ground climbs steeply from a station, the cable levels out as far as the chairs can clear the snow.',
+    'This only changes how lifts look. Ride times, capacity and prices are the same.',
+  ] },
   { v: '4.90.0', date: 'Dec 24, 2026', title: 'Smoother big resorts', sum: 'Big resorts run more smoothly and open faster, most of all when you zoom out. Nothing looks or plays differently, and there is nothing to turn on.', items: [
     'The game does much less work to draw a big resort. Zoomed out, the biggest ones we tried need less than half the drawing they did.',
     'Zoomed in, the game skips the guests and chairs that are off your screen, and parked cars and trail features take less work.',
