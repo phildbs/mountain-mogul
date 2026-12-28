@@ -1,6 +1,6 @@
 # Snow tubing: brainstorm and plan (Dec 28, 2026)
 
-**Built (Dec 28) as 4.94.0, waiting for Phil's "Publish".** What changed from this plan is under "As built". Written by Claude after reading the rink, pool, zip line,
+**Published Dec 28 as 4.94.0.** What changed from this plan is under "As built". Written by Claude after reading the rink, pool, zip line,
 magic carpet and snowmaking code in `index.html`. Numbers marked *first guess* get tuned in a test resort before release.
 
 ## The short version
