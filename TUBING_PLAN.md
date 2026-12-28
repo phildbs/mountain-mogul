@@ -1,6 +1,6 @@
 # Snow tubing: brainstorm and plan (Dec 28, 2026)
 
-A plan for Phil to approve or change. **Nothing is built.** Written by Claude after reading the rink, pool, zip line,
+A plan for Phil to approve or change. **Nothing is in the game yet;** the models are, for the preview page. Written by Claude after reading the rink, pool, zip line,
 magic carpet and snowmaking code in `index.html`. Numbers marked *first guess* get tuned in a test resort before release.
 
 ## The short version
@@ -10,6 +10,12 @@ magic carpet and snowmaking code in `index.html`. Numbers marked *first guess* g
 3. **It looks great from above:** bright tubes sliding down groomed lanes, a conveyor carrying people back up, lamps on by dusk.
 4. **One release** for the hill, open 10 am to 7 pm. Nights until 9, linked tubes and summer tubing wait for feedback.
 5. **Release it after January 1**, once First Tracks closes, so it can't change anyone's season score.
+
+**Phil's answers (Dec 28):** yes to visitors who come only to tube. One attraction with 2 to 8 lanes, not built in pieces, but it
+has to **show how many lanes fit** on the ground. Close at 7 pm to start.
+
+**Preview:** `tubing-preview.html` shows the hill at 2 to 8 lanes, the four huts, day and dusk, and choosing a spot with the number
+of lanes that fit. The models live in `index.html` beside the rink's (`TUBING`); nothing in the game uses them.
 
 ## Is it worth building?
 **Direct demand is thin.** One player asked for tubing in the Feedback box (Dec 9, naming Gunstock and Loon). Forum thread 46
@@ -38,10 +44,11 @@ up just right, is in 9%. So tubing should be as easy to place as the rink.
 | Lane | [500 ft long with 40 ft of drop](https://summitatsnoqualmie.com/snow-tubing) up to [1,100 ft with 100 ft, over half of it run-out](https://www.snowtrails.com/go-tubing/quick-details) | 330–590 ft of hill, plus a run-out |
 | Way back up | Usually a conveyor | A magic carpet: ours already goes up to 590 ft |
 | Ticket | About two hours: [$34](https://www.donnerskiranch.com/test), [$24–$42](https://www.skilouise.com/?p=2487) | $30, editable |
-| Rides | [About 10–12 a session; one park sells 125 tickets an hour and holds 250](https://www.saminfo.com/archives/2010-2017/2018/may-2018/life-in-the-fast-lane) | About 22 people a lane |
+| Rides | [About 10–12 a session; one park sells 125 tickets an hour and holds 250](https://www.saminfo.com/archives/2010-2017/2018/may-2018/life-in-the-fast-lane) | About 12 people a lane |
 | Design | [Lanes nobody can switch out of, and plenty of run-out](https://www.saminfo.com/archives/2010-2017/2015/september-2015/totally-tubular) | Snow walls between lanes; run-out always included |
 
-"22 a lane" comes from those figures: a tube every 30 seconds is 120 rides an hour, and each person takes about 5.5.
+A real park packs in about 22 a lane (a tube every 30 seconds, five or six rides each an hour). Phil found that too crowded to look
+at, so it's 12: a tube a minute or so.
 
 **There's room on the mountains.** I tested every spot on the base ground of five mountains for a strip four squares wide with
 a natural 8–22% slope and a nearly flat finish. Out of the box every one has hundreds: Raven Peak has the fewest (322), Juniper
@@ -54,13 +61,24 @@ conveyor and run-out in green or red, with plain reasons:
 - "No room to slow down at the bottom. Move it up a little."
 - "A trail crosses here."
 
+**How many lanes fit (Phil's ask).** Once the top and bottom are tapped, the game checks the ground either side of that line, one
+lane's width at a time, until something stops it. The hill then says **"Up to 5 lanes fit here"**.
+- On the ground: the lanes you've chosen are solid blue, spare ones that would also fit are pale blue, and the first strip that
+  won't fit on each side is red, with its reason: "The creek is in the way", "The ground drops away", "A trail crosses here".
+- On the card: eight small squares, filled for chosen, outlined for spare, striped for no room. + stops at the most that fit.
+- Trees don't use up lanes. They're cleared, and the card counts them and adds the cost.
+- The hill slides sideways to make the most of the space, and the conveyor (two lanes' width) goes on the roomier side.
+- **After it's built,** the card shows the same squares, so you can see whether there's room to add lanes. Moving a building
+  out of the way can free some up.
+- The least it needs is 2 lanes and the conveyor. Less than that: "No room for a tubing hill here", with why.
+
 **Rules.** 330–590 ft of hill at an 8–22% average slope. The bottom must be on base ground so people can walk to it. The ground is
 smoothed into an even slope, and the price of that shows before you build.
 
 **Its card:**
 ```
 SNOWBALL EXPRESS                       Open till 7 pm
-On the hill                                  61 / 88
+On the hill                                  31 / 48
 In line                                4 · ~3 min
 Tubing ticket                       [−] $30 [+]
 Lanes                                [−]  4  [+]
@@ -69,8 +87,8 @@ Yesterday      $4,020 in · $1,215 costs · +$2,805
 ```
 Lanes change overnight, from 2 to 8. Moving or selling it works like other buildings.
 
-**Watching it.** Tubes in six bright colours, spinning a little; figures sit in them; people walk a few steps across the run-out,
-ride the conveyor and go again. Tap anyone to follow them.
+**Watching it.** Tubes in six bright colours, spinning a little, with people sitting in them. They walk a few steps across the
+run-out, sit back in their tubes for the ride up the conveyor, and go again. Tap anyone to follow them.
 
 ## Who comes
 1. **People who come only to tube** (new). They park, tube for 60–90 minutes, maybe get a snack or hot chocolate, and go home. No
@@ -87,10 +105,10 @@ Hut $70k, $20k a lane, and the conveyor at today's carpet price (about $74k at 5
 
 | Lanes | On the hill at once | Build | Cost a day | Tubers to break even |
 |---|---|---|---|---|
-| 2 | 44 | $184k | $915 | 31 |
-| 4 | 88 | $224k | $1,215 | 41 |
-| 6 | 132 | $264k | $1,515 | 51 |
-| 8 | 176 | $304k | $1,815 | 61 |
+| 2 | 24 | $184k | $915 | 31 |
+| 4 | 48 | $224k | $1,215 | 41 |
+| 6 | 72 | $264k | $1,515 | 51 |
+| 8 | 96 | $304k | $1,815 | 61 |
 
 With 120 tubers a day, a 4-lane hill makes about $2,400 and pays for itself in about 94 open days: most of a winter. It
 should be a nice earner, never a replacement for skiing.
@@ -108,6 +126,7 @@ carpets already have many special cases. As a building it behaves like the rink,
 | Piece | Reuse | New work | Size |
 |---|---|---|---|
 | Two-tap placing | `CHAIN`, `evalChain`, `rideProblems` (zip line) | Slope, run-out and width checks along the whole strip | Medium |
+| How many lanes fit | `tubeFit` (built, tested) | The real reasons for each strip: creek, road, trails, buildings, lots, ponds, property line, too much digging | Medium |
 | Smoothing the ground | `levelRect` and its undo, cost and saving | A version that levels to a slope, not a flat pad | **Medium, riskiest** |
 | Conveyor | `carpetVisual`, `liftLayout` | Drawn by the building; not in `world.lifts` | Small |
 | Lanes, walls, hut, lamps | Rink hut and themes, trail snow material | New models | Medium |
@@ -152,7 +171,5 @@ mid-day; a resort without one plays the same day as before. Rerun rink and pool,
 - **Summer tubing** on mats: Ober Mountain and Massanutten both do it.
 - **A bobsled track or mountain coaster** (thread 46). The code for placing the hill and moving riders would be a head start.
 
-## Questions for Phil
-1. **Tubing-only visitors: yes?** Recommended. Without them it mostly shares the rink's guests.
-2. **2 to 8 lanes, one price for the hill?** Recommended over buying each lane and the conveyor separately.
-3. **Close at 7 pm to start?** Recommended, the same as the rink.
+## Next
+Phil looks at the preview. Then steps 2 to 6 above, starting with placing and the ground.

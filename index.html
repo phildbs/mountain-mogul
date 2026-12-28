@@ -23655,7 +23655,151 @@ function modelTmachineRetro() {
   ticketFace(k, 0.145, 0.34, RETRO_TRIM);
   return k;
 }
+/* ---------- Tubing hill (planned, not in the game yet; TUBING_PLAN.md) ----------
+   Models and the sums behind them, for tubing-preview.html. Nothing in the game uses them until the hill is built.
+   Local frame: +z runs downhill, the foot of the hill is z = 0, its top z = -len and the run-out reaches z = run. The
+   lanes are centred on x = 0, with the conveyor on one side (`side`: 1 or -1). `y(z)` is the height of the graded ground. */
+const TUBE_LANE = 0.74, TUBE_BELT = 2, TUBE_MIN = 2, TUBE_MAX = 8, TUBE_PER_LANE = 12, TUBE_PAD = 2.4; // a lane's width, lanes' worth of room for the conveyor, lanes, people a lane, and the flat ground at the top
+const tubeRun = (len) => 2.6 + len * 0.28;
+const TUBE_COLS = [0xff5a3c, 0x2f7de0, 0xffc928, 0x2f9e6a, 0xf24f9a, 0x7b4fd6];
+const TUBE_SNOW = new THREE.MeshLambertMaterial({ map: SCHOOL_CORD, vertexColors: true });
+const tubeLaneX = (H, l) => (l - (H.lanes - 1) / 2) * TUBE_LANE;
+const tubeBeltX = (H) => H.side * (H.lanes * TUBE_LANE / 2 + 0.7);
+// How many lanes fit. The ground beside the line a player drew is cut into strips a lane wide, strip 0 on the line itself;
+// `why(j)` says what's in the way of strip j ('' for nothing). The hill takes the clear strips either side of the line, two of
+// them for the conveyor. `at(n)` is where n lanes would go: as near the line as they can.
+function tubeFit(why) {
+  const mid = why(0), reach = TUBE_MAX + TUBE_BELT;
+  if (mid) return { max: 0, lo: 0, hi: -1, left: mid, right: mid, at: () => null };
+  let lo = 0, hi = 0;
+  while (lo > -reach && !why(lo - 1)) lo--;
+  while (hi < reach && !why(hi + 1)) hi++;
+  const room = hi - lo + 1 - TUBE_BELT, max = room < TUBE_MIN ? 0 : Math.min(TUBE_MAX, room);
+  return {
+    max, lo, hi, left: why(lo - 1), right: why(hi + 1),
+    at(n) {
+      if (n > max) return null;
+      const w = n + TUBE_BELT, a = clamp(-Math.floor((w - 1) / 2), lo, hi - w + 1);
+      const side = hi - (a + w - 1) >= a - lo ? 1 : -1; // the conveyor goes on the side with more room to spare
+      return { first: side > 0 ? a : a + TUBE_BELT, side, from: a, to: a + w - 1 };
+    },
+  };
+}
+// The snow's height over the graded ground: a dished lane between walls, a rim round the run-out and a bank at its end.
+function tubeSnowY(H, x, z) {
+  const u = (x + H.lanes * TUBE_LANE / 2) / TUBE_LANE, d = Math.abs(u - Math.round(u)) * TUBE_LANE; // to the nearest wall
+  const outer = Math.round(u) <= 0 || Math.round(u) >= H.lanes;
+  const walls = sstep(-H.len - 0.1, -H.len + 0.7, z) * (outer ? 1 : 1 - sstep(H.run * 0.3, H.run * 0.62, z));
+  return 0.05 + 0.17 * (1 - sstep(0.04, 0.24, d)) * walls + 0.26 * sstep(H.run - 0.75, H.run - 0.3, z) * (1 - sstep(H.run - 0.2, H.run, z));
+}
+function tubeSurface(H) {
+  const pos = [], col = [], uv = [], idx = [], W = H.lanes * TUBE_LANE, xs = [], zs = [], at = [0, 0.05, 0.11, 0.18, 0.26, 0.37, 0.48, 0.56, 0.63, 0.69];
+  xs.push([-W / 2 - 0.45, 1], [-W / 2 - 0.16, 0]);
+  for (let l = 0; l < H.lanes; l++) for (const a of at) xs.push([-W / 2 + l * TUBE_LANE + a, 0]);
+  xs.push([W / 2, 0], [W / 2 + 0.16, 0], [W / 2 + 0.45, 1]);
+  const z0 = -H.len - TUBE_PAD, n = Math.ceil((H.run - z0) / 0.25);
+  for (let i = 0; i <= n; i++) zs.push(lerp(z0, H.run, i / n));
+  zs.forEach((z, r) => xs.forEach(([x, skirt], c) => {
+    const edge = skirt || r === 0 || r === n, s = edge ? -0.12 : tubeSnowY(H, x, z), wall = edge ? 1 : clamp((s - 0.05) / 0.12, 0, 1);
+    pos.push(x, H.y(z) + s, z); uv.push(x * 1.1, z * 1.1);
+    col.push(lerp(0.78, 1, wall), lerp(0.89, 1, wall), 1); // the lanes polished to a pale blue, the walls white
+    if (r && c) { const p = r * xs.length + c, q = p - xs.length; idx.push(q - 1, p - 1, q, q, p - 1, p); }
+  }));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, TUBE_SNOW); m.receiveShadow = true;
+  return m;
+}
+// A tube lying flat: four panels in its colour, light and dark by turns, a black seat and two handles.
+const TUBE_R = 0.125, TUBE_T = 0.05;
+const TUBE_GEO = mergeColored([
+  ...[0, 1, 2, 3, 4, 5].map((i) => [new THREE.TorusGeometry(TUBE_R, TUBE_T, 8, 4, Math.PI / 3).rotateX(Math.PI / 2).rotateY(i * Math.PI / 3).translate(0, TUBE_T, 0), i % 2 ? [0.72, 0.72, 0.76] : [1, 1, 1]]),
+  [new THREE.CylinderGeometry(TUBE_R, TUBE_R, 0.02, 14).translate(0, 0.035, 0), [0.13, 0.13, 0.16]],
+  ...[-1, 1].map((s) => [new THREE.BoxGeometry(0.02, 0.03, 0.09).translate(s * (TUBE_R + 0.02), TUBE_T * 2, 0), [0.95, 0.95, 0.95]]),
+]);
+const tubeRing = new THREE.TorusGeometry(TUBE_R, TUBE_T, 8, 16);
+// The hut: tubes handed out at a hatch, stacks of them outside.
+function modelTubeHut(theme = 'classic', k = new Kit()) {
+  const S = BIG_SHELL[theme], acc = accentMat(0xe0702a);
+  k.push(0, 0, -0.1);
+  S.hall(k, { w: 2.2, d: 1.3, h: 0.62, rise: 0.5, z: -0.25, chimney: 1, paint: 0xd4a842, gableFront: theme === 'retro' });
+  door(k, 0, 0.41, 0.44, 0.3, BM.dark);
+  k.add(bx(0.6, 0.3, 0.05), BM.dark, 0.68, 0.42, 0.41); k.add(bx(0.52, 0.24, 0.06), BM.glow, 0.68, 0.42, 0.415); // the hatch
+  k.add(bx(0.7, 0.05, 0.18), S.trim(), 0.68, 0.27, 0.5); k.add(bx(0.8, 0.05, 0.4), acc, 0.68, 0.62, 0.55, -0.35);
+  sign(k, 'rink', 0, theme === 'modern' ? 1.05 : 0.95, 0.42, 0.9, 'TUBING', 0xe0702a);
+  S.deck(k, 0, 0.75, 2.4, 0.7);
+  k.add(tubeRing, accentMat(TUBE_COLS[2]), -0.68, 0.44, 0.45); // one on the wall
+  const flat = tubeRing.clone().rotateX(Math.PI / 2);
+  for (const [x, z, n] of [[1.5, 0.35, 6], [1.52, 0.78, 4], [1.88, 0.55, 3]]) for (let i = 0; i < n; i++) k.add(flat, accentMat(TUBE_COLS[(i * 5 + n) % TUBE_COLS.length]), x + (i % 2) * 0.02, TUBE_T + i * TUBE_T * 1.9, z);
+  k.pop();
+  return k;
+}
+// Where the hut stands: beside the run-out, past the foot of the conveyor, its front to the base.
+const tubeHutAt = (H) => ({ x: tubeBeltX(H) + H.side * 2.3, z: Math.min(H.run - 0.6, 2.6) });
+// The whole hill. `belt` draws the conveyor (carpetVisual, as a magic carpet's).
+function modelTubing(H, theme = 'classic', belt = carpetVisual) {
+  const k = new Kit(), W = H.lanes * TUBE_LANE, bx0 = tubeBeltX(H), orange = accentMat(0xff7a1a);
+  const post = (x, z, h, r = 0.03) => k.add(new THREE.CylinderGeometry(r * 0.8, r, h, 6), BM.dark, x, H.y(z) + h / 2, z);
+  // lamps down both sides
+  const n = Math.max(3, Math.round((H.len + H.run) / 3.4));
+  for (let i = 0; i <= n; i++) for (const s of [-1, 1]) {
+    const z = lerp(-H.len - 0.6, H.run - 0.8, i / n), x = s === H.side ? bx0 + s * 0.62 : s * (W / 2 + 0.42);
+    post(x, z, 1.25); k.add(bx(0.34, 0.03, 0.05), BM.dark, x - s * 0.15, H.y(z) + 1.25, z);
+    k.add(bx(0.17, 0.05, 0.1), BM.glow, x - s * 0.27, H.y(z) + 1.215, z);
+  }
+  // the start: a gate over the lanes with a board in each lane's colour, and pennants
+  const gz = -H.len - 0.02, gy = H.y(gz);
+  for (const s of [-1, 1]) post(s * (W / 2 + 0.12), gz, 0.98, 0.04);
+  k.add(bx(W + 0.3, 0.05, 0.05), BM.dark, 0, gy + 0.96, gz);
+  for (let l = 0; l < H.lanes; l++) k.add(bx(TUBE_LANE * 0.72, 0.17, 0.03), accentMat(TUBE_COLS[l % TUBE_COLS.length]), tubeLaneX(H, l), gy + 0.84, gz);
+  const pen = new THREE.ConeGeometry(0.055, 0.14, 3).rotateX(Math.PI).scale(1, 1, 0.15);
+  for (const z of [H.run - 0.12]) { // a safety net past the bank, hung with pennants
+    const m = Math.ceil(W / 0.8);
+    for (let i = 0; i <= m; i++) post(lerp(-W / 2, W / 2, i / m), z, 0.5, 0.025);
+    for (const h of [0.2, 0.34, 0.48]) k.add(bx(W, 0.02, 0.015), orange, 0, H.y(z) + h, z);
+    for (let i = 0; i < W / 0.18 - 0.5; i++) k.add(pen, accentMat(TUBE_COLS[i % TUBE_COLS.length]), -W / 2 + 0.09 + i * 0.18, H.y(z) + 0.4, z + 0.02);
+  }
+  const h = tubeHutAt(H); k.push(h.x, H.y(h.z), h.z); modelTubeHut(theme, k); snowman(k, -1.42 * H.side, 0.75, 1.1); k.pop();
+  const g = k.build(); g.add(tubeSurface(H));
+  if (belt) {
+    const za = 0.5, zb = -H.len - 0.2, hlen = za - zb, sup = [], m = Math.ceil(hlen / 0.4);
+    for (let i = 0; i <= m; i++) sup.push({ s: i / m, y: H.y(za - hlen * i / m) + 0.1 });
+    g.add(belt({ a: { x: bx0, z: za }, b: { x: bx0, z: zb }, color: 0xe0702a }, { dx: 0, dz: -hlen, hlen, sup, ya: H.y(za), yb: H.y(zb), heading: Math.PI }));
+  }
+  return g;
+}
+/* Where a tuber is, worked out from the clock like a skater on the rink: person k of a lane's TUBE_PER_LANE, `t` in laps.
+   Everyone in a lane sets off one after another and each lane a little after the last, so no two are ever in one spot.
+   how: 'slide' or 'belt' (sitting in the tube), 'walk' or 'wait' (on foot, holding it). */
+const TUBE_LAP = { slide: 0.17, walk: 0.31, line: 0.4, belt: 0.7, top: 0.77 };
+function tubeSpot(H, lane, k, t) {
+  const n = TUBE_PER_LANE, p = (((t + (k + lane / H.lanes) / n) % 1) + 1) % 1, P = TUBE_LAP, x = tubeLaneX(H, lane), cx = tubeBeltX(H);
+  const stop = H.run - 1.25, foot = 0.65, path = (pts, f) => { // along a line of points, at an even pace
+    let L = 0; const c = pts.map((q, i) => (L += i ? Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) : 0)); let s = f * L, i = 1;
+    while (i < pts.length - 1 && c[i] < s) i++;
+    const a = pts[i - 1], b = pts[i], u = (s - c[i - 1]) / Math.max(1e-6, c[i] - c[i - 1]);
+    return { x: lerp(a[0], b[0], u), z: lerp(a[1], b[1], u), yaw: Math.atan2(b[0] - a[0], b[1] - a[1]) };
+  };
+  const inLine = Math.min(0.3, 3 / Math.max(1, H.lanes * n * (P.line - P.walk))), tail = foot + 0.3 + inLine * H.lanes * n * (P.line - P.walk); // the line for the conveyor
+  const tilt = (z) => Math.atan2(H.y(z - 0.2) - H.y(z + 0.2), 0.4); // lying on the slope
+  let o, how;
+  if (p < P.slide) {
+    const u = p / P.slide, e = u * u * (3 - 2 * u), z = lerp(-H.len + 0.25, stop, e), dir = (k * 7 + lane) % 2 ? 1 : -1;
+    o = { x, z, yaw: dir * e * (2 + (k * 5 % 4)) + (k % 3 - 1) * 0.5, pitch: tilt(z) }; how = 'slide';
+  } else if (p < P.walk) { o = path([[x, stop], [x, H.run - 0.9], [cx - H.side * 0.25, H.run - 0.9], [cx, tail]], (p - P.slide) / (P.walk - P.slide)); how = 'walk'; }
+  else if (p < P.line) { o = { x: cx, z: lerp(tail, foot, (p - P.walk) / (P.line - P.walk)), yaw: Math.PI }; how = 'wait'; }
+  else if (p < P.belt) { o = { x: cx, z: lerp(foot, -H.len - 0.3, (p - P.line) / (P.belt - P.line)), yaw: Math.PI }; o.pitch = tilt(o.z); how = 'belt'; }
+  else {
+    const ahead = (1 - Math.max(p, P.top)) * n, z = -H.len - 0.05 - ahead * 0.33;
+    if (p < P.top) { const z1 = -H.len - 0.05 - (1 - P.top) * n * 0.33; o = path([[cx, -H.len - 0.3], [cx - H.side * 0.3, z1 - 0.12], [x, z1 - 0.12], [x, z1]], (p - P.belt) / (P.top - P.belt)); how = 'walk'; }
+    else { o = { x, z, yaw: 0 }; how = 'wait'; }
+  }
+  o.y = H.y(o.z) + (how === 'belt' ? 0.12 : how === 'walk' && Math.abs(o.x) > H.lanes * TUBE_LANE / 2 + 0.2 ? 0.02 : Math.abs(o.x) < H.lanes * TUBE_LANE / 2 ? tubeSnowY(H, o.x, o.z) : 0.02);
+  return Object.assign(o, { how, pitch: o.pitch || 0 });
+}
 const VILLAGE = { modelIce, modelSkateHut, modelPool, cellLoops, rinkLoop, inLoop };
+const TUBING = { modelTubing, tubeFit, tubeSpot, tubeRun, tubeHutAt, tubeBeltX, TUBE_GEO, TUBE_COLS, TUBE_LANE, TUBE_BELT, TUBE_MIN, TUBE_MAX, TUBE_PER_LANE, TUBE_PAD };
 const THEMES = {
   classic: { label: 'Classic', note: 'Log lodges and chalets', models: MODELS },
   modern: { label: 'Modern', note: 'Flat roofs, big glass, dark metal', models: MODELS_MODERN },
