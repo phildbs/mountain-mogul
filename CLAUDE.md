@@ -26,6 +26,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   and Lessons only; it never saves.
   For snowmaking changes, `?snowDemo=1` opens a starter resort on bare ground in late November with more guns than water, a
   pond, a compressor and sled guns, and buttons to pick the night's weather and make snow; it never saves.
+  For tubing changes, `?tubeDemo=1` opens a starter resort at 1 pm on a Saturday with a busy eight-lane hill, and buttons to follow a
+  tuber, jump to dusk, change the tube colours and place another; it never saves.
 - **Only merge to `main` when Phil says "Publish".** Then `git merge --ff-only <branch>` and push. Approval
   for one change doesn't cover the next.
 - **Most players are on desktop; Phil tests on his phone.** Design for a mouse and keyboard first, and make sure it also

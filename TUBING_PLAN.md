@@ -1,6 +1,6 @@
 # Snow tubing: brainstorm and plan (Dec 28, 2026)
 
-A plan for Phil to approve or change. **Nothing is in the game yet;** the models are, for the preview page. Written by Claude after reading the rink, pool, zip line,
+**Built (Dec 28) as 4.94.0, waiting for Phil's "Publish".** What changed from this plan is under "As built". Written by Claude after reading the rink, pool, zip line,
 magic carpet and snowmaking code in `index.html`. Numbers marked *first guess* get tuned in a test resort before release.
 
 ## The short version
@@ -9,13 +9,24 @@ magic carpet and snowmaking code in `index.html`. Numbers marked *first guess* g
 2. **It brings its own visitors.** Families who don't ski drive up just to tube. That's what makes it more than a second rink.
 3. **It looks great from above:** bright tubes sliding down groomed lanes, a conveyor carrying people back up, lamps on by dusk.
 4. **One release** for the hill, open 10 am to 7 pm. Nights until 9, linked tubes and summer tubing wait for feedback.
-5. **Release it after January 1**, once First Tracks closes, so it can't change anyone's season score.
+5. **In the main game at publish, but not in First Tracks**, so it can't change anyone's season score.
 
 **Phil's answers (Dec 28):** yes to visitors who come only to tube. One attraction with 2 to 8 lanes, not built in pieces, but it
 has to **show how many lanes fit** on the ground. Close at 7 pm to start.
 
 **Preview:** `tubing-preview.html` shows the hill at 2 to 8 lanes, the four huts, day and dusk, and choosing a spot with the number
-of lanes that fit. The models live in `index.html` beside the rink's (`TUBING`); nothing in the game uses them.
+of lanes that fit. In the game, `?tubeDemo=1` opens a starter resort with a busy hill and never saves.
+
+## As built (Dec 28)
+- **Tube colours:** mixed, one of seven single colours, blue and yellow, pastels, or your own, free on its card (`TUBE_SETS`, `DECOR_PICKS.tubing`).
+- **Not in First Tracks** (Phil): `tubeOk` hides it from the menu and refuses it in a season entry until that season is over. So the
+  release no longer has to wait for January 1.
+- **How many lanes fit** is worked out strip by strip from the real ground (`evalTubing`). A built hill keeps the digging limits its preview
+  showed (`tub.wall`), because shaping it evens out the ground beside it.
+- **Costs:** a building's $600 crew is part of the "cost a day" below, so its own upkeep is $15 plus $150 a lane.
+- **Tubers** (`tuberDemand`): 72 on a fine Saturday for two lanes, about 1.7 times as many for twice the lanes, 40% of that midweek. In a
+  14-day test at a starter resort with plenty of parking, a 4-lane hill made about $1,300 a day and an 8-lane one about $2,200. With the lot already
+  full most days, 4 lanes made about $300 and took no skiers (215 a day with it, 218 without).
 
 ## Is it worth building?
 **Direct demand is thin.** One player asked for tubing in the Feedback box (Dec 9, naming Gunstock and Loon). Forum thread 46
@@ -147,7 +158,7 @@ old copy of the game opening a newer save is already handled (4.72.1). No databa
 - *Ground.* Smoothing a 590 ft strip could disturb trails or buildings beside it. Refuse to build when the banks reach one.
 - *Parking.* Extra cars could crowd out skiers. Compare test resorts with and without a hill, near the guest limit.
 - *Rink income.* It must not collapse when a hill goes up beside it. Measure both together.
-- *First Tracks.* Leave tubing out of season entries until a later season allows it.
+- *First Tracks.* Left out of season entries (done).
 
 ## Order of work
 1. **Models first.** A preview page with the hill at 2, 4 and 8 lanes, all four themes, day and dusk. Phil judges the look
