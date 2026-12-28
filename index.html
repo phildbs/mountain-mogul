@@ -13616,7 +13616,7 @@ function baseList() {
       let low = true; for (let s = 1, n = Math.ceil(d / 1.5); s < n && low; s++) low = trueY(p.x + (q.x - p.x) * s / n, p.z + (q.z - p.z) * s / n) < top;
       if (low) w = { d, to: q, from: p };
     }
-    walk[i][j] = w && { d: w.d, to: w.to }; walk[j][i] = w && { d: w.d, to: w.from };
+    walk[i][j] = w && { d: w.d, to: w.to, from: w.from }; walk[j][i] = w && { d: w.d, to: w.from, from: w.to };
   }
   basesMemo = { rev: netRev, t: terrainRev, ref: state.parks, B, lotBase, flat, walk };
   return B;
@@ -16353,7 +16353,10 @@ function goCar(g) {
   if (car && !st && baseCount() > 1 && baseOf(g) !== baseOf(s)) { const U = liftUp(g, baseOf(s)); if (U) { if (g.homeTries !== -1) { g.homeTries = -1; thought(g, `Riding ${U.name} back up to the car.`); } return goQueue(g, U, g.onSkis ? 'glide' : 'walk'); } }
   // Out on the mountain nearer a lot up top than their own lower down, or hurt up there: straight down to the car.
   const down = baseCount() > 1 && (!isBase(g) || g.st === 'hurt' || g.st === 'tow') && baseFloor(baseOf(g)) - baseFloor(baseOf(s)) > BASE_HILL;
-  // Parked at the other base, or the only open station is there. With no way across, a bus rider just walks.
+  // A long way from the car, or at the wrong base: up a lift and down a trail that ends nearer, if that's clearly quicker.
+  g.over = undefined; if (!down && skiOver(g, s, st ? s : lotAt(car))) return;
+  if (st && isBase(g) && baseCount() > 1 && baseOf(g) !== baseOf(s) && late(() => crossCost(baseOf(g), baseOf(s))) === Infinity && !onFoot(g, s)) return stranded(g); // their station is over the hill
+  // Parked at the other base, or the only open station is there. With no way across but level ground, a bus rider just walks.
   if ((car || st) && baseCount() > 1 && !down && baseOf(g) !== baseOf(s) && late(() => (!st || crossCost(baseOf(g), baseOf(s)) < Infinity) && !walkOver(g, s, baseOf(s)))) return crossTo(g, baseOf(s), { k: 'car' });
   if (st) return setMove(g, { x: st.door.x + (Math.random() - 0.5) * 1.6, z: st.door.z + (Math.random() - 0.5) * 0.4 }, 'walk', { k: g.bus ? 'bus' : 'pq' });
   setMove(g, { x: s.x + 0.25, z: s.z }, 'walk', { k: 'car' });
@@ -16376,6 +16379,110 @@ function liftUp(g, k) {
   const zg = baseOf(g); let best = null, bd = Infinity;
   for (const L of world.lifts) { const n = L.ups && L.ups[k]; if (!n || !L.fromBase || !canLoad(L) || baseOf(L.a) !== zg) continue; const d = n * 1000 + distXZ(L.a, g); if (d < bd) { bd = d; best = L; } } // fewest rides, then nearest
   return best;
+}
+/* ---------- Skiing over to the car ----------
+   A guest heading home from the wrong base, or from the far end of a long one, walked the valley (up to an hour) or waited for
+   a ride as stranded, with a lift beside them and a trail from its top down to their car: only lots up the mountain had a
+   way home by lift (upRoutes). Now they weigh the walk, or the way across, against riding up and skiing over, in minutes,
+   and ride if it's quicker (OVER_SAVE minutes or more). `g.over` is where they're heading ({ x, z }), set until they're down (goCar), and
+   `g.overN` how many times they've set off, so nobody goes round and round.
+   homeWays works out, for a lot or door `p` and an ability, the minutes there from the start of each trail (T) and the
+   bottom of each lift (D), over trails no harder than the skier. Kept until a lift or trail stops or starts, or something's built. */
+const OVER_WALK = 20, OVER_SAVE = 0, OVER_MAX = 90, OVER_TRIES = 3;
+const footMin = (d, skis) => d / ((skis ? GLIDE : WALK) * 60);
+const lotAt = (car) => { const P = car && parks()[stalls[car.stall].lot || 0]; return P ? { x: P.x, z: P.z } : null; };
+let ovAt = -1, ovGen = -1, ovSig = '', ovWays = new Map();
+const ovLift = (L) => canLoad(L) && !isVillage(L) && !L.learn && !lessonsOnly(L) && !hrsShut(L);
+const ovTrail = (t) => !(t.virtual && !t.glade) && canSki(t, OV_G);
+const OV_G = { leaving: true };
+function homeWays(p, ab) {
+  if (ovAt !== state.time || ovGen !== netGen) {
+    let sig = ''; for (const L of world.lifts) sig += (isVillage(L) ? L.open && !L.windHold : ovLift(L)) ? 1 : 0; for (const t of world.trails) sig += ovTrail(t) ? 1 : 0;
+    if (sig !== ovSig || ovGen !== netGen) ovWays = new Map();
+    ovAt = state.time; ovGen = netGen; ovSig = sig;
+  }
+  const key = `${p.x.toFixed(1)},${p.z.toFixed(1)},${ab}`; let R = ovWays.get(key);
+  if (R) return R;
+  const D = new Map(), T = new Map(), zp = baseCount() > 1 ? baseOf(p) : 0, feet = new Map(), pace = SKI_SPEED[ab] * 60 * 0.9;
+  const foot = (e) => { let v = feet.get(e); if (v === undefined) feet.set(e, v = baseCount() < 2 || baseOf(e) === zp ? footMin(distXZ(e, p)) : Infinity); return v; };
+  // Down at the wrong base, or a long walk off: on from there (goCar looks again once they're down).
+  const baseLifts = world.lifts.filter((L) => L.fromBase && ovLift(L)), zoneOf = (e) => (baseCount() > 1 ? baseOfSpot(e) : 0), again = (e) => {
+    let v = foot(e); if (v < OVER_WALK) return v;
+    const z = zoneOf(e); for (const L of baseLifts) if (zoneOf(L.a) === z) v = Math.min(v, (D.get(L) ?? Infinity) + footMin(distXZ(e, L.a), true) + 5);
+    if (z !== zp && crossRoute(z, zp).c < Infinity) { const w = baseWalk(z, zp); v = Math.min(v, w ? footMin(w.d, true) + 5 : 25); } // or on from there by the way between the two
+    return v;
+  };
+  const least = (list, M, plus, v = Infinity) => { for (const o of list || []) v = Math.min(v, (M.get(o) ?? Infinity) + plus); return v; };
+  const hub = (A) => least(A.loads, D, 2, least(A.starts, T, 2, A.basePoint ? foot(A.basePoint) + 2 : Infinity));
+  const top = (L) => least(L.transfers, D, 1, least(L.departing, T, 0, L.hubTop ? hub(L.hubTop) : Infinity));
+  const end = (t) => {
+    if (!t.to) return Infinity;
+    const o = t.to.obj, k = t.to.kind;
+    return k === 'base' || (k === 'lift' && o.fromBase) ? again(t.samples[t.samples.length - 1]) : k === 'lift' ? D.get(o) ?? Infinity : k === 'trail' ? rest(o, t.joinIdx) : k === 'top' ? top(o) : k === 'hub' ? hub(o) : Infinity;
+  };
+  let deep = 0; // trails that run into each other
+  const rest = (t, at) => { // from partway down a trail: on to its end, or off at a branch
+    if (++deep > 8) { deep--; return Infinity; }
+    let v = end(t) + Math.max(0, t.samples.length - at) * 0.5 / pace;
+    for (const b of t.branches || []) if (b.at >= at) v = Math.min(v, (T.get(b.trail) ?? Infinity) + (b.at - at) * 0.5 / pace);
+    deep--; return v;
+  };
+  const trails = world.trails.filter((t) => ovTrail(t) && trailTrue(t) <= ab), lifts = [...world.lifts, ...midParts().filter((M) => M.queue)].filter(ovLift);
+  for (let changed = true, n = 0; changed && n < 60; n++) {
+    changed = false;
+    for (const t of trails) { const v = rest(t, 0); if (v < (T.get(t) ?? Infinity) - 1e-6) { T.set(t, v); changed = true; } }
+    for (const L of lifts) { const v = top(L) + liftRideMinutes(L); if (v < (D.get(L) ?? Infinity) - 1e-6) { D.set(L, v); changed = true; } }
+  }
+  R = { D, T, rest, foot }; ovWays.set(key, R); return R;
+}
+const overWays = (g) => homeWays(g.over, g.ab);
+// Minutes home from here as things stand: on foot, or by the village gondola, the base shuttle or a walk between bases.
+function plainMin(g, s) {
+  const zg = baseCount() > 1 ? baseOf(g) : 0, zs = baseCount() > 1 ? baseOf(s) : 0;
+  if (zg === zs || walkOver(g, s, zs)) return footMin(distXZ(g, s));
+  const { c, hop } = crossRoute(zg, zs); if (c === Infinity) return Infinity;
+  const on = (p) => (hop === zs ? footMin(distXZ(p, s)) : 25); // with another crossing after this one
+  let v = Infinity;
+  for (const { L, a } of villageLinks(zg, hop)) { const e = a === zg ? 'a' : 'b', f = e === 'a' ? 'b' : 'a'; v = Math.min(v, footMin(distXZ(L[e], g), g.onSkis) + (L.xq ? L.xq[e].length : 0) / Math.max(1, liftCapacity(LIFT_TYPES[L.type]) / 60) + L.stats.ride / 60 + on(L[f])); }
+  if (v < Infinity) return v;
+  if (baseShuttle(zg, hop)) for (const A of zoneStations(zg)) for (const B of zoneStations(hop)) v = Math.min(v, footMin(distXZ(A.door, g)) + LOOP_WAIT * (2 + (loopWait[zg] || 0) / LOOP_SEATS) + on(B.door));
+  const w = baseWalk(zg, hop);
+  return w ? Math.min(v, footMin(distXZ(g, w.from) + w.d, g.onSkis) + on(w.to)) : v;
+}
+// Up a lift and over, if it's clearly quicker than getting to `s` any other way. `p` is the lot, shared by everyone parked there.
+function skiOver(g, s, p) {
+  if (!p || !g.leaving || !hadRun(g) || g.sight || g.tuber || g.bike || g.evt || g.apresGuest || g.st === 'hurt' || g.st === 'tow' || summerNow() || state.phase !== 'open' || (g.overN || 0) >= OVER_TRIES) return false;
+  const plain = late(() => plainMin(g, s)); if (plain < OVER_WALK) return false;
+  const zg = baseCount() > 1 ? baseOf(g) : 0, R = homeWays(p, g.ab), up = !isBase(g);
+  let best = null, bm = Math.min(OVER_MAX, plain - OVER_SAVE);
+  for (const [L, m] of R.D) {
+    if (!L.fromBase || m >= bm || (baseCount() > 1 && baseOfSpot(L.a) !== zg) || !canRide(L, g)) continue;
+    const d = distXZ(L.a, g), v = m + footMin(d, g.onSkis) + liftWait(L);
+    if (v < bm && !(up && d > LONG_WALK)) { bm = v; best = L; }
+  }
+  if (!best) return false;
+  g.over = { x: p.x, z: p.z }; g.overN = (g.overN || 0) + 1; today.skiOver = (today.skiOver || 0) + AGENT;
+  thought(g, `Riding ${best.name} up to ski back down to ${g.hotel ? 'our room' : g.stn && !lotAt(cars.find((c) => c.id === g.car)) ? 'the bus' : 'the car'}.`);
+  goQueue(g, best, g.onSkis ? 'glide' : 'walk'); return true;
+}
+// At the top of a lift, or in a guest area, on the way over: the quickest way on. False if it has shut since.
+function overTop(g, L) {
+  const R = overWays(g), H = L.hubTop; let best = H && H.basePoint ? { k: 'base', v: R.foot(H.basePoint) + 2 } : null, bv = best ? best.v : Infinity;
+  for (const t of L.departing) { const v = R.T.get(t) ?? Infinity; if (v < bv) { bv = v; best = { t }; } }
+  for (const M of L.transfers || []) { const v = (R.D.get(M) ?? Infinity) + liftWait(M) + 1; if (v < bv && canRide(M, g)) { bv = v; best = { M }; } }
+  if (!best || bv === Infinity) return false;
+  if (H && (best.k || (best.t ? startHub(best.t) : best.M.hubBottom) === H)) return overHub(g, H);
+  const mode = (best.t ? liftTrailMode(L, best.t) : liftTransferMode(L, best.M)) || 'glide';
+  g.onSkis = mode !== 'walk';
+  if (best.M) goQueue(g, best.M, mode); else setMove(g, best.t.samples[0], mode, { k: 'ski', tid: best.t.id, s: 0 });
+  return true;
+}
+function overHub(g, A) {
+  const R = overWays(g); let bv = A.basePoint ? R.foot(A.basePoint) : Infinity, p = null, then = null;
+  if (bv < Infinity) { p = hubExit(A, g); then = { k: 'hubBase' }; if (p.here) { baseDecision(g, true); return true; } }
+  for (const t of A.starts) { const v = R.T.get(t) ?? Infinity; if (v < bv) { bv = v; p = t.samples[0]; then = { k: 'ski', tid: t.id, s: 0 }; } }
+  for (const L of A.loads) { const v = (R.D.get(L) ?? Infinity) + liftWait(L); if (v < bv && canRide(L, g)) { bv = v; p = L.a; then = { k: 'hubQueue', lid: L.id, aid: A.id }; } }
+  return !!then && walkHub(g, A, p, then) !== false;
 }
 /* ---------- Two bases: getting between them ----------
    A mountain with more than one lot has a base by each. Guests cross by the village gondola (both ways)
@@ -16454,9 +16561,15 @@ function crossRoute(za, zb) {
 const crossCost = (za, zb) => crossRoute(za, zb).c;
 // A direct link: the village gondolas between two bases, or the base shuttle with a station at each.
 const baseWalk = (za, zb) => (baseCount() > mapBaseCount() && basesMemo.walk[za] ? basesMemo.walk[za][zb] : null);
+// What a walk between bases costs. Priced at 1 + d / 40, guests walked half a mile and more to the next base's lifts all
+// day, past lifts that led there: more walks than guests on a three-base resort with no village gondola (from feedback,
+// Dec 28). Well under what the same walk within a base costs the average guest (walkFar): at that price everyone stayed
+// at the crowded base and satisfaction fell 5 points; at this one half the long walks go, for 2 or 3 (tests/walk-probe.mjs).
+const walkCost = (d) => 1 + d * 0.02 + Math.max(0, d - LONG_WALK) / (GLIDE * 60) * 0.2;
+const footLink = (za, zb) => { const w = baseWalk(za, zb); return w && !villageLinks(za, zb).length && !baseShuttle(za, zb) && crossRoute(za, zb).hop === zb ? w : null; }; // a walk, and nothing else
 function linkCost(za, zb) {
   const w = baseWalk(za, zb);
-  let c = w ? 1 + w.d / 40 : Infinity; // a walk over low ground to a base of yours
+  let c = w ? walkCost(w.d) : Infinity; // a walk over low ground to a base of yours
   for (const { L, a } of villageLinks(za, zb)) c = Math.min(c, 1 + (L.xq ? L.xq[a === za ? 'a' : 'b'].length : 0) * AGENT / Math.max(1, liftCapacity(LIFT_TYPES[L.type]) / 60) * 0.05);
   if (baseShuttle(za, zb)) c = Math.min(c, 1.6 * (1 + (loopWait[za] || 0) / LOOP_SEATS / LOOP_MAX)); // a long line at the stops puts guests off crossing
   return c;
@@ -16466,10 +16579,10 @@ function linkCost(za, zb) {
 // across the base (Adum888). Only with a way across (without one the bases stay apart), only over low ground.
 // Can a guest at the base walk straight from p to q: the same base, or low ground all the way? Shops, schools and the
 // scenic gondola at another base over a hill were walked to straight over it.
-function onFoot(p, q) {
+function onFoot(p, q, rise = 0) { // `rise`: a little more of a climb than base ground is fine
   if (baseCount() < 2) return true;
   const zp = baseOf(p), zq = baseOf(q); if (zp === zq) return true;
-  const top = baseTop2(zp, zq), d = Math.hypot(q.x - p.x, q.z - p.z);
+  const top = baseTop2(zp, zq) + rise, d = Math.hypot(q.x - p.x, q.z - p.z);
   for (let i = 1, n = Math.ceil(d / 1.5); i < n; i++) if (trueY(p.x + (q.x - p.x) * i / n, p.z + (q.z - p.z) * i / n) >= top) return false;
   return true;
 }
@@ -16492,19 +16605,22 @@ function crossTo(g, zone, next) {
   for (const { L, a } of villageLinks(zg, zone)) { const end = a === zg ? 'a' : 'b', d = distXZ(L[end], g); if (d < bd) { bd = d; best = { kind: 'lift', L, end }; } }
   if (baseShuttle(zg, zone)) for (const B of zoneStations(zg)) { const d = distXZ(B.door, g) + 12; if (d < bd) { bd = d; best = { kind: 'bus', B }; } }
   const w = baseWalk(zg, zone);
-  if (w && (!best || 1 + w.d / 40 < crossCost(zg, zone) + 0.01) && !villageLifts(zg, zone).length) best = { kind: 'walk', p: w.to };
+  if (w && (!best || walkCost(w.d) < crossCost(zg, zone) + 0.01) && !villageLifts(zg, zone).length) best = { kind: 'walk', w };
   if (!best) return stranded(g);
-  if (best.kind === 'walk') return setMove(g, { x: best.p.x + (Math.random() - 0.5) * 3, z: best.p.z + (Math.random() - 0.5) * 3 }, g.onSkis ? 'glide' : 'walk', { k: 'xwalk' });
+  if (best.kind === 'walk') { // the low way runs from lot to lot: from anywhere else at the base, a straight line could go over the hill between
+    const j = () => (Math.random() - 0.5) * 3, mode = g.onSkis ? 'glide' : 'walk', p = { x: w.to.x + j(), z: w.to.z + j() };
+    return onFoot(g, p, BASE_HILL / 3) || baseWay(g, p) ? setMove(g, p, mode, { k: 'xwalk' }) : setMove(g, { x: w.from.x, z: w.from.z }, mode, { k: 'xwalk', p: { x: w.to.x, z: w.to.z } });
+  }
   if (best.kind === 'lift') { const p = best.L[best.end]; return setMove(g, { x: p.x + (Math.random() - 0.5) * 1.2, z: p.z + (Math.random() - 0.5) * 1.2 }, g.onSkis ? 'glide' : 'walk', { k: 'xlift', lid: best.L.id, end: best.end }); }
   g.stn = best.B.id;
   setMove(g, { x: best.B.door.x + (Math.random() - 0.5) * 1.6, z: best.B.door.z + (Math.random() - 0.5) * 0.4 }, 'walk', { k: 'xbus' });
 }
 // No way across: someone gives them a ride back to their car, after a long, cold wait.
 function stranded(g) {
-  const car = cars.find((c) => c.id === g.car), s = car ? stalls[car.stall] : roadEnd();
+  const car = cars.find((c) => c.id === g.car), stn = !car && g.stn && bldById(g.stn), s = car ? stalls[car.stall] : stn ? stn.door : roadEnd();
   g.sat = Math.max(0, g.sat - 18); today.complaints.stranded++; today.crossStranded = (today.crossStranded || 0) + AGENT;
   if (crossSites().lifts.some((e) => e.L.windHold)) today.crossWind = (today.crossWind || 0) + AGENT; // a village gondola was on wind hold
-  thought(g, 'Ended up at the wrong base with no way back to the car. Waited ages for a ride.');
+  thought(g, `Ended up at the wrong base with no way back to the ${stn ? stn.name : 'car'}. Waited ages for a ride.`);
   g.xNext = { k: 'car' }; g.st = 'xride'; g.xUntil = state.time + 35; g.xAt = { x: s.x + 0.25, z: s.z };
 }
 // Arrived at the other base: on with the plan.
@@ -16783,6 +16899,7 @@ function baseDecision(g, skipHub = false) {
     let cross = zg === zl ? 0 : crossCost(zg, zl); // the other base: worth it only with a way across
     if (cross === Infinity || (cross && g.noCross > state.time && !walkOver(g, L.a, zl))) continue; // or just gave up on the line across
     if (cross && walkOver(g, L.a, zl)) cross = 0; // or just walk over, if that's quicker
+    else if (cross) { const w = footLink(zg, zl); if (w) cross = walkCost(distXZ(g, w.from) + w.d + distXZ(w.to, L.a)); } // the whole walk, not only the stretch between the lots
     const d = Math.hypot(L.a.x - g.x, L.a.z - g.z), v = noisy(vLift(L, g, 0, memo) - (cross ? cross : d * 0.02 + walkFar(g, d)));
     if (v > bv) { bv = v; best = L; }
   }
@@ -16807,6 +16924,7 @@ function baseDecision(g, skipHub = false) {
 }
 function topDecision(g, L, skipVisit, skipHub = false) {
   if (g.leaving && (ensureUps(), L.ups) && upHome(g, L)) return true; // on the way up to the car
+  if (g.over && overTop(g, L)) return true; // or skiing over to it
   if (L.hubTop && !skipHub) { hubDecision(g, L.hubTop, skipVisit); return true; }
   if (!sweeping) g.swp = undefined;
   updateLeaving(g);
@@ -16908,7 +17026,7 @@ function endOfTrail(g) {
   const end = T.samples[T.samples.length - 1];
   g.x = end.x; g.z = end.z; g.T = null;
   if (!to) return hikeOut(g);
-  if (to.kind === 'hub') return hubDecision(g, to.obj);
+  if (to.kind === 'hub') return g.over && overHub(g, to.obj) ? undefined : hubDecision(g, to.obj);
   if (to.kind === 'trail') return startSki(g, to.obj, T.joinIdx * 0.5);
   if (to.kind === 'base') return baseDecision(g);
   if (to.kind === 'top') return topDecision(g, to.obj, true) || hikeOut(g);
@@ -16916,7 +17034,7 @@ function endOfTrail(g) {
   updateLeaving(g);
   // Back at the base, compare all lifts instead of automatically rejoining this endpoint's lift.
   if (L.fromBase) return baseDecision(g);
-  if (g.leaving && !(L.ups && L.ups[carBase(g)])) { const D = downNear(g, L); if (D) return goDown(g, D); }
+  if (g.leaving && !g.over && !(L.ups && L.ups[carBase(g)])) { const D = downNear(g, L); if (D) return goDown(g, D); }
   if (!g.leaving && canRide(L, g) && maybeVisit(g, L.a, 9, false, { k: 'liftq', lid: L.id })) return;
   if (canRide(L, g)) {
     const o = shorterLift(g, L, liftWait(L));
@@ -17130,7 +17248,7 @@ function spawnCar(size, night, evening, evt) {
 // a missing field and is never saved). Browsers keep an object written as more than 128 fields, or given many fields
 // one by one later, as a slow lookup table: every guest was one, and guests are read millions of times a game minute.
 // Built by a constructor so each field has its own slot; a field not listed here still works, just added later.
-const GUEST_FIELDS = 'id noCross car name ab pref fs fsr pat qh stam explore sat fat leaveAt lane ph tf ta jc pc hc seen seenLift runs vert th tuber treated tub st x z tx tz yaw then leaving onSkis T L s nb ns chair seat qStart qPrior qHopT spend fancy apres apresDone leisDone swam lunchAt arrT ate skipped bl blRate warmed needsRental wantsLesson lessoned bus bid svc resume deck sight paid pass qv qT qSince qLook until balkUntil waitOver leftEarly restT mealAt snackAt snacked shopped shopAt mealRecorded noLearnSaid rrComplained hungry hungerAt homeAt hungerIssue foodLine foodPrice foodReason pricedOut priceRetry avoidB avoidUntil hurtAt rescuer rescueLogged severe glade refunded sawView watched mealSet rounds local night apresGuest stayedNight stn lx lz xAt xEnd xLid xNext xUntil xZone xFinal hotel owner homeTries nap napped px py pz gone rack snowSkis hubLoop told viewL evt evSeat evB evDone noLift heard triedZ hops rqB rs bike bikeLaps bikeRuns bikeHard bkB bkPick bs priv tourN loBook shopper wantsGear wantsTune family owl first learnLaps cls clv mud xTries dl swp ws'.split(' ');
+const GUEST_FIELDS = 'id noCross car name ab pref fs fsr pat qh stam explore sat fat leaveAt lane ph tf ta jc pc hc seen seenLift runs vert th tuber treated tub st x z tx tz yaw then leaving onSkis T L s nb ns chair seat qStart qPrior qHopT spend fancy apres apresDone leisDone swam lunchAt arrT ate skipped bl blRate warmed needsRental wantsLesson lessoned bus bid svc resume deck sight paid pass qv qT qSince qLook until balkUntil waitOver leftEarly restT mealAt snackAt snacked shopped shopAt mealRecorded noLearnSaid rrComplained hungry hungerAt homeAt hungerIssue foodLine foodPrice foodReason pricedOut priceRetry avoidB avoidUntil hurtAt rescuer rescueLogged severe glade refunded sawView watched mealSet rounds local night apresGuest stayedNight stn lx lz xAt xEnd xLid xNext xUntil xZone xFinal hotel owner homeTries over overN nap napped px py pz gone rack snowSkis hubLoop told viewL evt evSeat evB evDone noLift heard triedZ hops rqB rs bike bikeLaps bikeRuns bikeHard bkB bkPick bs priv tourN loBook shopper wantsGear wantsTune family owl first learnLaps cls clv mud xTries dl swp ws'.split(' ');
 // Fields every new guest sets to a number start as 0, so each keeps its number in place rather than a new one per change.
 const GUEST_NUMS = new Set('id ab pref fsr pat qh stam explore sat fat leaveAt lane ph tf ta runs vert x z tx tz yaw s nb ns chair seat qStart qPrior spend lunchAt arrT bl blRate deck'.split(' '));
 const GuestShape = new Function(GUEST_FIELDS.map((k) => `this.${k} = ${GUEST_NUMS.has(k) ? 0 : 'undefined'};`).join('\n'));
@@ -17321,7 +17439,7 @@ function midStop(L, i, staff) {
       if (Z) { g.triedZ = true; g.x = U.a.x; g.z = U.a.z; g.chair = -1; if (rideStop(g, 'zip', 0.25, Z)) continue; g.chair = i; }
     }
     if (g.bike && summerNow() && !g.leaving && bikeMid(g, L)) { today.midOff = today.midOff || {}; today.midOff[L.id] = (today.midOff[L.id] || 0) + 1; continue; } // a bike trail from the mid-station
-    if (g.sight) { keep.push(id); continue; } // sightseers ride to the top for the view
+    if (g.sight || g.over) { keep.push(id); continue; } // sightseers ride to the top for the view, and guests skiing over to their car for the way there
     const memo = new Map(); // each rider weighs it for themselves: one set of notes for the whole chair gave everyone the first rider's view
     const off = exitsV(D, g, 0, memo);
     if (off <= -30 || noisy(off) <= noisy(exitsV(L, g, 0, memo) - 0.25 * midSaved(L) * g.qh)) { keep.push(id); continue; }
@@ -17484,6 +17602,7 @@ function arrive(g) {
     if (!L || !L.open) return crossTo(g, g.xFinal ?? g.xZone, g.xNext);
     L.xq = L.xq || { a: [], b: [] }; L.xq[t.end].push(g.id); g.st = 'xq'; g.qStart = state.time; g.xLid = L.id; g.xEnd = t.end;
   } else if (t.k === 'xwalk') { // walked over to a base of yours
+    if (t.p) return setMove(g, t.p, g.onSkis ? 'glide' : 'walk', { k: 'xwalk' }); // at this base's lot: now across
     crossDone(g);
   } else if (t.k === 'xbus') { // waiting for the base shuttle
     g.st = 'xbq'; g.qSince = state.time;
@@ -17537,6 +17656,11 @@ function updateSki(g, dt) {
   while (g.nb < T.branches.length && T.branches[g.nb].at * 0.5 <= g.s) {
     const b = T.branches[g.nb++];
     if (!canSki(b.trail, g)) continue;
+    if (g.over) { // skiing over to the car: whichever way gets there sooner
+      const R = overWays(g), a = R.T.get(b.trail) ?? Infinity, c = R.rest(T, b.at + 1);
+      if (a < c) { g.seen[T.id] = (g.seen[T.id] || 0) + 1; return startSki(g, b.trail, 0); }
+      if (c < Infinity) continue;
+    }
     const memo = new Map();
     // Both choices include the skiing ahead; the current run still has value after the fork.
     const hb = homeBound(g);
@@ -26299,9 +26423,11 @@ function hotelWake(g) {
 }
 // Heading in for the night: down through a guest area, across to the other base if need be, then to the door.
 function toHotel(g, H) {
+  g.over = undefined;
   if (H.type === 'condo' && H.slope) return toCondo(g, H);
   const s = H.door, A = hubAt(g);
   if (A && !isBase(g) && A.baseSet && A.baseSet.size && !A.baseSet.has(cellKey(Math.round(g.x), Math.round(g.z)))) { const e = hubBaseCell(A, s); if (e && walkHub(g, A, e, { k: 'hubCar' })) return; }
+  if (skiOver(g, s, s)) return;
   if (baseCount() > 1 && baseOf(g) !== baseOf(s)) return crossTo(g, baseOf(s), { k: 'car' });
   setMove(g, { x: s.x + (Math.random() - 0.5) * 1.2, z: s.z + (Math.random() - 0.5) * 0.4 }, 'walk', { k: 'hotel' });
 }
@@ -39175,6 +39301,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.94.2', date: 'Dec 28, 2026', title: 'Fewer long walks', small: true, items: [
+    'Guests who finish the day at the wrong base ride up a lift and ski down to their car when that’s quicker than walking, even if it takes two lifts. Far fewer end up stranded.',
+    'On resorts with several bases, guests are pickier about walking to another base’s lifts. They walk for a short trip, and stay for the lifts beside them rather than hike half a mile.',
+    'Guests walking between two bases keep to the low ground instead of cutting over a hill.',
+    'Bus riders at the wrong base no longer walk over the mountain to their stop.',
+  ] },
   { v: '4.94.1', date: 'Dec 28, 2026', title: 'Voting for People’s Choice', small: true, items: [
     'When First Tracks closes and voting opens, the game tells you once, whichever resort you’re playing, with a button to the photos.',
     'The First Tracks card on the title screen says what the vote is for, how many resorts entered and how many votes you have left.',
