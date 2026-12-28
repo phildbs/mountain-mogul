@@ -664,10 +664,25 @@ button.f-react:hover { border-color: var(--ink-2); }
 .f-new .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .f-new small { color: var(--ink-2); font-size: 12px; font-weight: 400; }
 .f-more { justify-self: center; }
+.f-search { position: relative; }
+.f-search input { width: 100%; box-sizing: border-box; padding: 9px 40px 9px 36px; border: 1px solid var(--line); border-radius: 999px; font: 14px/1.4 var(--ui); color: var(--ink); background: #fff; -webkit-appearance: none; appearance: none; }
+.f-search input::-webkit-search-cancel-button { display: none; } /* ours, so every browser has one */
+.f-search svg { position: absolute; left: 13px; top: 50%; width: 15px; height: 15px; margin-top: -7.5px; fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.f-search button { position: absolute; right: 2px; top: 0; bottom: 0; width: 38px; border: 0; background: none; color: var(--ink-2); font-size: 14px; cursor: pointer; }
+.f-search button:hover { color: var(--accent); }
+.f-rest { display: contents; }
+.f-row mark { background: #ffe39a; color: inherit; border-radius: 3px; }
+.f-hits { display: grid; gap: 4px; margin: 4px 0 2px; }
+.f-hit { position: relative; z-index: 1; border: 0; border-left: 3px solid var(--line); border-radius: 0 8px 8px 0; background: rgba(20, 36, 58, 0.04); padding: 6px 10px; font: 13px/1.4 var(--ui); color: var(--ink-2); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.f-hit:hover { border-left-color: var(--accent); }
+.f-hit b { font-size: 13px; color: var(--ink); }
+.f-hits small { font-size: 12px; color: var(--ink-2); }
+.cmt-list li.f-found { outline: 2px solid var(--accent); outline-offset: -1px; }
 @media (max-width: 600px) {
   .modal-bg#forum { padding: 0; }
   .modal.fmodal { width: 100%; height: 100%; max-height: 100%; min-height: 0; border-radius: 0; padding: 16px 14px calc(16px + env(safe-area-inset-bottom, 0px)); }
   .modal.fmodal h2 { font-size: 28px; }
+  .f-search input { font-size: 16px; } /* smaller and an iPhone zooms the page in */
   .f-resort { grid-template-columns: 72px minmax(0, 1fr) auto; }
   .f-resort .rpic { height: 48px; }
 }
@@ -38604,7 +38619,7 @@ function fMarkAll() {
 
 function openForum(o = {}) {
   closeMenu();
-  FORUM = { view: 'list', cat: FCATS[o.cat] ? o.cat : '', sort: 'latest', list: null, page: 0, more: false, floor: Infinity, votes: new Set(), reported: new Set(), ask: null, err: '', draft: '', nw: { cat: 'general', title: '', body: '', resort: '' }, thread: null, replies: null, reports: null };
+  FORUM = { view: 'list', cat: FCATS[o.cat] ? o.cat : '', sort: 'latest', list: null, page: 0, more: false, floor: Infinity, votes: new Set(), reported: new Set(), ask: null, err: '', draft: '', nw: { cat: 'general', title: '', body: '', resort: '' }, thread: null, replies: null, reports: null, q: '', found: null, words: [], sq: 0 };
   $('forum').hidden = false;
   try { if (!fBase()) localStorage.setItem('mm.forumBase', localStorage.getItem('mm.forumSeenAt') || FPEEK.at || new Date().toISOString()); } catch (e) { /* storage blocked */ }
   forumSeen();
@@ -38651,21 +38666,77 @@ async function forumLoad(more) {
     if (r.error) F.err = fMissing(r.error) ? 'The forum isn’t open yet.' : fWhy(r.error);
     else { rows = r.data || []; hasMore = rows.length > FPAGE; rows = rows.slice(0, FPAGE); }
   }
-  if (CLOUD.ready && CLOUD.uid) {
-    const ids = rows.filter((t) => t.cat !== 'blog').map((t) => t.id);
-    if (ids.length) {
-      const v = await CLOUD.sb.from('forum_votes').select('thread_id').in('thread_id', ids).then((x) => x, () => ({}));
-      if (v.data) for (const x of v.data) F.votes.add(x.thread_id);
-    }
-  }
+  await fVotesOf(F, rows);
   if (F !== FORUM || F.cat !== cat || F.sort !== sort) return;
   F.list = more ? (F.list || []).concat(rows) : rows;
   F.page = page; F.more = hasMore;
   forumRender();
 }
-// One thread and its replies. key: its id, or blog-<post> for one of the old blog's posts (its old links).
-async function forumOpen(key) {
+// Which of these threads you've voted for.
+async function fVotesOf(F, rows) {
+  const ids = rows.filter((t) => t.cat !== 'blog').map((t) => t.id); if (!CLOUD.ready || !CLOUD.uid || !ids.length) return;
+  const v = await CLOUD.sb.from('forum_votes').select('thread_id').in('thread_id', ids).then((x) => x, () => ({}));
+  if (v.data) for (const x of v.data) F.votes.add(x.thread_id);
+}
+/* Search (4.99, Phil, Dec 28): every category at once, threads and replies, by words or a player's name. Each word has to
+   be in the same post (any part of a word counts: "lift" finds chairlifts). The server finds them (ilike, nothing new in
+   the database); replies come back under their thread. */
+const FSMAX = [40, 100]; // the newest threads and replies looked at in one search
+const fWords = (q) => [...new Set(String(q || '').toLowerCase().split(/\s+/).map((w) => w.replace(/[%_*"\\]/g, '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')).filter(Boolean))].slice(0, 6);
+const fSearching = (F) => fWords(F.q).join('').length > 1;
+// Phones type curly apostrophes and keyboards straight ones: either finds both.
+const fWordRe = (ws) => new RegExp(`(${ws.map((w) => w.replace(/[.+?^${}()|[\]\/]/g, '\\$&').replace(/['‘’]/g, "['‘’]")).join('|')})`, 'iu');
+const fHasAll = (ws, t) => ws.every((w) => fWordRe([w]).test(t));
+const fUnquoted = (t) => String(t || '').split('\n').filter((l) => !/^>/.test(l)).join('\n');
+const fMark = (t, ws) => String(t).split(fWordRe(ws)).map((x, i) => (i % 2 ? `<mark>${esc(x)}</mark>` : esc(x))).join('');
+// The part of a post around the first word found, or its start.
+function fFoundSnip(t, ws, n = 150) {
+  const s = String(t || '').replace(/\s+/g, ' ').trim(), at = s.search(fWordRe(ws));
+  const from = at > 60 ? s.indexOf(' ', at - 50) + 1 : 0, a = at > 0 && from > at ? at : from; // at is -1 when only the title or a reply has it
+  return (a ? '…' : '') + fMark(fSnip(s.slice(a), n), ws);
+}
+async function forumSearch() {
   const F = FORUM; if (!F) return;
+  clearTimeout(F.st);
+  const ws = fWords(F.q), me = ++F.sq, cur = () => F === FORUM && F.sq === me;
+  if (!CLOUD.ready) { F.found = { err: 'The forum needs a connection to the server.' }; forumRender(); return; }
+  const find = (table, cols, sel, order, n) => {
+    let q = CLOUD.sb.from(table).select(sel);
+    for (const w of ws) q = q.or(cols.map((c) => `${c}.ilike."%${w.replace(/['‘’]/g, '_')}%"`).join(','));
+    return q.order(order, { ascending: false }).limit(n).then((x) => x, (e) => ({ error: e }));
+  };
+  const [a, b] = await Promise.all([find('forum_threads', ['title', 'body', 'name'], FCOLS, 'last_at', FSMAX[0]),
+    find('forum_replies', ['body', 'name'], 'id, thread_id, name, body, created_at', 'id', FSMAX[1])]);
+  if (!cur()) return;
+  let err = a.error || b.error, rows = (a.data || []).slice();
+  const reps = (b.data || []).filter((r) => fHasAll(ws, `${fUnquoted(r.body)}\n${r.name}`)); // a quote of someone else's words isn't a find
+  const own = new Set(rows.map((t) => t.id)), more = [...new Set(reps.map((r) => r.thread_id))].filter((id) => !own.has(id));
+  if (!err && more.length) {
+    const c = await CLOUD.sb.from('forum_threads').select(FCOLS).in('id', more).then((x) => x, (e) => ({ error: e }));
+    err = c.error; rows = rows.concat(c.data || []);
+  }
+  if (!err) await fVotesOf(F, rows);
+  if (!cur()) return;
+  // words in the title first, then whichever has the newest words found
+  const by = {}; for (const r of reps) (by[r.thread_id] = by[r.thread_id] || []).push(r);
+  const rank = (t) => [fHasAll(ws, t.title) ? 1 : 0, Math.max(own.has(t.id) ? fTime(t.created_at) : 0, ...(by[t.id] || []).map((r) => fTime(r.created_at)))];
+  rows = rows.map((t) => [t, rank(t)]).sort((x, y) => y[1][0] - x[1][0] || y[1][1] - x[1][1]).map((x) => x[0]);
+  F.words = ws;
+  F.found = { err: err ? fWhy(err) : '', rows, by, cut: (a.data || []).length >= FSMAX[0] || (b.data || []).length >= FSMAX[1] };
+  forumRender();
+}
+// Typing: searches once you pause.
+function forumType(q) {
+  const F = FORUM; F.q = q; clearTimeout(F.st); F.sq++;
+  if (!fSearching(F)) { F.found = null; if (F.list == null || F.dirty || F.cat === 'reports') { F.dirty = false; forumLoad(); } else forumRender(); return; }
+  F.st = setTimeout(() => { if (F === FORUM) forumSearch(); }, 300);
+  if (!F.found) forumRender();
+}
+function forumUnsearch() { forumType(''); const i = $('fBody').querySelector('[data-f=q]'); if (i) i.focus(); }
+// One thread and its replies. key: its id, or blog-<post> for one of the old blog's posts (its old links).
+async function forumOpen(key, rid) { // rid: a reply to go to (from a search)
+  const F = FORUM; if (!F) return;
+  if (F.view === 'list') F.top = document.querySelector('#forum .fmodal').scrollTop;
   key = String(key);
   F.view = 'thread'; F.thread = null; F.replies = null; F.ask = null; F.terr = ''; F.since = 0;
   forumRender(); forumTop();
@@ -38691,6 +38762,8 @@ async function forumOpen(key) {
   // what came since you last read it is marked New, and the first new reply scrolls into view
   if (t) { F.since = fBase() ? fReadAt(t.id) : 0; fMarkRead(t); }
   forumRender();
+  const hit = rid && $('fBody').querySelector(`.cmt-list li[data-r="${rid}"]`);
+  if (hit) { hit.classList.add('f-found'); hit.scrollIntoView({ block: 'center' }); return; }
   const first = $('fBody').querySelector('.cmt-list li.f-new');
   if (first && !(F.since && fTime(t.created_at) > F.since)) first.scrollIntoView({ block: 'center' });
 }
@@ -38729,24 +38802,34 @@ async function forumReports() {
 // Back to the list: loaded again if anything was written since (a new thread, a reply, a change).
 function forumBack() {
   const F = FORUM; F.view = 'list'; F.thread = null; F.ask = null;
+  if (fSearching(F)) { // back to what was found, where you left it
+    if (F.dirty) { F.dirty = false; F.list = null; forumSearch(); }
+    forumRender(); const m = document.querySelector('#forum .fmodal'); if (m) m.scrollTop = F.top || 0;
+    return;
+  }
   if (F.list == null || F.dirty || F.cat === 'reports') { F.dirty = false; forumLoad(); } else forumRender();
 }
 const forumTop = () => { const m = document.querySelector('#forum .fmodal'); if (m) m.scrollTop = 0; };
 function forumRender() {
   const F = FORUM, body = $('fBody'); if (!F || !body) return;
   $('fTitle').textContent = F.view === 'new' ? 'New thread' : 'Forum';
-  body.innerHTML = F.view === 'thread' ? forumThreadHtml() : F.view === 'new' ? forumNewHtml() : forumListHtml();
+  if (F.view === 'list') { // the search box stays put while the list under it changes, so typing (and a phone's keyboard) isn't cut off
+    if (!body.querySelector('.f-search')) body.innerHTML = `<form class="f-search" data-f="searchForm" role="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="5"/><path d="M10.5 10.5 L15 15"/></svg><input type="search" data-f="q" maxlength="80" autocomplete="off" enterkeyhint="search" placeholder="Search threads and replies" aria-label="Search threads and replies"><button type="button" data-f="unsearch" aria-label="Clear the search">✕</button></form><div class="f-rest"></div>`;
+    const i = body.querySelector('[data-f=q]'); if (i.value !== F.q) i.value = F.q;
+    body.querySelector('[data-f=unsearch]').hidden = !F.q;
+    body.querySelector('.f-rest').innerHTML = forumListHtml();
+  } else body.innerHTML = F.view === 'thread' ? forumThreadHtml() : forumNewHtml();
   const ta = body.querySelector('textarea[data-f=reply]'); if (ta) ta.value = F.draft;
   const nt = body.querySelector('[data-f=ntitle]'); if (nt) { nt.value = F.nw.title; body.querySelector('[data-f=nbody]').value = F.nw.body; }
   forumLeft();
   rpicWatch(body);
 }
 function forumListHtml() {
-  const F = FORUM, boss = fBoss();
+  const F = FORUM, boss = fBoss(), find = fSearching(F), ws = F.words;
   const cats = [['', 'All'], ...Object.entries(FCATS).map(([k, [n, ic]]) => [k, `${ic} ${n}`])];
   if (boss) cats.push(['reports', `⚑ Reports${F.reports && F.reports.length ? ` (${F.reports.length})` : ''}`]);
-  const chips = `<div class="shelf-chips f-cats" role="group" aria-label="Categories">${cats.map(([k, n]) => `<button data-f="cat" data-v="${k}" aria-pressed="${F.cat === k}">${n}</button>`).join('')}</div>`;
-  if (F.cat === 'reports') return chips + forumReportsHtml();
+  const chips = `<div class="shelf-chips f-cats" role="group" aria-label="Categories">${cats.map(([k, n]) => `<button data-f="cat" data-v="${k}" aria-pressed="${!find && F.cat === k}">${n}</button>`).join('')}</div>`;
+  if (F.cat === 'reports' && !find) return chips + forumReportsHtml();
   const sort = F.cat === 'blog' ? '' : `<div class="f-sort" role="group" aria-label="Sort"><button data-f="sort" data-v="latest" aria-pressed="${F.sort === 'latest'}">Latest</button><button data-f="sort" data-v="top" aria-pressed="${F.sort === 'top'}">Top</button></div>`;
   const rm = fReadMap(), unread = (F.list || []).filter((t) => fUnread(t, rm)).length;
   const markAll = unread ? '<button class="linkb f-markall" data-f="markAll">Mark all read</button>' : '';
@@ -38754,12 +38837,21 @@ function forumListHtml() {
   const intro = `<p class="help">${esc(FINTRO[F.cat] || '')}${F.cat === 'bugs' ? ' Trouble with your own saves or account? <button class="linkb" data-f="feedback">Send it privately</button> instead: it includes your resort’s details.' : ''}</p>`;
   const row = (t) => {
     const blog = t.cat === 'blog';
-    const tags = `${t.pinned ? '<span class="f-pin">📌 Pinned</span>' : ''}${F.cat ? '' : fCatTag(t.cat)}${fStatusTag(t)}${t.locked ? '<span class="f-lock">🔒 Locked</span>' : ''}`;
-    const nu = fUnread(t, rm);
+    const tags = `${t.pinned ? '<span class="f-pin">📌 Pinned</span>' : ''}${F.cat && !find ? '' : fCatTag(t.cat)}${fStatusTag(t)}${t.locked ? '<span class="f-lock">🔒 Locked</span>' : ''}`;
+    const nu = fUnread(t, rm), hits = (find && F.found.by[t.id]) || [];
+    const hitsHtml = hits.length ? `<span class="f-hits">${hits.slice(0, 3).map((r) => `<button type="button" class="f-hit" data-f="open" data-v="${esc(fKey(t))}" data-r="${r.id}">↩ <b>${fMark(r.name, ws)}</b> · ${esc(ago(Date.parse(r.created_at)))}<br>${fFoundSnip(fUnquoted(r.body), ws)}</button>`).join('')}${hits.length > 3 ? `<small>and ${hits.length - 3} more ${hits.length === 4 ? 'reply' : 'replies'}</small>` : ''}</span>` : '';
     // (4.66) Not one big button any more, so the author's name can open their card: the title's button covers the row.
-    return `<li class="f-row${nu ? ' f-unread' : ''}">${tags ? `<span class="f-tags">${tags}</span>` : ''}<b><button type="button" class="f-open" data-f="open" data-v="${esc(fKey(t))}">${nu ? '<i class="f-dot" role="img" aria-label="New" title="New since you last read it"></i>' : ''}${esc(t.title)}</button></b><span class="f-snip">${esc(fSnip(t.body))}</span>
+    return `<li class="f-row${nu ? ' f-unread' : ''}">${tags ? `<span class="f-tags">${tags}</span>` : ''}<b><button type="button" class="f-open" data-f="open" data-v="${esc(fKey(t))}">${nu ? '<i class="f-dot" role="img" aria-label="New" title="New since you last read it"></i>' : ''}${find ? fMark(t.title, ws) : esc(t.title)}</button></b><span class="f-snip">${find ? fFoundSnip(t.body, ws) : esc(fSnip(t.body))}</span>${hitsHtml}
       <span class="f-meta"><span>${whoLink(t.user_id, t.name)}${t.dev ? ' <span class="cmt-tag">Developer</span>' : ''}</span><span>${esc(blog ? dateLabelOf(Date.parse(t.created_at)) : ago(Date.parse(t.last_at)))}</span><span>💬 ${t.replies || 0}</span>${blog ? '' : `<span${F.votes.has(t.id) ? ' class="on"' : ''}>👍 ${t.votes || 0}</span>`}</span></li>`;
   };
+  if (find) {
+    const R = F.found, say = (h) => `<p class="help" role="status">${h}</p>`;
+    if (!R) return chips + say('Searching…');
+    if (R.err) return chips + say(esc(R.err));
+    const n = R.rows.length, rn = Object.values(R.by).reduce((x, l) => x + l.length, 0), what = `“${esc(ws.join(' '))}”`;
+    if (!n) return chips + say(`Nothing found for ${what}. Try fewer or shorter words.`) + '<button class="btn secondary f-more" data-f="new">Start a thread about it</button>';
+    return chips + say(`${n} ${n === 1 ? 'thread' : 'threads'} for ${what}${rn ? `, with ${rn} matching ${rn === 1 ? 'reply' : 'replies'}` : ''}.${R.cut ? ' These are the newest: add a word to narrow it down.' : ''}`) + `<ul class="f-list">${R.rows.map(row).join('')}</ul>`;
+  }
   const list = F.list == null ? '<p class="help">Loading…</p>'
     : F.list.length ? `<ul class="f-list">${F.list.map(row).join('')}</ul>`
     : F.err ? `<p class="help">${esc(F.err)}</p>` : `<p class="help">Nothing here yet.${F.cat === 'blog' ? '' : ' Start the first thread!'}</p>`;
@@ -38795,7 +38887,7 @@ function forumComposer(t) {
 }
 function forumThreadHtml() {
   const F = FORUM, t = F.thread, boss = fBoss();
-  const back = `<button class="link back" data-f="back">‹ ${F.cat && F.cat !== 'reports' ? esc(FCATS[F.cat][0]) : F.cat === 'reports' ? 'Reports' : 'Forum'}</button>`;
+  const back = `<button class="link back" data-f="back">‹ ${fSearching(F) ? 'Search results' : F.cat && F.cat !== 'reports' ? esc(FCATS[F.cat][0]) : F.cat === 'reports' ? 'Reports' : 'Forum'}</button>`;
   if (!t) return back + `<p class="help">${esc(F.terr || 'Loading…')}</p>`;
   const blog = t.cat === 'blog', me = t.user_id && t.user_id === CLOUD.uid;
   const tags = `${t.pinned ? '<span class="f-pin">📌 Pinned</span>' : ''}${fCatTag(t.cat)}${fStatusTag(t)}${t.locked ? '<span class="f-lock">🔒 Locked</span>' : ''}`;
@@ -38824,7 +38916,7 @@ function forumThreadHtml() {
     const a = [qBtn(r.id), (mine || boss) && (F.ask === 'd' + k ? `<button data-f="delYes" data-k="${kindR}" data-id="${r.id}">Really take it down?</button><button data-f="no">Keep it</button>` : `<button data-f="del" data-k="${kindR}" data-id="${r.id}">${mine ? 'Delete' : 'Take down'}</button>`),
       !mine && CLOUD.ready && CLOUD.uid && (F.reported.has(k) ? '<small>Reported</small>' : F.ask === 'r' + k ? `<button data-f="repYes" data-k="${kindR}" data-id="${r.id}">Report it to the game’s owner?</button><button data-f="no">Cancel</button>` : `<button data-f="rep" data-k="${kindR}" data-id="${r.id}">Report</button>`)].filter(Boolean).join('');
     const nu = F.since && !mine && fTime(r.created_at) > F.since;
-    return `<li${nu ? ' class="f-new"' : ''}><div class="cmt-who">${nu ? '<span class="f-newtag">New</span>' : ''}<b>${whoLink(r.user_id, r.name)}</b>${r.dev ? '<span class="cmt-tag">Developer</span>' : r.user_id && r.user_id === t.user_id ? '<span class="cmt-tag op">Started it</span>' : ''}<small>${esc(ago(Date.parse(r.created_at)))}</small></div>${fParas(r.body)}${fResort(r)}${a ? `<div class="cmt-acts">${a}</div>` : ''}</li>`;
+    return `<li data-r="${r.id}"${nu ? ' class="f-new"' : ''}><div class="cmt-who">${nu ? '<span class="f-newtag">New</span>' : ''}<b>${whoLink(r.user_id, r.name)}</b>${r.dev ? '<span class="cmt-tag">Developer</span>' : r.user_id && r.user_id === t.user_id ? '<span class="cmt-tag op">Started it</span>' : ''}<small>${esc(ago(Date.parse(r.created_at)))}</small></div>${fParas(r.body)}${fResort(r)}${a ? `<div class="cmt-acts">${a}</div>` : ''}</li>`;
   };
   const tnew = F.since && !me && fTime(t.created_at) > F.since;
   return `${back}<article class="f-post">${tags || tnew ? `<div class="f-tags">${tnew ? '<span class="f-newtag">New</span>' : ''}${tags}</div>` : ''}<h3>${esc(t.title)}</h3>
@@ -38894,7 +38986,7 @@ async function forumVote() {
   if (r.error) { toast(fWhy(r.error), true); return; }
   if (on) F.votes.add(t.id); else F.votes.delete(t.id);
   t.votes = typeof r.data === 'number' ? r.data : t.votes;
-  const row = (F.list || []).find((x) => x.id === t.id); if (row) row.votes = t.votes;
+  for (const x of [...(F.list || []), ...((F.found && F.found.rows) || [])]) if (x.id === t.id) x.votes = t.votes;
   forumRender();
 }
 async function forumShare() {
@@ -38928,6 +39020,7 @@ async function forumMod(set) {
 }
 $('fBody').addEventListener('input', (e) => {
   const F = FORUM, f = e.target.dataset.f; if (!F) return;
+  if (f === 'q') { forumType(e.target.value); return; }
   if (f === 'reply') F.draft = e.target.value;
   if (f === 'ntitle') F.nw.title = e.target.value;
   if (f === 'nbody') F.nw.body = e.target.value;
@@ -38941,16 +39034,17 @@ $('fBody').addEventListener('change', (e) => {
   if (f === 'modcat') forumMod({ cat: e.target.value });
   if (f === 'modstatus') forumMod({ status: e.target.value });
 });
-$('fBody').addEventListener('submit', (e) => { e.preventDefault(); if (e.target.dataset.f === 'replyForm') forumSend(); else if (e.target.dataset.f === 'newForm') forumPost(); });
+$('fBody').addEventListener('submit', (e) => { e.preventDefault(); if (e.target.dataset.f === 'searchForm') { if (FORUM && fSearching(FORUM)) forumSearch(); if (isCoarse) document.activeElement.blur(); /* puts the phone's keyboard away */ } else if (e.target.dataset.f === 'replyForm') forumSend(); else if (e.target.dataset.f === 'newForm') forumPost(); });
 $('fBody').addEventListener('keydown', (e) => { if (e.target.matches('textarea') && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (e.target.dataset.f === 'reply') forumSend(); else forumPost(); } });
 $('fBody').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-f]'), F = FORUM; if (!b || !F || b.tagName === 'FORM' || b.tagName === 'SELECT' || b.tagName === 'INPUT' || b.tagName === 'TEXTAREA' || b.disabled) return;
   const f = b.dataset.f, v = b.dataset.v, k = b.dataset.k, id = +b.dataset.id;
-  if (f === 'cat') { F.cat = v; F.view = 'list'; if (v === 'blog' || v === 'reports') F.sort = 'latest'; else if (v === 'ideas' && F.sort === 'latest' && !F.sorted) F.sort = 'top'; forumLoad(); forumTop(); }
+  if (f === 'cat') { F.q = ''; F.found = null; F.sq++; clearTimeout(F.st); F.cat = v; F.view = 'list'; if (v === 'blog' || v === 'reports') F.sort = 'latest'; else if (v === 'ideas' && F.sort === 'latest' && !F.sorted) F.sort = 'top'; forumLoad(); forumTop(); }
   else if (f === 'sort') { F.sort = v; F.sorted = true; forumLoad(); }
   else if (f === 'more') { b.disabled = true; forumLoad(true); }
   else if (f === 'markAll') fMarkAll();
-  else if (f === 'open') forumOpen(v);
+  else if (f === 'open') forumOpen(v, b.dataset.r);
+  else if (f === 'unsearch') forumUnsearch();
   else if (f === 'back') forumBack();
   else if (f === 'new') { F.view = 'new'; if (FCATS[F.cat]) F.nw.cat = F.cat; forumRender(); forumTop(); const i = $('fBody').querySelector('[data-f=ntitle]'); if (i && matchMedia('(pointer: fine)').matches) i.focus(); }
   else if (f === 'feedback') { closeForum(); openFeedback(); }
@@ -38965,7 +39059,7 @@ $('fBody').addEventListener('click', async (e) => {
   else if (f === 'delYes') {
     F.ask = null; b.disabled = true;
     if (!(await forumDelete(k, id))) { forumRender(); return; }
-    if (k === 'thread') { F.view = 'list'; F.thread = null; forumLoad(); } else await forumOpen(fKey(F.thread));
+    if (k === 'thread') forumBack(); else await forumOpen(fKey(F.thread));
   } else if (f === 'repYes') {
     F.ask = null; b.disabled = true;
     const r = await CLOUD.sb.from('forum_reports').insert({ kind: k, target: id }).then((x) => x, (x) => ({ error: x }));
@@ -38987,7 +39081,7 @@ $('forum').addEventListener('click', (e) => { if (e.target === $('forum')) close
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || $('forum').hidden || !$('cmtBox').hidden) return;
   e.stopPropagation();
-  if (FORUM && FORUM.view !== 'list') forumBack(); else closeForum();
+  if (FORUM && FORUM.view !== 'list') forumBack(); else if (FORUM && FORUM.q) forumUnsearch(); else closeForum();
 }, true);
 
 /* =====================================================================
@@ -40049,7 +40143,7 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
-  { v: '4.99.0', date: 'Dec 28, 2026', title: 'Lifts that turn',
+  { v: '4.100.0', date: 'Dec 28, 2026', title: 'Lifts that turn',
     sum: 'Add a mid-station while you’re placing a chairlift or gondola, with the + on its line. Drag its marker off the line and the lift turns there. Lifts you already have can turn too: add a mid-station from the lift’s card, or move the one it has.', items: [
     'New: add a mid-station while you’re placing a lift. Press the + halfway along the line, or turn on Mid-station in the New lift panel. You pay for it all at once.',
     'New: a lift can turn at its mid-station, up to 90 degrees either way. Drag the mid-station’s marker off the line to turn it, or back near the line to run straight again. The marker shows how sharp the turn is.',
@@ -40058,6 +40152,12 @@ const CHANGES = [
     'Turning mid-stations have a new building with a round middle and an arm along each half of the lift. Guests wait beside it.',
     'The path of a lift you’re placing or moving now shows over the trees.',
     'Thanks to ColdBird on the forum for the idea!'] },
+  { v: '4.99.0', date: 'Dec 28, 2026', title: 'Search the forum',
+    sum: 'The forum has a search box at the top. Type a word or a player’s name to find threads and replies in every category.', items: [
+    'Search the forum: a box at the top finds threads and replies in every category as you type.',
+    'Replies that match show under their thread. Tap one to go straight to it.',
+    'Search for a player’s name to find what they’ve posted. With several words, it finds posts that have them all.',
+    'Going back from a thread returns you to your results.'] },
   { v: '4.98.0', date: 'Dec 28, 2026', title: 'New lift towers',
     sum: 'Lift towers have a new look, and stand where a real lift would need them. Your lifts are redrawn when you open your resort: nothing to do, and rides take just as long.', items: [
     'New lift towers, modeled on real ones: steel tubes with a work frame on top, wheels that tilt with the cable, a ladder, and a pad in your lift’s color. Double chairs stand on painted lattice towers.',
