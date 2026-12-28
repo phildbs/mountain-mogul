@@ -7,7 +7,7 @@ import { startServer, launch, openGame } from './harness.mjs';
 import { bigBuild } from './big-resort.mjs';
 const E = process.env, list = (v) => v.split(',').map(Number), SAVE = E.SAVE;
 const src = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const line = 'const MAX_G = 6500, MAX_CARS = 3120;';
+const line = 'const DAY_G = 6500, MAX_G = 8000, MAX_CARS = 3840;';
 if (!src.includes(line)) throw new Error('the cap line changed: update cap-compare.mjs');
 const NIGHT = +(E.NIGHT || 0), LIMIT = +(E.LIMIT || 0);
 const browser = await launch();
@@ -35,7 +35,7 @@ const day = `(() => {
   return { cap: MAX_G, guests: r.guests, nightGuests: today?.night?.guests ?? r.night?.guests, sat: r.sat, away: r.turnedAway, leftLines: r.leftLines, peak, peakAt: Math.round(peakAt), daySecs: +(ms / 1000).toFixed(1), busyMean: +(mid.reduce((a, b) => a + b, 0) / mid.length).toFixed(2), busyP95: +mid[Math.floor(mid.length * 0.95)].toFixed(2), worst: Math.round(all.at(-1)), ...busy };
 })()`;
 const servers = {};
-for (const cap of list(E.CAPS || '6500,8000,10000')) servers[cap] = await startServer({ source: src.replace(line, `const MAX_G = ${cap}, MAX_CARS = ${Math.round(cap * 0.48)};`) });
+for (const cap of list(E.CAPS || '6500,8000,10000')) servers[cap] = await startServer({ source: src.replace(line, `const DAY_G = ${cap}, MAX_G = ${cap}, MAX_CARS = ${Math.round(cap * 0.48)};`) });
 const open = async (cap) => { const g = await openGame(browser, servers[cap].url, { mountain: 'juniper' }); await g.click('#startBtn'); await g.wait(300); return g; };
 if (!existsSync(SAVE)) { const g = await open(Object.keys(servers)[0]); console.log('built', JSON.stringify(await g.ev(bigBuild))); writeFileSync(SAVE, JSON.stringify(await g.ev('saveData(false)'))); await g.page.close(); }
 const save = readFileSync(SAVE, 'utf8');
