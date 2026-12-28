@@ -31,7 +31,7 @@ export default async function ({ browser, url }) {
   const no = await up(); assert(/choose which to keep/.test(no.err), `the save is refused (${no.err})`); eq(no.lifts, 1, 'and the online copy is untouched');
   await until(`!$('crisis').hidden`);
   const t = await g.ev(`$('crisis').textContent`);
-  assert(/Which resort do you want to keep/.test(t) && /In this browser/.test(t) && /Saved online/.test(t), 'a refused save asks which copy to keep');
+  assert(/Which resort do you want to keep/.test(t) && /In this browser/.test(t) && /Saved online/.test(t) && /0 points from finished winters/.test(t), 'a refused save asks which copy to keep');
   // later: nothing changes, and it asks again when the resort is opened
   await g.click('#pkLater'); eq((await up()).run, 3, 'deciding later changes nothing');
   await g.wait(400); eq(await g.ev(`$('crisis').hidden`), true, 'and it does not nag');
