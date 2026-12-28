@@ -6975,10 +6975,10 @@ const LIFT_GLASS = new THREE.MeshBasicMaterial({ color: 0x3c4a5a });
 const LIFT_SKY = new THREE.MeshBasicMaterial({ color: 0x6d93b3 });
 // the snow banked up to a gondola's platform; bare ground once the snow is gone (styleSnowVisuals)
 const BANK_MAT = new THREE.MeshLambertMaterial({ color: 0xf2f5fa }), BANK_BARE = new THREE.Color(0x5c8a42);
-const LIFT_MATS = [LIFT_GLASS, LIFT_SKY, STEEL, CONCRETE, WOOD, LIFT_BARN, LIFT_BAND, BANK_MAT, CARPET_BELT, CARPET_MAT, CARPET_TUNNEL, BUBBLE_MAT, CABLE_MAT, RIB_MAT, TRAM_WALL, TRAM_DARK_GLASS];
+const TOWER_STEEL = new THREE.MeshLambertMaterial({ color: 0xa0a8b2 }); // lift towers: galvanised, lighter than the stations' frames
+const LIFT_MATS = [LIFT_GLASS, LIFT_SKY, STEEL, TOWER_STEEL, CONCRETE, WOOD, LIFT_BARN, LIFT_BAND, BANK_MAT, CARPET_BELT, CARPET_MAT, CARPET_TUNNEL, BUBBLE_MAT, CABLE_MAT, RIB_MAT, TRAM_WALL, TRAM_DARK_GLASS];
 const POLE_GEO = new THREE.CylinderGeometry(0.045, 0.07, 1, 6).translate(0, 0.5, 0);
 const ARM_GEO = new THREE.BoxGeometry(0.86, 0.07, 0.09);
-const SHEAVE_GEO = new THREE.BoxGeometry(0.16, 0.09, 0.32);
 const PAD_GEO = new THREE.BoxGeometry(1.5, 0.5, 2.5);
 const COLUMN_GEO = new THREE.CylinderGeometry(0.09, 0.12, 0.85, 8).translate(0, 0.425, 0);
 const WHEEL_GEO = new THREE.TorusGeometry(0.33, 0.035, 6, 24);
@@ -7411,65 +7411,132 @@ function stationSize(type, rise = 0, room = 9, flat = 0) {
 const stationFit = (type, lay, top) => { const flat = lay.flat ? lay.flat[+top] : 0, line = lay.line || lay.sup;
   return stationSize(type, lineRise({ sup: line, hlen: lay.hlen }, top, flat), Math.min(...line.filter((q) => !q.term && !q.bare).map((q) => (top ? 1 - q.s : q.s) * lay.hlen), 9), flat); };
 const lineRise = (lay, top, flat = 0) => { const o = flat / lay.hlen, e = Math.min(0.5, o + 1.2 / lay.hlen), y = (d) => cableAt(lay, top ? 1 - d : d); return (y(e) - y(o)) / ((e - o) * lay.hlen); };
-// Chairlift towers are drawn taller than `lay.sup` has them, so chairs pass well over the skiers below (forum thread 55:
-// "towers sit too close to the ground"). The extra height eases in away from the stations, and out again where another
-// lift passes overhead (or about level, beside a station), which keeps the room it had.
-const TOWER_UP = 0.95;
-function raiseLine(L, lay, over) {
-  const { hlen } = lay, ends = lay.sup.filter((p) => p.term), under = over.filter((c) => cableAt(c.o.lay, c.u) > cableAt(lay, c.s) - 0.6);
-  const up = (s) => TOWER_UP * Math.min(...ends.map((p) => clamp((Math.abs(p.s - s) * hlen - 2) / 6, 0, 1)), ...under.map((c) => clamp((Math.abs(c.s - s) * hlen - 4.5) / 6, 0, 1)));
-  const beside = new Set(under.flatMap((c) => { const k = lay.sup.findIndex((p) => p.s >= c.s); return [lay.sup[k - 1], lay.sup[k]]; })); // a tower far from the crossing still pulls the cable up there
-  return lay.sup.map((p) => (p.term || beside.has(p) ? p : { ...p, y: p.y + up(p.s) }));
-}
-// The cable as it's drawn (`lay.line`): it runs level through each chairlift and gondola station and turns onto the slope
-// at a breakover tower just outside (forum thread 49: "the line is not coming into the terminal at the correct angle").
-// Where the ground climbs away from a station it runs level only as far as the chairs clear the snow. A picture only:
-// `lay.sup` still sets ride times, tower counts and how lifts cross. `lay.flat`: how far it runs level, bottom and top.
-function bendLine(L, lay) {
+// The cable as it's drawn (`lay.line`). `lay.sup` still sets ride times, tower counts and how lifts cross; this is only
+// the picture, planned over the towers in `lay.sup`: which to keep and how tall each stands, so that chairs clear the
+// snow at both ends of the seat, towers aren't crowded, and the cable runs smoothly over bumps instead of following
+// each one (feedback, Dec 28: "clipping, or too high or small towers where you don't need them").
+// It runs level through each chairlift and gondola station (forum thread 49). Where the slope falls away outside, a
+// breakover tower turns it down the hill; where the ground climbs, it turns at the station's mouth, with no stub of a
+// tower there. `lay.flat`: how far it runs level, bottom and top. `bare`: a turn with no tower under it.
+const CHAIR_DROP = 0.52, CABIN_DROP = 0.86; // how far a chair or a cabin hangs below the cable
+const LINE_UP = { chair: 2.1, gondola: 2.1, village: 1.9 }; // how tall a tower stands on an even slope
+const LINE_LEVELS = [1.3, 1.5, 1.7, 1.9, 2.1, 2.3, 2.5, 2.7, 2.9, 3.1, 3.3, 3.5, 3.8, 4.1, 4.5, 5, 5.6, 6.4, 7.4, 8.6, 10, 12];
+function drawnLine(L, lay) {
   const { type } = L, { hlen } = lay, gon = GON_LEN[type], len = EXPRESS_LEN[type] || gon;
-  lay.line = lay.high = lay.sup; lay.flat = [0, 0];
+  lay.line = lay.sup; lay.flat = [0, 0];
+  if (dragLift(type)) return dragLine(L, lay);
   if (!seatLift(type) && !gon) return lay;
-  const D = (len ? len / 2 : 1.3) + 0.35, need = (gon ? gonCable(type) - 0.2 : 0.5);
-  const ground = (s) => heightAt(L.a.x + lay.dx * s, L.a.z + lay.dz * s), over = lineCrossings(L);
-  if (!gon) lay.line = raiseLine(L, lay, over);
-  const base = { sup: lay.line, hlen };
-  lay.high = lay.line; // the taller towers, before the bends
-  if (hlen < 4 * D) return lay;
-  for (const top of [false, true]) {
-    const old = lay.line, at = (d) => (top ? 1 - d / hlen : d / hlen), out = (p) => (top ? 1 - p.s : p.s) * hlen;
-    const T = cableAt(lay, at(0)), rise = lineRise(base, top), mid = old.find((p) => p.mid);
-    if (Math.abs(rise) < 0.08 || (mid && out(mid) < 2 * D)) continue;
-    const near = old.filter((p) => !p.term && out(p) < D + 1.6), first = Math.min(...old.filter((p) => out(p) > 0.01).map(out)), tight = first < D + 1.6;
-    const clear = (line) => over.every((c) => { // no closer to a lift it crosses than it was, or than a chair needs
-      const o = c.o.lay, low = o.high && cableAt(o, c.u) < cableAt(lay, c.s) ? cableAt({ sup: o.high }, c.u) - cableAt(o, c.u) : 0; // a lift below that hasn't come down for this one yet
-      const y = cableAt(o.line ? { sup: o.line } : o, c.u) - low, g0 = y - cableAt(base, c.s), g1 = y - cableAt({ sup: line }, c.s); return g0 * g1 > 0 && Math.abs(g1) >= Math.min(Math.abs(g0), 1.3) - 0.05; });
-    const bend = (d) => [...old, { s: at(d), y: T, bend: true, bare: rise > 0 && (d < D || tight) && (!!len || d < 1.05 || tight) }].sort((p, q) => p.s - q.s);
-    let line = null, flat = 0;
-    if (rise < 0) { // the slope falls away outside: the tower stands up to the station's height
-      flat = near.length ? Math.max(...near.map(out)) : D;
-      line = near.length ? old.map((p) => (near.includes(p) ? { ...p, y: Math.max(p.y, T), bend: true } : p)) : bend(D);
-      if (near.some((p) => p.y > T + 0.05) || !clear(line)) line = null;
-    } else for (let d = tight ? Math.min(len ? len / 2 : 0.7, first - 0.5) : D; // a tower close by: the cable turns inside the station, with no second one crowding it
-       d >= 0.4 && !line; d -= 0.15) {
-      const to = Math.min(...old.filter((p) => out(p) > d).map(out)), l = bend(d); let ok = clear(l);
-      for (let k = 1; k <= 24 && ok; k++) { const s = at(to * k / 24), g = ground(s); ok = cableAt({ sup: l }, s) - g >= Math.min(need, cableAt(base, s) - g) - 0.02; }
-      if (ok) { line = l; flat = d; }
+  const px = -lay.dz / hlen, pz = lay.dx / hlen, wide = liftOff(type) + (gon ? 0.25 : chairHalf(type)), drop = gon ? CABIN_DROP : CHAIR_DROP;
+  const pt = (s, o = 0) => ({ x: L.a.x + lay.dx * s + px * o, z: L.a.z + lay.dz * s + pz * o });
+  const ground = (s, o = 0) => { const p = pt(s, o); return Math.max(heightAt(p.x, p.z), pondWaterAt(p.x, p.z)); };
+  const terms = lay.sup.filter((p) => p.term), out = (s) => Math.min(...terms.map((p) => Math.abs(p.s - s))) * hlen;
+  // What the cable has to stay over (lo) and under (hi), every half unit along. By a station it comes down to the platform.
+  const n = Math.max(8, Math.ceil(hlen * 2)), lo = new Float64Array(n + 1), hi = new Float64Array(n + 1).fill(Infinity), under = new Float64Array(n + 1).fill(-Infinity), room = gon ? 1.45 : 1.4;
+  for (let k = 0; k <= n; k++) { const s = k / n, d = out(s), g = ground(s);
+    lo[k] = d < 2.4 ? -Infinity : Math.max(g + lerp(drop + 0.06, room, clamp((d - 2.4) / 5, 0, 1)), Math.max(ground(s, wide), ground(s, -wide)) + drop + lerp(0.04, 0.3, clamp((d - 2.4) / 5, 0, 1))); }
+  const over = (s, w, y) => { for (let k = Math.max(0, Math.floor((s - w / hlen) * n)); k <= Math.min(n, Math.ceil((s + w / hlen) * n)); k++) { under[k] = Math.max(under[k], y); if (out(k / n) > 1) lo[k] = Math.max(lo[k], y); } };
+  // Where lifts cross, both work out the same meeting height from `lay.sup`, whichever is drawn first: the lower one may
+  // rise to a usual height there, and the upper one clears that by what hangs from it.
+  const { near, keep } = lineNeighbors(L);
+  for (const c of near) {
+    const o = c.o, yo = cableAt(o.lay, c.u), ym = cableAt(lay, c.s), up = ym > yo, U = up ? type : o.type, D = up ? o.type : type, yU = Math.max(ym, yo), yL = Math.min(ym, yo);
+    const gap = (U === 'tram' ? 2.1 : LIFT_TYPES[U].cabin ? CABIN_DROP + 0.35 : CHAIR_DROP + 0.35), high = heightAt(c.x, c.z) + (dragLift(D) || snowLift(D) ? 0 : 1.75);
+    const byEnd = U === 'tram' || Math.min(c.u, 1 - c.u) * o.lay.hlen < 8 || out(c.s) < 8;
+    const low = Math.max(yL, byEnd ? Math.min(high, yU - gap) : high), top = Math.max(byEnd ? Math.min(yU, low + gap) : low + gap, snowLift(D) ? yL + 0.4 + gap : 0);
+    const w = clamp(1 / c.sin, 1, 2.5);
+    if (up) over(c.s, w, top); else for (let k = Math.max(0, Math.floor((c.s - w / hlen) * n)); k <= Math.min(n, Math.ceil((c.s + w / hlen) * n)); k++) hi[k] = Math.min(hi[k], low);
+  }
+  for (const e of keep) if (out(e.s) > 6 && !near.some((c) => c.o === e.o && Math.abs(c.s - e.s) * hlen < 4 && cableAt(c.o.lay, c.u) > cableAt(lay, c.s))) over(e.s, 2, e.y + drop); // over another lift's station, not through its roof (unless its own cable is overhead)
+  // Out of each station: level to its mouth, or on to a breakover tower where the ground has dropped far enough for one.
+  const ends = [false, true].map((top) => {
+    const at = (d) => (top ? 1 - d / hlen : d / hlen), e = terms[top ? terms.length - 1 : 0], T = e.y, mouth = Math.min(len ? len / 2 : 1.3, hlen / 5);
+    const rise = lineRise(lay, top), next = Math.min(...terms.filter((p) => p !== e).map((p) => Math.abs(p.s - e.s) * hlen)), stop = [{ s: e.s, y: T, term: true }];
+    if (hlen < 9 || Math.abs(rise) < 0.08) return stop;
+    const free = (d) => { for (let x = 0.5; x <= d + 0.01; x += 0.5) if (c0(hi, at(x), n) < T - 0.01 || (c0(under, at(x), n) > T + 0.01)) return false; return true; }; // no other lift in the way of a level run
+    if (rise < 0 && next > 14) {
+      const mine = lay.sup.filter((p) => !p.term && Math.abs(p.s - e.s) * hlen < 6.5).map((p) => Math.abs(p.s - e.s) * hlen), from = mouth + 0.35;
+      for (const d of [...mine.filter((d) => d >= from), ...Array.from({ length: 8 }, (_, k) => from + k * 0.5)]) {
+        const s = at(d), h = T - ground(s), p = pt(s);
+        if (h < 1.15 || h > 3 || !free(d) || c0(lo, s, n) > T + 0.02 || pondWaterAt(p.x, p.z) > -Infinity || (!mine.includes(d) && (roadDist(p.x, p.z) < ROAD_HW + 0.4 || near.some((c) => Math.abs(c.s - s) * hlen < 2.5)))) continue;
+        lay.flat[+top] = d; stop.push({ s, y: T, bend: true }); return stop;
+      }
     }
-    if (line) { lay.line = line; lay.flat[+top] = flat; }
+    // turn at the mouth, sooner if the ground climbs into the chairs
+    let d = len ? mouth : 0.4; while (d > 0.45 && !free(d)) d -= 0.15; if (rise > 0) while (d > 0.45 && ground(at(d + 0.6)) > T - (gon ? 1.3 : 0.5)) d -= 0.15;
+    lay.flat[+top] = d; stop.push({ s: at(d), y: T, bend: true, bare: true }); return stop;
+  });
+  const line = [...ends[0]], fixed = [...terms.slice(1, -1).map((p) => ({ ...p })), ends[1][ends[1].length - 1]];
+  const inWay = (p) => keepOffLine(pt(p.s), L);
+  for (const e of fixed) { // from each fixed point to the next: the stations' ends, and a mid-station
+    const a = line[line.length - 1], mid = lay.sup.filter((p) => !p.term && p.s > a.s + 1e-6 && p.s < e.s - 1e-6);
+    line.push(...bestTowers(a, e, mid, { hlen, n, lo, hi, ground, inWay, usual: LINE_UP[gon ? type : 'chair'] }), e);
+  }
+  if (ends[1].length > 1) line.push(ends[1][0]);
+  lay.line = line;
+  return lay;
+}
+// A T-bar or platter keeps its towers and heights, less any crowding the next that its cable can do without.
+function dragLine(L, lay) {
+  const up = (s) => heightAt(L.a.x + lay.dx * s, L.a.z + lay.dz * s) + 0.8;
+  for (let k = 1; k < lay.line.length - 1; k++) {
+    const l = lay.line, p = l[k - 1], q = l[k + 1], d = Math.min(l[k].s - p.s, q.s - l[k].s) * lay.hlen;
+    if (l[k].term || d > 5 || (q.s - p.s) * lay.hlen > 13) continue;
+    let ok = true; for (let j = 1; j < 16 && ok; j++) ok = lerp(p.y, q.y, j / 16) >= Math.min(up(lerp(p.s, q.s, j / 16)), cableAt({ sup: l }, lerp(p.s, q.s, j / 16)));
+    if (ok) { lay.line = l.filter((o) => o !== l[k]); k--; }
   }
   return lay;
 }
-// Where other lifts' cables cross this one: how far along each (s here, u there).
-function lineCrossings({ a, b }) {
-  const out = [], dx = b.x - a.x, dz = b.z - a.z;
-  for (const o of world.lifts) {
-    if (!o.lay || snowLift(o.type) || (o.a === a && o.b === b)) continue;
-    const ex = o.b.x - o.a.x, ez = o.b.z - o.a.z, den = dx * ez - dz * ex; if (Math.abs(den) < 1e-6) continue;
-    const s = ((o.a.x - a.x) * ez - (o.a.z - a.z) * ex) / den, u = ((o.a.x - a.x) * dz - (o.a.z - a.z) * dx) / den;
-    if (s > 0 && s < 1 && u > 0 && u < 1) out.push({ o, s, u });
+const c0 = (arr, s, n) => arr[clamp(Math.round(s * n), 0, n)];
+// The best towers between two fixed points: the cheapest way through every choice of tower and height, where a tower
+// costs a little, and an odd height, crowding, a long span, a kink, or cable where it shouldn't be costs more.
+function bestTowers(a, e, mid, { hlen, n, lo, hi, ground, inWay, usual }) {
+  const rows = [[{ y: a.y, c: 0, p: a, m: 0 }]];
+  const pts = [a, ...mid, e];
+  const span = (p, q, y0, y1) => { let bad = 0; const k0 = Math.ceil(p.s * n), k1 = Math.floor(q.s * n), w = 1 / ((q.s - p.s) * n);
+    for (let k = k0; k <= k1; k++) { const y = y0 + (y1 - y0) * (k - p.s * n) * w; if (y < lo[k] - 0.01) bad += lo[k] - y; else if (y > hi[k] + 0.01) bad += y - hi[k]; } return bad * 14; };
+  for (let j = 1; j < pts.length; j++) {
+    const q = pts[j], last = j === pts.length - 1, g = last ? 0 : ground(q.s), blocked = !last && inWay(q) ? 25 : 0;
+    const at = last ? [q.y] : LINE_LEVELS.map((h) => g + h), row = [];
+    for (const y of at) {
+      const h = y - g; let best = null;
+      const own = last ? 0 : blocked + 1.1 + (h > usual ? 1.1 : 3) * (h - usual) ** 2;
+      for (let i = j - 1; i >= 0; i--) {
+        const p = pts[i], d = (q.s - p.s) * hlen; if (i < j - 1 && d > 24) break;
+        const far = (d > 11 ? 0.06 * (d - 11) ** 2 : d < 5.5 && !last && i ? 1.2 * (5.5 - d) : d < 3.5 ? 1.2 * (3.5 - d) : 0);
+        for (const P of rows[i]) {
+          let c = P.c + own + far; if (best && c >= best.c) continue;
+          const m = (y - P.y) / d, turn = i ? m - P.m : 0; c += turn > 0.04 ? (turn - 0.04) * 9 : -turn * 1.2;
+          if (best && c >= best.c) continue;
+          c += span(p, q, P.y, y); if (!best || c < best.c) best = { y, c, m, p: q, from: P };
+        }
+      }
+      row.push(best);
+    }
+    rows.push(row);
   }
+  const out = []; for (let P = rows[rows.length - 1][0].from; P && P.from; P = P.from) out.unshift({ ...P.p, y: P.y });
   return out;
 }
+// The lifts whose cables cross this one (s along it, u along the other), and the stations of others its cable passes over.
+function lineNeighbors(L) {
+  const { a, b } = L, near = [], keep = [], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+  for (const o of world.lifts) {
+    if (!o.lay || (o.a === a && o.b === b)) continue;
+    const ex = o.b.x - o.a.x, ez = o.b.z - o.a.z, den = dx * ez - dz * ex;
+    if (Math.abs(den) > 1e-6) {
+      const s = ((o.a.x - a.x) * ez - (o.a.z - a.z) * ex) / den, u = ((o.a.x - a.x) * dz - (o.a.z - a.z) * dx) / den;
+      if (s > 0 && s < 1 && u > 0 && u < 1) near.push({ o, s, u, x: a.x + dx * s, z: a.z + dz * s, sin: Math.abs(den) / Math.sqrt(l2 * (ex * ex + ez * ez)) });
+    }
+    if (!snowLift(o.type) && o.type !== 'tram') for (const p of [o.a, o.b]) { const s = ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2; if (s > 0 && s < 1 && Math.hypot(a.x + dx * s - p.x, a.z + dz * s - p.z) < 1.5) keep.push({ o, s, y: heightAt(p.x, p.z) + (GON_LEN[o.type] ? 2.2 : 1.45) }); }
+  }
+  return { near, keep };
+}
+// Whether a tower here would stand among another lift's chairs.
+const keepOffLine = (p, L) => world.lifts.some((o) => {
+  if (!o.lay || o.type === 'tram' || (o.a === L.a && o.b === L.b)) return false;
+  const dx = o.b.x - o.a.x, dz = o.b.z - o.a.z, l2 = dx * dx + dz * dz, u = ((p.x - o.a.x) * dx + (p.z - o.a.z) * dz) / l2;
+  return u > 0 && u < 1 && Math.abs((p.x - o.a.x) * dz - (p.z - o.a.z) * dx) / Math.sqrt(l2) < liftOff(o.type) + (seatLift(o.type) ? chairHalf(o.type) : 0.3) + 0.12;
+});
 // An express station's housing over the cable, its floor at the cable's height: white below, a band of windows, and a
 // roof in the lift's colour. Four and six-seaters have a smooth, domed one with a white stripe; the eight-pack's is
 // bigger, with cut corners and a raised glass roof light.
@@ -7687,26 +7754,57 @@ const liftOff = (type) => type === 'carpet' ? 0 : type === 'rope' ? ROPE_OFF : t
 const linePad = (type) => Math.max(0.8, seatLift(type) ? liftOff(type) + chairHalf(type) : 0);
 // How much wider than a double's its stations are, so the chairs clear the operator's hut and a mid-station's posts.
 const stationWide = (type) => seatLift(type) ? Math.max(1, (liftOff(type) + chairHalf(type) + 0.05) / 0.77) : 1;
+// A lift tower, after photos of real ones (LiftBlog, Dec 2026): a tapered steel tube in two lengths, a cross-arm with
+// a work frame over it, a train of wheels each side tipped to the cable's slope, a ladder, and a pad in the lift's colour
+// round its foot. Doubles, the oldest kind, stand on painted lattice; T-bars and platters on a slim pole.
+// `slope`: the cable's here; `wheels`: 5 where it turns, 3 elsewhere.
+const TOWER_TUBE = new THREE.CylinderGeometry(0.82, 1, 1, 8, 1, true).translate(0, 0.5, 0), TOWER_RING = new THREE.CylinderGeometry(1, 1, 1, 8).translate(0, 0.5, 0);
+const TOWER_BAR = new THREE.BoxGeometry(1, 1, 1), SHEAVE_GEO = new THREE.CylinderGeometry(0.042, 0.042, 0.05, 6).rotateZ(Math.PI / 2);
+function liftTower(g, x, gy, z, y, heading, { type, color, off, slope, wheels }) {
+  const t = new THREE.Group(), h = y - gy, drag = dragLift(type), r = drag ? 0.05 : type === 'eight' ? 0.092 : GON_LEN[type] ? 0.076 : EXPRESS_LEN[type] ? 0.08 : 0.07;
+  t.position.set(x, gy, z); t.rotation.y = heading;
+  const add = (geo, mat, px, py, pz, sx, sy, sz, p = t) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.scale.set(sx, sy, sz); m.castShadow = true; p.add(m); return m; };
+  const paint = accentMat(color), head = h + (drag ? 0.03 : 0.1);
+  if (type === 'double') { // four legs drawing in toward the top, braced corner to corner
+    const w0 = 0.09 + 0.022 * h, w1 = 0.055, bays = Math.max(2, Math.round(h / 0.45)), at = (k) => [lerp(w0, w1, k / bays), (head + 0.15) * k / bays - 0.15];
+    const bar = (a, b, w) => { const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), m = add(TOWER_BAR, paint, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, w, d.length(), w); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); };
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) bar([sx * w0, -0.15, sz * w0], [sx * w1, head, sz * w1], 0.026);
+    for (let k = 0; k < bays; k++) { const [a, ya] = at(k), [b, yb] = at(k + 1), f = k % 2 ? 1 : -1; for (const s of [-1, 1]) { bar([f * a, ya, s * a], [-f * b, yb, s * b], 0.016); bar([s * a, ya, f * a], [s * b, yb, -f * b], 0.016); } }
+  } else {
+    const cut = h > 1.7 ? h * 0.42 : 0; // the flange where its two lengths are bolted together
+    if (cut) { add(TOWER_TUBE, TOWER_STEEL, 0, -0.15, 0, r * 1.22, cut + 0.15, r * 1.22); add(TOWER_RING, TOWER_STEEL, 0, cut - 0.02, 0, r * 1.28, 0.045, r * 1.28); }
+    add(TOWER_TUBE, TOWER_STEEL, 0, cut || -0.15, 0, r * (cut ? 1 : 1.15), head - (cut || -0.15), r * (cut ? 1 : 1.15));
+    if (!drag) add(TOWER_BAR, STEEL, 0, (head + 0.55) / 2, -r * 1.25, 0.055, head - 0.55, 0.018); // the ladder
+  }
+  if (!drag) add(TOWER_RING, paint, 0, -0.1, 0, type === 'double' ? 0.17 : r * 1.75, 0.42, type === 'double' ? 0.17 : r * 1.75); // the pad
+  const reach = off + (drag ? 0.03 : 0.02), top = type === 'double' ? paint : TOWER_STEEL;
+  add(TOWER_BAR, top, 0, head, 0, reach * 2, drag ? 0.05 : 0.075, drag ? 0.06 : 0.11);
+  if (!drag) { // the frame the crew lift the cable from
+    const fx = off * 0.8, fy = head + 0.26;
+    for (const s of [-1, 1]) add(TOWER_BAR, top, s * fx * 0.86, head + 0.13, 0, 0.028, 0.26, 0.035);
+    add(TOWER_BAR, top, 0, fy, 0, off * 2 + 0.1, 0.04, 0.05); add(TOWER_BAR, top, 0, head + 0.14, 0, fx * 1.72, 0.018, 0.022);
+  }
+  const n = drag ? 2 : wheels, len = n * 0.1;
+  for (const s of [-1, 1]) {
+    const w = new THREE.Group(); w.position.set(s * (off - 0.035), h, 0); w.rotation.x = -Math.atan(slope); t.add(w); // the cable rolls along the top of the wheels
+    add(TOWER_BAR, STEEL, -s * 0.045, -0.045, 0, 0.03, 0.055, len, w);
+    for (let k = 0; k < n; k++) add(SHEAVE_GEO, LIFT_BAND, 0, -0.045, (k - (n - 1) / 2) * 0.1, 1, 1, 1, w);
+    if (!drag) add(TOWER_BAR, top, -s * 0.12, -0.06, 0, 0.09, 0.014, len + 0.14, w); // where the crew stand
+  }
+  g.add(t);
+}
 function buildLiftVisual(L, lay, withChairs) {
   const g = new THREE.Group();
   const { dx, dz, hlen, heading } = lay;
-  const carpet = L.type === 'carpet', tram = L.type === 'tram', rope = L.type === 'rope', big = L.type === 'eight', off = liftOff(L.type);
+  const carpet = L.type === 'carpet', tram = L.type === 'tram', rope = L.type === 'rope', off = liftOff(L.type);
   const px = -dz / hlen * off, pz = dx / hlen * off;
-  bendLine(L, lay);
+  drawnLine(L, lay);
   for (const s of lay.line) {
     if (s.term || s.belt || s.bare) continue;
     const x = L.a.x + dx * s.s, z = L.a.z + dz * s.s, gy = heightAt(x, z);
     if (tram) { tramTower(g, x, gy, z, s.y, heading); continue; }
-    const pole = new THREE.Mesh(POLE_GEO, STEEL);
-    pole.position.set(x, gy - 0.1, z); pole.scale.y = s.y - gy + 0.1;
-    const arm = new THREE.Mesh(ARM_GEO, STEEL);
-    arm.position.set(x, s.y + 0.02, z); arm.rotation.y = heading;
-    arm.scale.x = Math.max(1, (off + 0.1) / 0.43); if (big) pole.scale.x = pole.scale.z = 1.25;
-    const sh1 = new THREE.Mesh(SHEAVE_GEO, STEEL), sh2 = new THREE.Mesh(SHEAVE_GEO, STEEL);
-    sh1.position.set(x + px, s.y - 0.03, z + pz); sh2.position.set(x - px, s.y - 0.03, z - pz);
-    sh1.rotation.y = sh2.rotation.y = heading;
-    if (s.bend) sh1.scale.z = sh2.scale.z = 1.7; // more wheels where the cable turns
-    for (const m of [pole, arm, sh1, sh2]) { m.castShadow = true; g.add(m); }
+    const e = 0.6 / hlen, slope = (cableAt({ sup: lay.line }, s.s + e) - cableAt({ sup: lay.line }, s.s - e)) / 1.2;
+    liftTower(g, x, gy, z, s.y, heading, { type: L.type, color: L.color, off, slope, wheels: s.bend ? 5 : 3 });
   }
   if (carpet) g.add(carpetVisual(L, lay));
   else if (rope) g.add(ropeVisual(L, lay));
@@ -7959,10 +8057,13 @@ function rerigCrossing(L) {
   for (const o of set) for (const q of world.lifts) if (!set.has(q) && linesCross(o, q)) set.add(q);
   set.delete(L);
   const rank = (o) => liftRank(o.type, o);
-  for (const o of [...set].sort((p, q) => rank(p)[0] - rank(q)[0] || rank(p)[1] - rank(q)[1])) {
-    const lay = layOf(o);
+  const order = [...set].sort((p, q) => rank(p)[0] - rank(q)[0] || rank(p)[1] - rank(q)[1]);
+  const all = order.length && world.lifts.includes(L) ? [...order, L] : order; // L is gone if it's just been taken down
+  // Then each once more, L too, for how it's drawn: that depends on the settled heights of the lifts above and below it.
+  for (const [k, o] of [...order, ...all].entries()) {
+    const lay = k < order.length ? layOf(o) : { ...o.lay };
     const ys = (l) => JSON.stringify([l.sup, l.line].map((q) => q.map((p) => [p.s, p.y])));
-    if (ys(bendLine(o, lay)) === ys(o.lay)) continue;
+    if (ys(drawnLine(o, lay)) === ys(o.lay)) continue;
     const riders = o.riders || [];
     liftGroup.remove(o.group); disposeGroup(o.group);
     o.lay = lay; o.stats = liftStats(o, lay);
@@ -8033,7 +8134,7 @@ function buildBridges(t) {
 }
 function disposeGroup(g) {
   g.traverse((o) => {
-    if (o.geometry && ![POLE_GEO, ARM_GEO, SHEAVE_GEO, PAD_GEO, COLUMN_GEO, WHEEL_GEO, HUT_GEO, ROOF_GEO, ...Object.values(CHAIR_GEOS)].includes(o.geometry)) o.geometry.dispose();
+    if (o.geometry && !SHARED_GEOS().includes(o.geometry)) o.geometry.dispose();
     if (o.material && ![...LIFT_MATS, BLUEPRINT, BLUEPRINT_LINE].includes(o.material) && ![...accentMats.values(), ...LINE_MATS.values()].includes(o.material)) o.material.dispose();
   });
 }
@@ -10841,7 +10942,7 @@ function planVisual(p) {
   p.group = g;
   planGroup.add(g);
 }
-const SHARED_GEOS = () => [POLE_GEO, ARM_GEO, SHEAVE_GEO, PAD_GEO, COLUMN_GEO, WHEEL_GEO, HUT_GEO, ROOF_GEO, ...Object.values(CHAIR_GEOS)];
+const SHARED_GEOS = () => [POLE_GEO, ARM_GEO, TOWER_TUBE, TOWER_RING, TOWER_BAR, SHEAVE_GEO, PAD_GEO, COLUMN_GEO, WHEEL_GEO, HUT_GEO, ROOF_GEO, ...Object.values(CHAIR_GEOS)];
 function removePlanVisual(p) {
   if (!p.group) return;
   planGroup.remove(p.group);
@@ -32881,8 +32982,8 @@ function liftDemo() {
     E.type = type; if (!canBubble(type)) E.bubble = undefined; E.name = `Summit ${LIFT_TYPES[type].name}`; E.color = { gondola: 0x2565d4, tbar: 0xe0a21b }[type] || 0xd8502a; rebuildLift(E); E.riders = Array.from({ length: E.chairCount }, () => []); E.queue = queue; computeNetwork(); syncLabels();
     for (const g of on) { g.x = E.a.x; g.z = E.a.z; g.chair = -1; baseDecision(g); }
   };
-  const chairs = ['gondola', 'tbar', 'quad', 'hsq', 'six', 'eight'];
-  let top = false;
+  const chairs = ['gondola', 'tbar', 'double', 'quad', 'hsq', 'six', 'eight'];
+  let top = false, nth = 0, X = null; // X: a gondola built across it
   const of = (type) => world.lifts.find((L) => L.type === type);
   const look = (p, h) => { stopFollow(); camTween = null; glide = null; cam.target.set(p.x, heightAt(p.x, p.z), p.z); cam.viewH = h; cam.viewGoal = null; updateCamera(); };
   const show = (type) => { const L = of(type); if (!L) return toast('That one didn’t fit here: build one from Lifts.', true); const bare = isPhone() && chairs.includes(type); if (bare) select(null); else select({ kind: 'lift', obj: L }); look(chairs.includes(type) ? (top ? L.b : L.a) : midAt(L.a, L.b, 0.5), chairs.includes(type) ? 11 : 13); if (isPhone() && !bare) { folded = true; draw(); } };
@@ -32891,8 +32992,9 @@ function liftDemo() {
   el.id = 'liftDemo'; el.className = 'panel';
   el.style.cssText = 'position:fixed;left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:30;width:280px;max-width:calc(100vw - 24px);padding:10px 12px;font-size:13px';
   document.body.appendChild(el);
-  const draw = () => { el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Lifts preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px">${folded ? 'Show' : 'Hide'}</button></div>` + (folded ? '' : `<div class="tabs" style="margin-top:8px">${chairs.map((k) => `<button data-d="${k}" aria-pressed="${E.type === k}">${{ gondola: 'Gondola', tbar: 'T-bar', quad: 'Quad', hsq: 'Express quad', six: 'Six-pack', eight: 'Eight-pack' }[k]}</button>`).join('')}</div>
-    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="line">Place the line</button><button class="btn secondary" data-d="end">${top ? 'Bottom' : 'Top'} station</button><button class="btn secondary" data-d="board">Find a snowboarder</button></div>
+  const draw = () => { el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Lifts preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px">${folded ? 'Show' : 'Hide'}</button></div>` + (folded ? '' : `<div class="tabs" style="margin-top:8px">${chairs.map((k) => `<button data-d="${k}" aria-pressed="${E.type === k}">${{ gondola: 'Gondola', tbar: 'T-bar', double: 'Double', quad: 'Quad', hsq: 'Express quad', six: 'Six-pack', eight: 'Eight-pack' }[k]}</button>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="line">Place the line</button><button class="btn secondary" data-d="end">${top ? 'Bottom' : 'Top'} station</button><button class="btn secondary" data-d="tower">A tower</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="cross">${X ? 'The crossing' : 'Cross it with a gondola'}</button><button class="btn secondary" data-d="board">Find a snowboarder</button></div>
     <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="bubble" ${canBubble(E.type) ? '' : 'disabled'}>Bubbles ${E.bubble ? 'off' : 'on'}</button><button class="btn secondary" data-d="wind">${E.windHold ? 'Calm' : 'Windy'}</button><button class="btn secondary" data-d="again">Start again</button></div>
     <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="pit" ${seatLift(E.type) ? '' : 'disabled'}>Station fence ${E.pit ? 'off' : 'on'}</button><button class="btn secondary" data-d="edge">Trail fences: ${E.departing[0] && E.departing[0].edge ? EDGE_STYLES[E.departing[0].edge.style].toLowerCase() : 'none'}</button></div>
     <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="shut">${hrsShut(E) ? 'Open the lift again' : 'Closing time for this lift'}</button></div>
@@ -32903,6 +33005,14 @@ function liftDemo() {
     const d = b.dataset.d;
     if (d === 'fold') { folded = !folded; draw(); }
     else if (d === 'again') location.reload();
+    else if (d === 'tower') { const tw = E.lay.line.filter((p) => !p.term && !p.bare), q = tw[nth++ % tw.length], p = midAt(E.a, E.b, q.s); folded = isPhone(); draw(); select(null); look(p, 7);
+    } else if (d === 'cross') {
+      if (!X) {
+        const m = midAt(E.a, E.b, 0.5), h = E.lay.hlen, px = -E.lay.dz / h, pz = E.lay.dx / h;
+        find: for (let r = 26; r >= 12; r -= 2) for (const k of [r, -r]) for (const t of [0, 5, -5, 10, -10]) { const o = { x: m.x + E.lay.dx / h * t, z: m.z + E.lay.dz / h * t }, i = evalLift({ x: o.x + px * k, z: o.z + pz * k }, { x: o.x - px * k, z: o.z - pz * k }, 'gondola'); if (!i.problems.length) { commitLift(i, 'gondola'); X = world.lifts[world.lifts.length - 1]; break find; } }
+        if (!X) return toast('No room for one here just now.', true); }
+      computeNetwork(); syncLabels(); folded = isPhone(); draw(); select(null); look(midAt(E.a, E.b, 0.5), 22);
+    }
     else if (d === 'bubble') { // riders keep their seats while the chairs change
       const { riders, queue, phase } = E; E.bubble = !E.bubble || undefined; rebuildLift(E); Object.assign(E, { riders, queue, phase }); computeNetwork(); draw(); renderSheet();
     } else if (d === 'wind') { const w = todayWx(); w.wind = w.windPm = E.windHold ? 8 : 70; setWindHolds(w.wind); draw(); refreshTimebar(true); renderSheet();
@@ -39627,6 +39737,14 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.98.0', date: 'Dec 28, 2026', title: 'New lift towers',
+    sum: 'Lift towers have a new look, and stand where a real lift would need them. Your lifts are redrawn when you open your resort: nothing to do, and rides take just as long.', items: [
+    'New lift towers, modeled on real ones: steel tubes with a work frame on top, wheels that tilt with the cable, a ladder, and a pad in your lift’s color. Double chairs stand on painted lattice towers.',
+    'No more stubby towers outside stations, or two towers squeezed together. Lines also use fewer towers.',
+    'Cables run smoothly over bumps and dips instead of following each one.',
+    'Fixed: chairs could touch the snow on a side slope or under another lift, and village gondola cabins could drag along it.',
+    'Where lifts cross, the towers are only as tall as they need to be. Some used to be several times taller than the rest.',
+    'It’s all in how lifts look: ride times, costs and the number of guests they carry are the same. Thanks for the feedback!'] },
   { v: '4.97.0', date: 'Dec 28, 2026', title: 'Two-way lifts, fewer long walks',
     sum: 'Turn on Two-way travel for a chairlift or gondola, as you build it or later on its card, and guests can ride it in both directions, even across level ground. Guests also stop hiking over mountains to get to a lift or their car.', items: [
     'New: Two-way travel, a switch for chairlifts and gondolas, when you place one and on the lift’s card overnight. Guests can board at both stations and ride either way.',

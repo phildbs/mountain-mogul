@@ -1,5 +1,6 @@
 // 4.91.2 Chairlift towers are drawn taller (forum thread 55), so chairs clear the skiers below. Only the picture: ride
 // length, chair count and tower count come from the line without the extra height, and crossing lifts keep their room.
+// (Since 4.98 the drawn line is planned as a whole: scenario 365.)
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url);
@@ -13,11 +14,11 @@ export default async function ({ browser, url }) {
     L.type = was; rebuildLift(L); return out; })()`);
   for (const [k, o] of Object.entries(all)) {
     assert(o.len < 1e-6, `${k}: the ride is as long as before (${JSON.stringify(o)})`);
-    if (k === 'tbar' || k === 'gondola') assert(Math.abs(o.up) < 0.05, `${k}: keeps its height, but for the bends at its stations (${o.up})`);
-    else assert(o.up > 0.6 && o.low > 1.3, `${k}: well over the skiers (${JSON.stringify(o)})`);
+    if (k === 'tbar') assert(Math.abs(o.up) < 0.05, `${k}: keeps its height (${o.up})`);
+    else assert(o.low > 1.3, `${k}: well over the skiers (${JSON.stringify(o)})`);
   }
   // A lift built across it: the one underneath comes down to its old height there, and goes back up when the other is gone.
-  const x = await g.ev(`(() => { const L = world.lifts[0], n = 80, out = {}, gap = (M) => { const c = lineCrossings(L).find((c) => c.o === M); return cableAt({ sup: M.lay.line }, c.u) - cableAt({ sup: L.lay.line }, c.s); };
+  const x = await g.ev(`(() => { const L = world.lifts[0], n = 80, out = {}, gap = (M) => { const c = lineNeighbors(L).near.find((c) => c.o === M); return cableAt({ sup: M.lay.line }, c.u) - cableAt({ sup: L.lay.line }, c.s); };
     state.cash = 1e9; const mid = midAt(L.a, L.b, 0.5), h = L.lay.hlen, px = -L.lay.dz / h, pz = L.lay.dx / h, high = JSON.stringify(L.lay.line.map((p) => p.y));
     for (const type of ['quad', 'gondola']) { let M = null;
       for (let r = 26; r >= 14 && !M; r -= 2) for (const k of [1, -1]) { const p = { x: mid.x + px * r * k, z: mid.z + pz * r * k }, q = { x: mid.x - px * r * k, z: mid.z - pz * r * k }; const i = evalLift(p, q, type); if (i && !i.problems.length) { commitLift(i, type); M = world.lifts[world.lifts.length - 1]; break; } }
