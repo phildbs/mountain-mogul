@@ -7041,43 +7041,106 @@ const ROOF_GEO = new THREE.ConeGeometry(0.48, 0.3, 4).rotateY(Math.PI / 4);
 // One seat per rider, as wide as a skier figure (figures are drawn larger than life,
 // so the chairs are too), so a double visibly carries two and a six-pack six.
 const SEAT_W = 0.16;
-// A gondola cabin: rounded and mostly glass, framed in the lift's colour, on an arm that bends round to its roof.
-// Colours are baked in, like a tram's, so the glass isn't tinted by a bright lift.
-function cabinGeo(color = 0xffffff) {
-  const c = new THREE.Color(color), W = [0.3, 0.4, 0.5], B = [c.r, c.g, c.b], G = [0.36, 0.38, 0.42], w = 0.25, l = 0.31, parts = [
-    [new THREE.BoxGeometry(0.05, 0.05, 0.2).translate(0, -0.01, 0), G], // the grip
-    [new THREE.BoxGeometry(0.032, 0.2, 0.04).translate(0, -0.12, 0.02), G], [new THREE.BoxGeometry(0.032, 0.15, 0.04).rotateX(0.5).translate(0, -0.27, -0.005), G],
-    [new THREE.BoxGeometry(0.07, 0.035, 0.34).translate(0, -0.345, 0), G],
-    [shellGeo(w, -l, l, 0.12, 2, [[-0.82, 0.07], [-0.77, 0.02], [-0.69, 0]]), B],
-    [shellGeo(w, -l, l, 0.12, 2, [[-0.69, 0.006], [-0.6, 0.006], [-0.43, 0.04]]), W],
-    [shellGeo(w, -l, l, 0.12, 2, [[-0.43, 0.032], [-0.395, 0.05], [-0.365, 0.12]]), B],
-  ];
-  for (const z of [-0.13, 0.13]) parts.push([new THREE.BoxGeometry(2 * w - 0.03, 0.27, 0.022).translate(0, -0.56, z), B]); // door posts
-  return mergeGeos(parts.map((q) => q[0]), parts.map((q) => q[1]));
+/* Chairs and cabins (5.0, from feedback: "a bit more realistic, like the station and lift tower overhaul"). Colours are baked
+   in, so steel stays steel and glass isn't tinted by a bright lift. Each comes twice: with every part for close up, and a
+   plain one for further out, where a part would be under a pixel (nearCarriers). */
+const GALV = [0.6, 0.63, 0.68], GALV_DARK = [0.36, 0.38, 0.42], CUSHION = [0.17, 0.18, 0.21], ALU = [0.84, 0.86, 0.89], RUBBER = [0.1, 0.1, 0.12];
+const shade = (C, k) => C.map((v) => Math.min(1, v * k));
+// A set of parts being put together. rod: a tube through some points; pad: a cushion with cut corners.
+function kit() {
+  const geos = [], cols = [], add = (geo, col) => { geos.push(geo); cols.push(col); }, up = new THREE.Vector3(0, 1, 0);
+  return {
+    add, done: () => mergeGeos(geos, cols),
+    box: (w, h, d, x, y, z, col, tilt = 0) => add(new THREE.BoxGeometry(w, h, d).rotateX(tilt).translate(x, y, z), col),
+    rod: (pts, r, col, sides = 5) => { for (let i = 1; i < pts.length; i++) {
+      const a = new THREE.Vector3(...pts[i - 1]), b = new THREE.Vector3(...pts[i]), v = b.clone().sub(a), l = v.length();
+      add(new THREE.CylinderGeometry(r, r, l + r * 0.6, sides, 1, false).applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(up, v.normalize()))).translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2), col);
+    } },
+    pad: (w, h, d, x, y, z, col, tilt = 0) => add(shellGeo(w / 2, -h / 2, h / 2, Math.min(w, h) * 0.22, 2, [[-d / 2, 0], [d / 2 - 0.008, 0], [d / 2, 0.008]]).rotateX(Math.PI / 2 + tilt).translate(x, y, z), col), // its face looks up the line
+    wheel: (r, t, x, y, z, col) => add(new THREE.CylinderGeometry(r, r, t, 9).rotateZ(Math.PI / 2).translate(x, y, z), col),
+  };
 }
-function chairGeo(seats) {
-  const w = seats * SEAT_W;
-  const parts = [
-    [new THREE.BoxGeometry(0.025, 0.42, 0.025).translate(0, -0.21, 0), [0.4, 0.4, 0.44]],
-    [new THREE.BoxGeometry(w, 0.025, 0.025).translate(0, -0.42, -0.02), [0.4, 0.4, 0.44]],
-    [new THREE.BoxGeometry(w, 0.035, 0.13).translate(0, -0.47, 0.03), [1, 1, 1]],
-    [new THREE.BoxGeometry(w, 0.13, 0.025).translate(0, -0.4, -0.04), [1, 1, 1]],
-  ];
-  let total = 0;
-  const geos = parts.map(([g, c]) => { const ng = g.toNonIndexed(); total += ng.attributes.position.count; return [ng, c]; });
-  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3);
-  let o = 0;
-  for (const [g, c] of geos) {
-    const cnt = g.attributes.position.count;
-    pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3);
-    for (let i = 0; i < cnt; i++) col.set(c, (o + i) * 3);
-    o += cnt;
+// What holds on to the cable. A fixed grip is a clamp; an express lift's or a gondola's lets go in the station, so it has a
+// spring, a lever and rollers to run on.
+function gripParts(K, detach) {
+  if (!detach) { K.box(0.045, 0.05, 0.12, 0, 0, 0, GALV_DARK); K.box(0.06, 0.03, 0.05, 0, -0.03, 0, GALV); return; }
+  K.box(0.05, 0.05, 0.2, 0, -0.008, 0, GALV_DARK); K.box(0.085, 0.03, 0.07, 0.03, 0.015, 0, GALV);
+  for (const z of [-0.075, 0.075]) K.wheel(0.03, 0.024, 0.055, 0.02, z, RUBBER);
+  K.rod([[-0.035, 0.012, -0.08], [-0.035, 0.012, 0.08]], 0.017, GALV);
+}
+const colOf = (color) => { const c = new THREE.Color(color); return [c.r, c.g, c.b]; };
+// A gondola cabin: big tinted windows with rounded corners, a sliding door each side with ski racks on it, and a roof that
+// hangs on springs from a bent arm.
+const CAB_W = 0.25, CAB_L = 0.31, cabGlass = (o = 0) => shellGeo(CAB_W + o, -CAB_L - o, CAB_L + o, 0.12, 3, [[-0.7, 0.006], [-0.61, 0.004], [-0.44, 0.036]]);
+function cabinGeo(color, near) {
+  const B = colOf(color), K = kit(), w = CAB_W, l = CAB_L, G = [0.2, 0.27, 0.35], S = [0.42, 0.54, 0.65], n = near ? 3 : 1;
+  const ring = (rows, col) => K.add(shellGeo(w, -l, l, 0.12, n, rows), col);
+  if (!near) {
+    K.box(0.05, 0.06, 0.18, 0, 0, 0, GALV_DARK); K.box(0.03, 0.34, 0.035, 0, -0.18, 0, GALV_DARK);
+    ring([[-0.82, 0.07], [-0.77, 0.02], [-0.69, 0]], B); ring([[-0.69, 0.006], [-0.6, 0.006], [-0.43, 0.04]], [0.3, 0.4, 0.5]); ring([[-0.43, 0.032], [-0.395, 0.05], [-0.365, 0.12]], B);
+    return K.done();
   }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return geo;
+  gripParts(K, true);
+  K.rod([[0.0, -0.02, 0], [0.0, -0.1, 0.03], [0, -0.2, 0.045], [0, -0.285, 0.02], [0, -0.325, 0]], 0.017, GALV, 6); // the arm
+  K.box(0.05, 0.026, 0.3, 0, -0.325, 0, GALV_DARK); for (const z of [-0.12, 0.12]) K.rod([[0, -0.33, z], [0, -0.372, z]], 0.022, RUBBER, 6); // the cradle it hangs in, on two springs
+  ring([[-0.835, 0.075], [-0.8, 0.045]], RUBBER); // bumper
+  ring([[-0.8, 0.04], [-0.76, 0.01], [-0.715, 0]], B); ring([[-0.715, -0.002], [-0.7, -0.002]], ALU);
+  ring([[-0.7, 0.006], [-0.61, 0.004], [-0.565, 0.011]], G); ring([[-0.565, 0.011], [-0.44, 0.036]], S); // the glass, catching the sky higher up
+  ring([[-0.44, 0.026], [-0.425, 0.024], [-0.4, 0.042], [-0.375, 0.1]], B); ring([[-0.375, 0.1], [-0.362, 0.125]], ALU);
+  for (const x of [-1, 1]) { // each side: door posts, the seam between its two leaves, a rail over it and racks on the leaves
+    const at = (y, o = 0) => x * (w - lerp(0.004, 0.036, clamp((y + 0.61) / 0.17, 0, 1)) + o), post = (z, r, col, lo = -0.7) => K.rod([[at(lo, 0.002), lo, z], [at(-0.61, 0.002), -0.61, z], [at(-0.44, 0.002), -0.44, z]], r, col, 4);
+    post(-0.155, 0.011, B); post(0.155, 0.011, B); post(0, 0.006, RUBBER, -0.78);
+    K.box(0.014, 0.016, 0.36, x * (w - 0.022), -0.435, 0, GALV_DARK);
+    for (const z of [-0.08, 0.08]) { K.rod([[at(-0.63, 0.032), -0.63, z - 0.045], [at(-0.63, 0.032), -0.63, z + 0.045]], 0.006, ALU, 4); K.box(0.036, 0.014, 0.1, x * (w + 0.018), -0.745, z, ALU); K.box(0.03, 0.008, 0.008, at(-0.63, 0.016), -0.63, z, ALU); }
+  }
+  for (const z of [-1, 1]) K.rod([[0, -0.7, z * (l - 0.003)], [0, -0.61, z * (l - 0.001)], [0, -0.44, z * (l - 0.033)]], 0.008, B, 4); // the ends
+  return K.done();
+}
+// A chair. Fixed ones have slatted backs, and a double hangs from a pole between its two riders; the rest hang from a frame
+// round the outside. An express chair has a cushion and a headrest for everyone. The safety bar is down, with footrests.
+function chairGeo(type, color, near, bubble) {
+  const seats = LIFT_TYPES[type].seats, w = seats * SEAT_W, C = colOf(color), K = kit(), express = !!EXPRESS_LEN[type], h = w / 2, D = shade(C, 0.62);
+  if (!near) {
+    K.box(0.025, 0.42, 0.025, 0, -0.21, -0.03, GALV); K.box(w, 0.022, 0.022, 0, express ? -0.17 : -0.42, -0.05, GALV);
+    if (seats > 2) for (const x of [-h, h]) K.box(0.02, 0.32, 0.02, x, -0.31, -0.05, GALV);
+    K.box(w, 0.035, 0.14, 0, -0.47, 0.03, express ? CUSHION : D); K.box(w, express ? 0.17 : 0.14, 0.028, 0, express ? -0.375 : -0.395, -0.045, C);
+    return K.done();
+  }
+  gripParts(K, express);
+  const top = -0.125, back = -0.06, r = express ? 0.0125 : 0.011, seatY = -0.475;
+  if (seats === 2) { // round the backs of its riders and under the seat
+    K.rod([[0, -0.02, 0], [0, -0.08, 0], [0, -0.17, back], [0, -0.46, back - 0.008], [0, -0.5, -0.03], [0, -0.5, 0.07]], 0.014, GALV, 6);
+    for (const y of [-0.34, -0.45]) K.rod([[-h + 0.01, y, back], [h - 0.01, y, back]], 0.009, GALV);
+  } else {
+    K.rod(express ? [[0, -0.02, 0], [0, -0.05, 0.012], [0, -0.085, -0.02], [0, top, back]] : [[0, -0.02, 0], [0, -0.06, 0], [0, top, back]], express ? 0.018 : 0.015, GALV, 6);
+    const c = 0.05; // the frame: over the top with rounded shoulders, down each side, and forward under the seat
+    K.rod([[-h, -0.5, back], [-h, top - c, back], [-h + c * 0.35, top - c * 0.35, back], [-h + c, top, back], [h - c, top, back], [h - c * 0.35, top - c * 0.35, back], [h, top - c, back], [h, -0.5, back]], r, GALV);
+    if (seats > 4) K.rod([[-h * 0.5, top, back], [0, top + 0.035, back * 0.6], [h * 0.5, top, back]], r * 0.8, GALV); // braced
+  }
+  for (const x of [-h, h]) { // arms, and the seat's frame
+    K.rod([[x, -0.4, back], [x, -0.395, 0.07], [x, -0.42, 0.085], [x, -0.5, 0.075], [x, -0.505, back]], 0.008, GALV, 4);
+    K.box(0.022, 0.014, 0.1, x, -0.388, 0.015, CUSHION);
+  }
+  K.rod([[-h, -0.503, 0.075], [h, -0.503, 0.075]], 0.009, GALV, 4); K.rod([[-h, -0.503, back], [h, -0.503, back]], 0.009, GALV, 4);
+  if (express) for (let k = 0; k < seats; k++) {
+    const x = (k - (seats - 1) / 2) * SEAT_W;
+    K.pad(SEAT_W - 0.014, 0.15, 0.028, x, -0.385, -0.036, CUSHION, -0.1); K.pad(SEAT_W - 0.02, 0.16, 0.016, x, -0.385, -0.057, C, Math.PI - 0.1); // a cushion, in a shell of the lift's colour
+    K.pad(SEAT_W * 0.72, 0.055, 0.026, x, -0.276, -0.052, C, -0.1);
+    K.box(SEAT_W - 0.012, 0.034, 0.135, x, seatY, 0.022, CUSHION, 0.06); K.box(SEAT_W - 0.012, 0.022, 0.02, x, seatY - 0.007, 0.094, C, 0.06);
+  } else {
+    for (let k = 0; k < 3; k++) K.box(w - 0.016, 0.036, 0.016, 0, -0.43 + k * 0.05, -0.043 - k * 0.006, C, -0.12); // slats
+    for (let k = 0; k < 3; k++) K.box(w - 0.016, 0.018, 0.038, 0, seatY + 0.002, -0.022 + k * 0.046, k === 2 ? C : D);
+    for (let k = 1; k < seats; k++) K.box(0.01, 0.15, 0.01, (k - seats / 2) * SEAT_W, -0.385, -0.058, GALV, -0.12);
+  }
+  // the safety bar
+  const arm = seats === 2 ? h - 0.01 : h - 0.018;
+  for (const x of [-arm, arm]) K.rod([[x, -0.345, back + 0.01], [x, -0.36, 0.09], [x, -0.375, 0.125]], 0.007, GALV_DARK, 4);
+  K.rod([[-arm, -0.375, 0.125], [arm, -0.375, 0.125]], 0.009, express ? CUSHION : GALV_DARK, 5);
+  if (bubble) for (const x of [-h - 0.03, h + 0.03]) { // the ribs the bubble is stretched over
+    const pts = []; for (let k = 0; k <= 8; k++) { const th = lerp(2.5, -0.55, k / 8); pts.push([x, -0.38 + 0.36 * Math.sin(th) * 0.95, 0.04 + 0.36 * Math.cos(th)]); }
+    K.rod(pts, 0.007, GALV_DARK, 4);
+  }
+  return K.done();
 }
 // A magic carpet's 'chairs' are belt slats; a T-bar's are the bars hanging from its cable.
 function tbarGeo() {
@@ -7113,31 +7176,48 @@ function mergeGeos(parts, cols) {
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return geo;
 }
-// A gondola cabin in the lift's colour, with a dark window band and a pale roof, hanging from its grip.
-// A tram cabin: a carriage rolling on the ropes, a hanger, and a big cabin in the lift's colour with a tall band of
-// framed windows all round, a white stripe, a silver roof and a narrower floor. Its floor is TRAM_TERM_H below the
-// ropes, at platform height. Colours are baked in (each tram has its own), so the material stays white.
+// A tram cabin: rounded, with tall tinted windows all round, a double door each side and a white stripe, hung by a steel
+// frame from a carriage whose wheels run on the ropes. Its floor is TRAM_TERM_H below the ropes, at platform height.
+const tramGlass = (o = 0) => shellGeo(0.59 + o, -0.93 - o, 0.93 + o, 0.24, 4, [[-1.33, 0], [-1.14, 0], [-0.83, 0.035]]);
 function tramCabinGeo(color) {
-  const c = new THREE.Color(color), C = [c.r, c.g, c.b], W = [0.52, 0.62, 0.7], S = [0.86, 0.88, 0.9], D = [0.36, 0.38, 0.42], Wh = [0.97, 0.97, 0.96];
-  const parts = [
-    [new THREE.BoxGeometry(0.2, 0.12, 0.8).translate(0, -0.03, 0), D], // carriage
-    [new THREE.BoxGeometry(0.06, 0.5, 0.06).translate(0, -0.33, 0.2), D], [new THREE.BoxGeometry(0.06, 0.5, 0.06).translate(0, -0.33, -0.2), D],
-    [new THREE.BoxGeometry(0.12, 0.08, 1.0).translate(0, -0.6, 0), D],
-    [new THREE.BoxGeometry(1.24, 0.09, 1.92).translate(0, -0.68, 0), S], // roof
-    [new THREE.BoxGeometry(1.2, 0.1, 1.88).translate(0, -0.77, 0), C],
-    [new THREE.BoxGeometry(1.18, 0.46, 1.86).translate(0, -1.05, 0), W], // windows
-    [new THREE.BoxGeometry(1.21, 0.06, 1.89).translate(0, -1.3, 0), Wh],
-    [new THREE.BoxGeometry(1.2, 0.24, 1.88).translate(0, -1.45, 0), C],
-    [new THREE.BoxGeometry(1.0, 0.08, 1.6).translate(0, -1.6, 0), S], // floor
-  ];
-  // window frames: across the cabin (seen on its long sides), along it (seen at its ends) and at the corners
-  for (const z of [-0.47, 0, 0.47]) parts.push([new THREE.BoxGeometry(1.2, 0.46, 0.05).translate(0, -1.05, z), C]);
-  parts.push([new THREE.BoxGeometry(0.05, 0.46, 1.89).translate(0, -1.05, 0), C]);
-  for (const x of [-0.58, 0.58]) for (const z of [-0.92, 0.92]) parts.push([new THREE.BoxGeometry(0.07, 0.46, 0.07).translate(x, -1.05, z), C]);
-  return mergeGeos(parts.map((p) => p[0]), parts.map((p) => p[1]));
+  const C = colOf(color), K = kit(), W = [0.2, 0.27, 0.35], S = [0.42, 0.54, 0.65], Wh = [0.97, 0.97, 0.96], ring = (rows, col, w = 0.6, l = 0.94, q = 0.25) => K.add(shellGeo(w, -l, l, q, 4, rows), col);
+  // the carriage: a beam each side with four wheels
+  for (const x of [-0.1, 0.1]) { K.box(0.03, 0.07, 1.16, x, 0.0, 0, GALV_DARK); for (const z of [-0.5, -0.36, -0.22, -0.08, 0.08, 0.22, 0.36, 0.5]) K.wheel(0.052, 0.03, x * 0.62, 0.0, z, RUBBER); }
+  for (const z of [-0.43, -0.15, 0.15, 0.43]) K.box(0.24, 0.03, 0.04, 0, 0.055, z, GALV);
+  // the hanger: two legs from the pin, down to a frame along the roof
+  K.wheel(0.055, 0.3, 0, -0.045, 0, GALV);
+  for (const x of [-0.13, 0.13]) K.rod([[x, -0.045, 0], [x * 1.25, -0.36, 0], [x * 1.6, -0.62, 0.36]], 0.026, GALV, 6), K.rod([[x * 1.25, -0.36, 0], [x * 1.6, -0.62, -0.36]], 0.026, GALV, 6);
+  K.rod([[-0.17, -0.36, 0], [0.17, -0.36, 0]], 0.02, GALV, 6);
+  for (const z of [-0.36, 0.36]) K.box(0.6, 0.05, 0.07, 0, -0.63, z, GALV_DARK);
+  for (const x of [-0.32, 0.32]) K.rod([[x, -0.655, -0.7], [x, -0.6, -0.68], [x, -0.6, 0.68], [x, -0.655, 0.7]], 0.011, GALV, 4); // roof rails
+  K.box(0.24, 0.03, 0.2, 0, -0.65, 0.62, GALV); // the hatch
+  ring([[-0.77, 0], [-0.7, 0.03], [-0.665, 0.12], [-0.655, 0.3]], ALU); ring([[-0.84, 0.012], [-0.77, -0.006]], C);
+  ring([[-1.33, 0.012], [-1.14, 0.012], [-1.02, 0.026]], W); ring([[-1.02, 0.026], [-0.83, 0.046]], S);
+  ring([[-1.36, -0.004], [-1.325, -0.004]], Wh); ring([[-1.5, 0.018], [-1.44, 0], [-1.36, 0]], C); ring([[-1.56, 0.1], [-1.5, 0.03]], GALV_DARK); K.box(0.9, 0.05, 1.5, 0, -1.6, 0, GALV_DARK);
+  const lean = (y) => lerp(0.012, 0.046, clamp((y + 1.14) / 0.31, 0, 1));
+  for (const x of [-1, 1]) { // the long sides: window posts, and the door with its frame, seam and rubbing strip
+    const post = (z, r, col, lo = -1.33) => K.rod([[x * (0.6 - lean(lo) + 0.004), lo, z], [x * (0.592), -1.14, z], [x * (0.6 - lean(-0.83) + 0.004), -0.83, z]], r, col, 4);
+    for (const z of [-0.62, 0.62]) post(z, 0.017, C); for (const z of [-0.29, 0.29]) post(z, 0.021, C, -1.5); post(0, 0.011, RUBBER, -1.5);
+    K.box(0.03, 0.035, 0.74, x * 0.575, -0.822, 0, GALV_DARK); K.box(0.05, 0.02, 0.6, x * 0.585, -1.505, 0, ALU);
+    for (const z of [-0.05, 0.05]) K.box(0.014, 0.09, 0.014, x * 0.606, -1.24, z, ALU);
+  }
+  for (const z of [-1, 1]) { // the ends: posts and two lamps
+    for (const x of [-0.24, 0.24]) K.rod([[x, -1.33, z * 0.934], [x, -1.14, z * 0.934], [x, -0.83, z * 0.9]], 0.017, C, 4);
+    for (const x of [-0.28, 0.28]) K.box(0.09, 0.05, 0.02, x, -1.43, z * 0.941, [1, 0.97, 0.86]);
+  }
+  return K.done();
 }
-const CHAIR_GEOS = Object.fromEntries(Object.keys(LIFT_TYPES).map((k) => [k,
-  k === 'carpet' ? mergeGeos([new THREE.BoxGeometry(0.5, 0.012, 0.08)]) : k === 'tbar' ? tbarGeo() : k === 'platter' ? platterGeo() : k === 'rope' ? ropeGeo() : k === 'tram' ? tramCabinGeo(0xffffff) : LIFT_TYPES[k].cabin ? cabinGeo() : chairGeo(LIFT_TYPES[k].seats)]));
+const CHAIR_GEOS = Object.fromEntries(['carpet', 'tbar', 'platter', 'rope'].map((k) => [k, k === 'carpet' ? mergeGeos([new THREE.BoxGeometry(0.5, 0.012, 0.08)]) : k === 'tbar' ? tbarGeo() : k === 'platter' ? platterGeo() : ropeGeo()]));
+// The model for a lift's chairs or cabins, shared by every lift of its type and colour.
+const CARRIERS = new Map(), isDrag = (type) => !!CHAIR_GEOS[type];
+function carrierGeo(L, near, color = L.color) {
+  if (isDrag(L.type)) return CHAIR_GEOS[L.type];
+  const T = LIFT_TYPES[L.type], n = near || T.tram, b = !!(n && L.bubble && canBubble(L.type)), key = `${T.tram ? 'tram' : T.cabin ? 'cabin' : L.type}|${color}|${+n}${+b}`;
+  let g = CARRIERS.get(key); if (!g) CARRIERS.set(key, g = T.tram ? tramCabinGeo(color) : T.cabin ? cabinGeo(color, n) : chairGeo(L.type, color, n, b));
+  return g;
+}
+const CAB_GLOW = cabGlass(0.004), TRAM_GLOW = tramGlass(0.004);
+const CARRIER_NEAR = 24, nearCarriers = () => cam.viewH <= CARRIER_NEAR; // closer than this, every part is drawn
 
 // Where lifts cross, one line goes over the other. Surface lifts stay on the snow, gondolas go over chairlifts, and
 // between two of a kind the newer lift goes over, so building a lift never re-rigs the ones already standing.
@@ -7934,7 +8014,7 @@ function buildLiftVisual(L, lay, withChairs) {
   if (carpet) g.add(carpetVisual(L, lay));
   else if (rope) g.add(ropeVisual(L, lay));
   else if (tram) {
-    // the stations' windows, lit like the cabins' after dark (tramLights)
+    // the stations' windows, lit like the cabins' after dark (cabinLights)
     if (withChairs) L.stationGlass = new THREE.MeshBasicMaterial({ color: TRAM_GLASS });
     for (const [p, y, top] of [[L.a, lay.ya, false], [L.b, lay.yb, true]]) g.add(tramStation(p, y, heading, L.color, top, withChairs ? L.stationGlass : null));
   }
@@ -7978,21 +8058,20 @@ function buildLiftVisual(L, lay, withChairs) {
     L.midP = midCum; // how far along the cable a chair passes the mid-station
     const type = LIFT_TYPES[L.type];
     L.chairCount = type.tram ? 2 : Math.max(2, Math.floor(L.total / type.spacing));
-    L.chairs = type.cabin && !type.tram ? new THREE.InstancedMesh(cabinGeo(L.color), new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), L.chairCount) : type.tram ? new THREE.InstancedMesh(tramCabinGeo(L.color), new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), L.chairCount)
-      : new THREE.InstancedMesh(CHAIR_GEOS[L.type], new THREE.MeshLambertMaterial({ color: L.color, vertexColors: true }), L.chairCount);
+    L.chairs = new THREE.InstancedMesh(carrierGeo(L, nearCarriers()), new THREE.MeshLambertMaterial({ color: isDrag(L.type) ? L.color : 0xffffff, vertexColors: true }), L.chairCount);
     L.chairs.castShadow = false;
     L.chairs.frustumCulled = false;
     L.chairs.visible = chairsShown || !!type.tram; // never undefined: three.js draws anything not exactly false, so a resort opened zoomed out drew every chair on it
     L.phase = L.phase || 0;
     g.add(L.chairs);
-    if (type.tram) { // the cabins' windows, lit from inside after dark (tramLights): drawn over the glass, under the frames
-      L.cabinGlow = new THREE.InstancedMesh(new THREE.BoxGeometry(1.185, 0.44, 1.865).translate(0, -1.05, 0), new THREE.MeshBasicMaterial({ color: 0xffcf7a }), L.chairCount);
+    if (type.cabin) { // the cabins' windows, lit from inside after dark (cabinLights): drawn over the glass, behind the posts
+      L.cabinGlow = new THREE.InstancedMesh(type.tram ? TRAM_GLOW : CAB_GLOW, new THREE.MeshBasicMaterial({ color: 0xffcf7a }), L.chairCount);
       L.cabinGlow.frustumCulled = false; L.cabinGlow.visible = false;
       g.add(L.cabinGlow);
-    } else if (L.cabinGlow) L.cabinGlow = null; // a tram changed into another lift
+    } else if (L.cabinGlow) L.cabinGlow = null; // a gondola changed into another lift
     L.cover = L.bubble && canBubble(L.type) ? new THREE.InstancedMesh(bubbleGeo(type.seats), BUBBLE_MAT, L.chairCount) : null;
     if (L.cover) { L.cover.frustumCulled = false; L.cover.visible = chairsShown; L.cover.renderOrder = 2; g.add(L.cover); }
-    placeChairs(L);
+    placeChairs(L); packChairs(L, false);
     L.decks = decks; L.pen = null;
   }
   const out = mergeStatic(g);
@@ -8100,10 +8179,10 @@ function carrierPose(L, i, p, out) {
 const DRAG_LEN = { tbar: 0.62, platter: 0.66 }, DRAG_HIP = 0.34;
 function dragDrop(L, i, p) { const h = p.y - heightAt(p.x, p.z), n = L.riders && L.riders[i]; return Math.max(0.2, n && n.length ? h - DRAG_HIP : Math.min(DRAG_LEN[L.type], h - 0.24)); }
 function placeChairs(L) {
-  const M = L.chairs, k = M.userData, drag = DRAG_LEN[L.type];
+  const k = L.chairs.userData, drag = DRAG_LEN[L.type];
   if (k.ph === L.phase) return; // stopped, or the game is paused: they're where they were
   k.ph = L.phase;
-  const A = M.instanceMatrix.array;
+  const A = k.at || (k.at = new Float32Array(L.chairCount * 16)); k.all = false; // where each one is (packChairs draws them)
   for (let i = 0, o = 0; i < L.chairCount; i++, o += 16) {
     const p = ((L.phase + i * L.total / L.chairCount) % L.total + L.total) % L.total;
     // Chairs face the way they travel: uphill on the way up, downhill on the way back.
@@ -8111,7 +8190,20 @@ function placeChairs(L) {
     A[o] = c; A[o + 1] = 0; A[o + 2] = -n; A[o + 3] = 0; A[o + 4] = 0; A[o + 5] = drag ? dragDrop(L, i, _cp) / drag : 1; A[o + 6] = 0; A[o + 7] = 0;
     A[o + 8] = n; A[o + 9] = 0; A[o + 10] = c; A[o + 11] = 0; A[o + 12] = _cp.x; A[o + 13] = _cp.y; A[o + 14] = _cp.z; A[o + 15] = 1;
   }
-  for (const o of [M, L.cabinGlow, L.cover]) if (o) { if (o !== M) o.instanceMatrix.array.set(A); o.instanceMatrix.needsUpdate = true; }
+}
+// What's drawn: all of them, or close up, where each has all its parts, only the ones on the screen.
+function packChairs(L, few) {
+  const M = L.chairs, k = M.userData, A = k.at, T = M.instanceMatrix.array;
+  if (!few && k.all) return;
+  k.all = !few; let n = L.chairCount;
+  if (!few) T.set(A);
+  else {
+    n = 0;
+    for (let i = 0, o = 0; i < L.chairCount; i++, o += 16) {
+      if (onScreen(A[o + 12], A[o + 13] - 0.4, A[o + 14], 1.4)) { for (let j = 0; j < 16; j++) T[n * 16 + j] = A[o + j]; n++; }
+    }
+  }
+  for (const o of [M, L.cabinGlow, L.cover]) if (o) { if (o !== M) o.instanceMatrix.array.set(T); o.count = n; o.instanceMatrix.needsUpdate = true; }
 }
 // Whether any of a lift's line is on the screen, with room for its chairs. Zoomed in, most lifts aren't: theirs aren't
 // placed or drawn. The view is flat (no perspective), so the line's points put on the screen box it in.
@@ -8125,13 +8217,13 @@ function liftInView(L) {
   const my = 12 / cam.viewH, mx = my * H / W;
   return x0 < 1 + mx && x1 > -1 - mx && y0 < 1 + my && y1 > -1 - my;
 }
-// A running tram's cabins light up inside as dusk falls, like the buildings' windows (updateEveningGlow), and stay lit
+// A running tram's or gondola's cabins light up inside as dusk falls, like the buildings' windows (updateEveningGlow), and stay lit
 // while it runs after dark. A Dusk or Night photo lights them too.
 const _tramWin = new THREE.Color(), TRAM_GLASS = 0x3c4a5a;
-function tramLights(L) {
+function cabinLights(L) {
   const k = lookNow ? (lookLit() ? 1 : 0) : state.phase === 'open' && !state.summer ? sstep(EVENING[0] - 25, EVENING[0] + 15, state.time) : nightK();
   const on = k > 0.02 && (lookLit() || (L.open && !L.windHold && (canLoad(L) || L.riders.some((r) => r.length))));
-  L.cabinGlow.visible = on;
+  L.cabinGlow.visible = on && L.chairs.visible;
   if (on) L.cabinGlow.material.color.copy(_tramWin.setHex(WIN_DAY).lerp(_winB.setHex(WIN_ON), k));
   // the stations stay lit while the resort is open after dark; by day their glass is dark
   if (L.stationGlass) L.stationGlass.color.copy(_tramWin.setHex(TRAM_GLASS).lerp(_winB.setHex(on || state.phase === 'open' || lookLit() ? WIN_ON : TRAM_GLASS), k * 0.9));
@@ -8140,13 +8232,14 @@ let chairsShown = true;
 function updateChairs() {
   const show = cam.viewH <= CHAIR_LOD;
   chairsShown = show;
+  const near = nearCarriers();
   seeView();
   for (const L of world.lifts) {
     const on = isTram(L) || (show && (figAll || liftInView(L))); // trams' big cabins show from any distance
     L.chairs.visible = on; if (L.cover) L.cover.visible = on;
-    if (on) placeChairs(L);
+    if (on) { placeChairs(L); packChairs(L, near && !figAll && !isTram(L) && !isDrag(L.type)); if (L.chairs.userData.near !== near) { L.chairs.userData.near = near; L.chairs.geometry = carrierGeo(L, near); } }
   }
-  for (const L of world.lifts) if (L.cabinGlow) tramLights(L);
+  for (const L of world.lifts) if (L.cabinGlow) cabinLights(L);
   syncFences(); syncEdges();
   const k = lookNow ? (lookLit() ? 1 : 0) : state.phase === 'open' && !state.summer ? sstep(EVENING[0] - 25, EVENING[0] + 15, state.time) : nightK() * 0.35; // a few lamps on overnight
   LIFT_GLASS.color.setHex(TRAM_GLASS).lerp(_winB.setHex(WIN_ON), k * 0.9);
@@ -8174,18 +8267,19 @@ function midLay(lay) {
 }
 function syncMid(L) {
   syncBack(L);
-  if (!L.mid || !L.midP) { L.midLo = L.midUp = null; return; }
+  if (!L.mid || !L.midP) { L.midLo = L.midUp = null; L.midLine = undefined; return; }
   const p = midPos(L.a, L.b, L.mid), part = (o) => Object.defineProperties(o, {
     open: { get: () => L.open }, windHold: { get: () => L.windHold }, planOff: { get: () => L.planOff },
     type: { get: () => L.type }, color: { get: () => L.color }, lay: { get: () => midLay(L.lay) }, name: { get: () => `${L.name} mid-station` },
   });
   L.midLo = part({ id: 'ml' + L.id, parent: L, a: L.a, b: p, fromBase: false, departing: [], transfers: [], feeders: [] });
-  L.midUp = part({ id: 'mu' + L.id, parent: L, a: p, b: L.b, fromBase: false, feeders: [], queue: [], incoming: 0, qVersion: 0, upLen: L.upLen - L.midP, riders: [] });
+  L.midUp = part({ id: 'mu' + L.id, parent: L, a: p, b: L.b, fromBase: false, feeders: [], queue: [], incoming: 0, qVersion: 0, upLen: L.upLen - L.midP, riders: [], pen: null, lineG: null });
   // Its line boards into the seats left free by riders from the bottom (L.midFree, a running average).
   Object.defineProperties(L.midUp, {
-    departing: { get: () => L.departing }, transfers: { get: () => L.transfers }, hubTop: { get: () => L.hubTop },
+    line: { get: () => L.midLine }, departing: { get: () => L.departing }, transfers: { get: () => L.transfers }, hubTop: { get: () => L.hubTop },
     stats: { get: () => ({ cap: Math.max(10, L.stats.cap * (L.midFree ?? 0.6)), ride: L.stats.ride * (1 - L.midP / L.upLen) }) },
   });
+  if (L.midLine && L.group) dressLine(L.midUp);
 }
 function midParts() { return world.lifts.flatMap((L) => (L.back && L.back.net ? [...(L.midUp ? [L.midLo, L.midUp] : []), L.back] : L.midUp ? [L.midLo, L.midUp] : [])); }
 // A two-way lift has a second stop on its lift too: `back`, the ride from its top station to its bottom one. Its line is
@@ -8232,7 +8326,7 @@ function rerigCrossing(L) {
   }
 }
 // Lifts are built on one object shape too (see TrailShape): optional fields made four shapes on one resort.
-const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes bubble two back join link xz outBase cover learn lane lessons lay stats upPath downPath upCum downCum upLen total midP bendAt chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK line pen lineG decks ents okT okL osT osV dsE ds hcE hcN pit sm machine snow snowNat snowHold smRanTonight'.split(' ')));
+const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes bubble two back join link xz outBase cover learn lane lessons lay stats upPath downPath upCum downCum upLen total midP bendAt chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK line midLine pen lineG decks ents okT okL osT osV dsE ds hcE hcN pit sm machine snow snowNat snowHold smRanTonight'.split(' ')));
 const liftShell = (o) => Object.assign(new LiftShape(), o);
 function addLift(L) {
   L.lay = layOf(L);
@@ -10484,14 +10578,17 @@ function upgradeLift(L, type) {
 /* ---------- Lift lines (lift panel › Lift line) ----------
    Where guests wait for a lift, and what keeps them in line (Phil, Dec 23). `L.line`: { ang, shape, fence, col }, saved
    with the lift; without one the line stands where it always has. `ang` is measured at the bottom station from the side
-   guests board on, turning downhill, so it moves with the lift. The wait itself is the same wherever it stands. */
+   guests board on, turning downhill, so it moves with the lift. The wait itself is the same wherever it stands.
+   A mid-station has one too, `L.midLine` (Phil, Dec 28). Here a "stop" S is a lift, for its bottom station, or its midUp. */
 const LINE_ROWS = 12, LINE_STEP = 0.3, LINE_SHAPES = { straight: ['One lane', 1], lanes: ['Back and forth', 3] }, LINE_FENCES = { rope: 'Rope', mesh: 'Mesh fence', none: 'None' };
-const canLine = (L) => !isVillage(L);
+const canLine = (L) => !isVillage(L), liftOf = (S) => S.parent || S;
 // Not up the line, where the chairs leave; and a gondola's only up its snow ramp.
-const lineArc = (type) => (type === 'gondola' ? [-0.7, 0.7] : [-0.85, Math.PI + 0.85]);
+// At a mid-station the line runs on both ways, so it only goes on the side guests board from.
+// Inside a turn there's less room to swing it round.
+const lineArc = (S) => { if (!S.parent) return S.type === 'gondola' ? [-0.7, 0.7] : [-0.85, Math.PI + 0.85]; const B = S.parent.lay.bend, k = B && B.turn < 0 ? clamp((Math.PI + B.turn) / 2 - 0.87, 0, 0.7) : 0.7; return [-k, k]; };
 function cleanLine(l, L) {
   if (!l || typeof l !== 'object' || !canLine(L)) return null;
-  const [a, b] = lineArc(L.type);
+  const [a, b] = lineArc(L);
   return { ang: clamp(Number.isFinite(l.ang) ? l.ang : 0, a, b), shape: Object.hasOwn(LINE_SHAPES, l.shape) ? l.shape : 'straight', fence: Object.hasOwn(LINE_FENCES, l.fence) ? l.fence : 'rope', col: LIFT_COLORS.includes(l.col) ? l.col : L.color };
 }
 // The strip of snow the line takes: `f` runs away from the lift, `n` across it.
@@ -10503,7 +10600,10 @@ function penOf(L, line) {
   const tram = isTram(L), up = tram ? 2.2 : 0.8, hut = tram ? 2.2 : 1.95, back = tram ? 3.6 : dragLift(L.type) ? 1.3 : LIFT_TYPES[L.type].surface ? 0.8 : 2.3, front = tram ? 1.4 : 1.5;
   let r = 0.4;
   const hits = (r) => { for (let k = -4; k <= 4; k++) { const o = hw * k / 4, ex = f.x * r + n.x * o, ez = f.z * r + n.z * o, u = -ex * dz + ez * dx, v = ex * dx + ez * dz; if (u < up && u > -hut && v > -back && v < front) return true; } return false; };
-  while (r < 6 && hits(r)) r += 0.05;
+  // a mid-station's keeps the whole strip clear of the chairs, on each half of the lift
+  const legs = L.parent && [L.parent.lay.heading + Math.PI, L.parent.lay.bend ? L.parent.lay.bend.heading : L.parent.lay.heading].map((h) => [Math.sin(h), Math.cos(h)]), clear = Math.max(0.8, liftOff(L.type) + (L.type === 'gondola' ? 0.5 : chairHalf(L.type) + 0.15));
+  const near = (r) => { for (let i = 0; i <= 6; i++) for (let k = -4; k <= 4; k++) { const e = r + len * i / 6, o = hw * k / 4, x = f.x * e + n.x * o, z = f.z * e + n.z * o; if (legs.some(([lx, lz]) => { const t = Math.max(0, x * lx + z * lz); return Math.hypot(x - lx * t, z - lz * t) < clear; })) return true; } return false; };
+  while (r < 6 && (legs ? near(r) : hits(r))) r += 0.05;
   return { x: L.a.x + f.x * r, z: L.a.z + f.z * r, f, n, lanes, w, lw, hw, len, at: L.a };
 }
 function penSlot(P, k) {
@@ -10568,7 +10668,7 @@ function lineMat(kind, col) {
   return m;
 }
 function lineVisual(L, line, P) {
-  const g = new THREE.Group(), pos = [], uv = [], H = 0.3, V = (o, a) => { const x = P.x + P.f.x * o + P.n.x * a, z = P.z + P.f.z * o + P.n.z * a, y = heightAt(x, z); return new THREE.Vector3(x, y + deckUp(x, z, y, [L]) + 0.02, z); };
+  const g = new THREE.Group(), pos = [], uv = [], H = 0.3, V = (o, a) => { const x = P.x + P.f.x * o + P.n.x * a, z = P.z + P.f.z * o + P.n.z * a, y = heightAt(x, z); return new THREE.Vector3(x, y + deckUp(x, z, y, [liftOf(L)]) + 0.02, z); };
   if (line.fence === 'none') return g;
   const up = new THREE.Vector3(0, 1, 0), rod = (a, b, w, mat) => { const v = b.clone().sub(a), m = new THREE.Mesh(new THREE.BoxGeometry(w, v.length(), w), mat); m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(up, v.normalize()); g.add(m); };
   const lift = (p, h) => p.clone().setY(p.y + h), cloth = lineMat(line.fence, line.col);
@@ -10592,30 +10692,32 @@ function lineVisual(L, line, P) {
   return g;
 }
 // The fence is its own piece of the lift, so changing it leaves the lift and everyone on it alone.
-function dressLine(L) {
-  if (L.lineG && L.lineG.parent) { L.lineG.parent.remove(L.lineG); disposeGroup(L.lineG); }
-  L.lineG = null;
-  const line = L.line = cleanLine(L.line, L) || undefined;
-  L.pen = line ? penOf(L, line) : null; L.qVersion = (L.qVersion || 0) + 1;
+function dressLine(S) {
+  const L = liftOf(S), key = S.parent ? 'midLine' : 'line';
+  if (S.lineG && S.lineG.parent) { S.lineG.parent.remove(S.lineG); disposeGroup(S.lineG); }
+  S.lineG = null;
+  const line = L[key] = cleanLine(L[key], S) || undefined;
+  S.pen = line ? penOf(S, line) : null; S.qVersion = (S.qVersion || 0) + 1;
   if (!line || line.fence === 'none') return;
-  L.lineG = lineVisual(L, line, L.pen);
-  L.lineG.traverse((o) => { if (o.isMesh) { o.castShadow = o.material.map == null; o.receiveShadow = true; } });
-  mergeStatic(L.lineG).traverse((o) => { o.userData.solo = true; }); // not in the lifts' batch: it comes and goes with the lift (syncFences)
-  L.group.add(L.lineG);
+  S.lineG = lineVisual(S, line, S.pen);
+  S.lineG.traverse((o) => { if (o.isMesh) { o.castShadow = o.material.map == null; o.receiveShadow = true; } });
+  mergeStatic(S.lineG).traverse((o) => { o.userData.solo = true; }); // not in the lifts' batch: it comes and goes with the lift (syncFences)
+  L.group.add(S.lineG);
 }
 // The fence comes down while its lift is closed (James Rothman, forum thread 52): once the last of its line has boarded,
 // and overnight. It stays up in a wind hold, which may lift by noon. Overnight, a picked lift shows its fence, and so do
 // the line tool, photos and visits. Looks only.
-function lineUp(L) {
-  const day = state.phase === 'open';
+function lineUp(S) {
+  const L = liftOf(S), day = state.phase === 'open';
   if (state.tool === 'liftline' || (!day && (figAll || lookNow || (selected && selected.obj === L)))) return true;
   if (!L.open || L.planOff || liftPlanMode(L) === 'off') return false;
   if (!day) return !!visiting;
-  if (L.lineG.visible && (L.queue.length || L.incoming)) return true; // still clearing; once down it stays down for a straggler
+  if (S.lineG.visible && (S.queue.length || S.incoming)) return true; // still clearing; once down it stays down for a straggler
   return state.time < closeTime() ? !hrsShut(L) : nightNow() && liftLit(L);
 }
 function syncFences() {
-  for (const L of world.lifts) if (L.lineG) { const up = lineUp(L); if (up !== L.lineG.visible) { L.lineG.visible = up; renderer.shadowMap.needsUpdate = true; } }
+  const sync = (S) => { if (!S || !S.lineG) return; const up = lineUp(S); if (up !== S.lineG.visible) { S.lineG.visible = up; renderer.shadowMap.needsUpdate = true; } };
+  for (const L of world.lifts) { sync(L); sync(L.midUp); }
 }
 /* ---------- Trail fences and the fence round a chairlift's pit ----------
    Rope or orange netting down both sides of a trail, all the way or only where it's steep (ColdBird, forum thread 54), and
@@ -10762,7 +10864,8 @@ function lineInfo(L, line) {
   for (let i = 0; i <= 8; i++) for (let j = 0; j <= 4; j++) { const o = P.len * i / 8, a = P.hw * (j / 2 - 1); pts.push({ x: P.x + P.f.x * o + P.n.x * a, z: P.z + P.f.z * o + P.n.z * a }); }
   if (pts.some((q) => !inProperty(q.x, q.z))) out.push('The line must be on your property.');
   const B = world.buildings.find((B) => pts.some((q) => boxDist(q, boxOf(B)) < 0.15)); if (B) out.push(`${B.name} is in the way.`);
-  const M = world.lifts.find((M) => M !== L && [M.a, M.b].some((q) => pts.some((t) => distXZ(t, q) < 1.6))); if (M) out.push(`Too close to a ${M.name} station.`);
+  if (L.parent && pts.some((q) => (world.ponds.length && pondAt(q.x, q.z)) || roadDist(q.x, q.z) < ROAD_HW)) out.push('Guests can’t line up there.');
+  const M = world.lifts.find((M) => M !== liftOf(L) && [M.a, M.b, ...(M.midUp ? [M.midUp.a] : [])].some((q) => pts.some((t) => distXZ(t, q) < 1.6))); if (M) out.push(`Too close to a ${M.name} station.`);
   if (pts.some((q) => lotDist(q) < 0.2)) out.push('Guests can’t line up on the parking lot.');
   const c = pts[22]; // the middle of the strip
   treesInBrush(c, Math.hypot(P.len / 2, P.hw) + 0.4, (k) => { const x = trees.x[k] - P.x, z = trees.z[k] - P.z, o = x * P.f.x + z * P.f.z, a = x * P.n.x + z * P.n.z; if (o > -0.3 && o < P.len + 0.4 && Math.abs(a) < P.hw + 0.3) treeSet.add(k); });
@@ -10788,7 +10891,7 @@ function showLineGhost() {
 }
 // A first spot to show: the free one nearest where the line is now.
 function lineDefault(L) {
-  const line = cleanLine({}, L), [a, b] = lineArc(L.type);
+  const line = cleanLine({}, L), [a, b] = lineArc(L);
   for (let k = 0; k <= 36; k++) for (const ang of [k * Math.PI / 36, -k * Math.PI / 36]) { if (ang < a || ang > b) continue; const i = lineInfo(L, { ...line, ang }); if (!i.problems.length && !i.treeSet.size) return { ...line, ang }; }
   return line;
 }
@@ -10798,12 +10901,13 @@ function openLineTool(L) {
   lineDraft = { L, line: { ...(L.line || lineDefault(L)) } };
   showLineGhost(); renderSheet();
   if (isPhone()) { // the card covers the bottom of the screen: bring the station up above it, near enough to see
-    stopFollow(); camTween = null; glide = null; cam.target.set(L.a.x, heightAt(L.a.x, L.a.z), L.a.z); cam.viewH = clamp(cam.viewH, 22, 30); cam.viewGoal = null; updateCamera();
-    const q = project(L.a.x, heightAt(L.a.x, L.a.z), L.a.z), y = (150 + sheet.getBoundingClientRect().top) / 2;
+    stopFollow(); camTween = null; glide = null; const P = lineDraft.info.P, k = L.parent ? 0.5 : 0, c = { x: lerp(L.a.x, P.x + P.f.x * P.len / 2, k), z: lerp(L.a.z, P.z + P.f.z * P.len / 2, k) }; // a mid-station's strip is all on one side
+    cam.target.set(c.x, heightAt(c.x, c.z), c.z); cam.viewH = clamp(cam.viewH, 22, 30); cam.viewGoal = null; updateCamera();
+    const q = project(c.x, heightAt(c.x, c.z), c.z), y = (150 + sheet.getBoundingClientRect().top) / 2;
     panScreen(q.x, q.y, W / 2, y); hover.dirty = true;
   }
 }
-function closeLineTool() { const L = lineDraft && lineDraft.L; clearLineGhost(); lineDraft = null; setTool('explore'); if (L && world.lifts.includes(L)) select({ kind: 'lift', obj: L }); }
+function closeLineTool() { const L = lineDraft && lineDraft.L; clearLineGhost(); lineDraft = null; setTool('explore'); if (L && world.lifts.includes(liftOf(L))) select({ kind: 'lift', obj: liftOf(L) }); }
 // Point the line at a spot on the map. Near the up side of the lift it stops at the nearest angle that works.
 function lineAim(p) {
   const d = lineDraft; if (!d || !p) return;
@@ -10813,14 +10917,14 @@ function lineAim(p) {
   setLineAng(t);
 }
 function setLineAng(t) {
-  const d = lineDraft, [a, b] = lineArc(d.L.type), mid = (a + b) / 2;
+  const d = lineDraft, [a, b] = lineArc(d.L), mid = (a + b) / 2;
   if (t > mid + Math.PI) t -= 2 * Math.PI; else if (t < mid - Math.PI) t += 2 * Math.PI;
   t = clamp(Math.round(t * 36 / Math.PI) * Math.PI / 36, a, b);
   if (t !== d.line.ang) { d.line.ang = t; showLineGhost(); renderSheet(); }
 }
 function lineTap(p) {
   if (!p || !lineDraft) return;
-  if (distXZ(p, lineDraft.L.a) > 14) { toast(`${isCoarse ? 'Tap' : 'Click'} near the bottom of the lift, where you want the line to go.`, true); return; }
+  if (distXZ(p, lineDraft.L.a) > 14) { toast(`${isCoarse ? 'Tap' : 'Click'} near the ${lineDraft.L.parent ? 'mid-station' : 'bottom of the lift'}, where you want the line to go.`, true); return; }
   lineAim(p);
 }
 // A press on the strip itself takes hold of it; anywhere else still moves the map.
@@ -10833,7 +10937,7 @@ function lineToolSheet() {
   const d = lineDraft; if (!d) return '';
   const { L, line, info } = d, small = isPhone(), label = (t) => (small ? '' : `<div class="field-label">${t}</div>`), short = info.cost > state.cash, press = (k, v, on, label) => `<button data-action="${k}" data-v="${v}" aria-pressed="${on}">${label}</button>`;
   return `<div class="sheet-title"><h3>Line for ${esc(L.name)}</h3><button class="x" data-action="exitTool" aria-label="Close" title="Close (Esc)">✕</button></div>
-    <p class="help"><b>Drag the green strip around the station</b>, or ${isCoarse ? 'tap' : 'click'} where the line should go.${L.type === 'gondola' ? ' A gondola’s line stays on its snow ramp.' : ''}</p>
+    <p class="help"><b>Drag the green strip ${L.parent ? 'beside the mid-station' : 'around the station'}</b>, or ${isCoarse ? 'tap' : 'click'} where the line should go.${L.parent ? ' It stays on the side guests get on from.' : L.type === 'gondola' ? ' A gondola’s line stays on its snow ramp.' : ''}</p>
     <div class="row" style="margin-bottom:8px"><button class="btn secondary" data-action="lineTurn" data-v="-1">↺ Turn</button><button class="btn secondary" data-action="lineTurn" data-v="1">Turn ↻</button></div>
     ${problemsHtml(info.problems)}
     ${label('Shape')}<div class="seg" style="margin-bottom:8px" role="group" aria-label="Shape">${Object.entries(LINE_SHAPES).map(([k, v]) => press('lineShape', k, line.shape === k, v[0])).join('')}</div>
@@ -10850,13 +10954,13 @@ function saveLine() {
   const L = d.L, info = lineInfo(L, d.line); if (info.problems.length || info.cost > state.cash) return;
   pushUndo(`changing the line for ${L.name}`);
   if (info.treeSet.size) { clearTreeSet(info.treeSet); state.cash -= info.cost; updateCash(true); }
-  L.line = { ...d.line }; clearLineGhost(); dressLine(L); closeLineTool();
+  liftOf(L)[L.parent ? 'midLine' : 'line'] = { ...d.line }; clearLineGhost(); dressLine(L); closeLineTool();
   toast(`${L.name}’s line is set up.`); scheduleSave();
 }
 function resetLine() {
   const d = lineDraft; if (!d || visiting || !d.L.line) return;
   pushUndo(`changing the line for ${d.L.name}`);
-  clearLineGhost(); d.L.line = undefined; dressLine(d.L); closeLineTool(); scheduleSave();
+  clearLineGhost(); liftOf(d.L)[d.L.parent ? 'midLine' : 'line'] = undefined; dressLine(d.L); closeLineTool(); scheduleSave();
 }
 const lineSection = (L) => (visiting || !canLine(L) ? '' : `<button class="btn secondary" data-action="lineOpen">${L.line ? 'Change the lift line' : 'Place the lift line'}</button>`);
 /* ---------- Mid-stations ----------
@@ -11078,6 +11182,7 @@ function liftMidSection(L) {
   ].filter(Boolean);
   const B = L.lay.bend, out = closed ? midOut(L) : null;
   return `<div class="field-label">Mid-station · ${Math.round(L.mid.s * 100)}% of the way up${B ? `, turning ${turnText(B.turn)}` : ''}</div><p class="conn">${lines.map(esc).join('<br>')}</p>
+    ${visiting ? '' : `<button class="btn secondary" data-action="lineOpen" data-v="mid" style="margin-bottom:8px">${L.midLine ? 'Change the mid-station line' : 'Place the mid-station line'}</button>`}
     ${!closed ? '' : `<button class="link" data-action="moveLift">Move it, or ${B ? 'change the turn' : 'make the lift turn there'}</button> `
       + (!B ? `<button class="link" data-action="midRemove">Remove the mid-station · ${money(-out.cost)} back</button>`
         : out.problems.length ? `<p class="help">It can’t be removed: the lift would have to run straight, and there’s no room. ${esc(out.problems[0])}</p>`
@@ -11214,7 +11319,7 @@ function planVisual(p) {
   p.group = g;
   planGroup.add(g);
 }
-const SHARED_GEOS = () => [POLE_GEO, ARM_GEO, TOWER_TUBE, TOWER_RING, TOWER_BAR, SHEAVE_GEO, PAD_GEO, COLUMN_GEO, WHEEL_GEO, HUT_GEO, ROOF_GEO, ...Object.values(CHAIR_GEOS)];
+const SHARED_GEOS = () => [POLE_GEO, ARM_GEO, TOWER_TUBE, TOWER_RING, TOWER_BAR, SHEAVE_GEO, PAD_GEO, COLUMN_GEO, WHEEL_GEO, HUT_GEO, ROOF_GEO, ...Object.values(CHAIR_GEOS), ...CARRIERS.values(), CAB_GLOW, TRAM_GLOW];
 function removePlanVisual(p) {
   if (!p.group) return;
   planGroup.remove(p.group);
@@ -12311,7 +12416,7 @@ function sheetAct(b) {
   else if (a === 'liftUpClose') { liftUpFor = null; renderSheet(); }
   else if (a === 'liftUp' && obj) upgradeLift(obj, b.dataset.v);
   else if (a === 'midOpen' && obj) openMidTool(obj);
-  else if (a === 'lineOpen' && selected?.kind === 'lift') openLineTool(obj);
+  else if (a === 'lineOpen' && selected?.kind === 'lift') openLineTool(b.dataset.v === 'mid' && obj.midUp ? obj.midUp : obj);
   else if (a === 'lineTurn' && lineDraft) setLineAng(lineDraft.line.ang + b.dataset.v * Math.PI / 12);
   else if ((a === 'lineShape' || a === 'lineFence' || a === 'lineCol') && lineDraft) { const l = lineDraft.line, v = b.dataset.v; if (a === 'lineShape') l.shape = v; else if (a === 'lineFence') l.fence = v; else l.col = +v; showLineGhost(); renderSheet(); }
   else if (a === 'lineSave') saveLine();
@@ -13358,7 +13463,7 @@ function serializeWorld() {
   return {
     nextId: world.nextId,
     trails: realTrails().map((t) => ({ id: t.id, name: t.name, pts: t.pts, width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn == null ? undefined : t.gn, bumps: t.bumps ? Math.round(t.bumps * 100) / 100 : undefined, heaps: t.heaps ? Math.round(t.heaps * 10) / 10 : undefined, machine: t.machine, sm: t.sm, lit: t.lit, litCost: t.litCost, edge: cleanEdge(t.edge), icy: t.icy, sinceSnow: t.sinceSnow, ws: t.ws || undefined, snowClosed: t.snowClosed || undefined, mate: t.mate || undefined, part: t.part || undefined, feats: t.feats && t.feats.length ? t.feats.map((f) => ({ id: f.id, type: f.type, at: f.at, off: f.off, rm: f.rm || undefined })) : undefined })),
-    lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, bubble: L.bubble || undefined, two: L.two || undefined, line: L.line || undefined, pit: L.pit || undefined, learn: L.learn || undefined, lane: L.lane || undefined, lessons: L.lessons || undefined, sm: L.sm ? { ...L.sm } : undefined, machine: L.machine ? Math.round(L.machine * 10) / 10 : undefined })),
+    lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, bubble: L.bubble || undefined, two: L.two || undefined, line: L.line || undefined, midLine: L.midLine || undefined, pit: L.pit || undefined, learn: L.learn || undefined, lane: L.lane || undefined, lessons: L.lessons || undefined, sm: L.sm ? { ...L.sm } : undefined, machine: L.machine ? Math.round(L.machine * 10) / 10 : undefined })),
     buildings: world.buildings.filter((B) => !B.temp).map((B) => ({ ...bldCore(B), bare: B.bare || undefined, hue: B.hue || undefined, cols: B.cols && B.cols.length ? B.cols : undefined, pts: B.pts || undefined, tub: B.tub || undefined, sm: B.sm ? { ...B.sm } : undefined, machine: B.machine ? Math.round(B.machine * 10) / 10 : undefined, cats: B.cats || undefined, free: B.free || undefined, patrollers: B.type === 'patrol' ? patrolSize(B) : undefined, ice: B.ice || undefined, style: B.style || undefined, sold: B.sold || undefined, sales: B.sales || undefined, road: B.road || undefined, keep: B.keep || undefined, wear: B.wear ? Math.round(B.wear * 1000) / 1000 : undefined, crewOff: B.crewOff || undefined, winter: B.winter || undefined, instr: B.type === 'school' && Number.isFinite(B.instr) ? B.instr : undefined })),
     areas: world.areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind, cells: a.cells, cost: a.cost, sm: a.sm, fenced: a.fenced || undefined, noFence: a.noFence && a.noFence.length ? a.noFence : undefined, thin: a.thin, trees0: a.trees0, signs: a.signs, closed: a.closed || undefined, snowClosed: a.snowClosed || undefined, lessons: a.lessons || undefined })),
     ponds: world.ponds.length ? world.ponds.map((P) => ({ id: P.id, name: P.name, cells: P.cells, cost: P.cost, water: P.water, orig: P.orig, pump: P.pump, free: P.free || undefined, pumps: P.pumps, pumpsFree: P.pumpsFree || undefined, lv: P.lv == null ? undefined : Math.round(P.lv) })) : undefined,
@@ -20101,8 +20206,8 @@ function guestPos(g) {
     const up = p < L.upLen, seats = LIFT_TYPES[L.type].seats;
     const dx = L.lay.dx / L.lay.hlen, dz = L.lay.dz / L.lay.hlen;
     if (isTram(L)) { // standing, ten rows of ten
-      const o = ((g.seat % 10) - 4.5) * 0.105, f = (Math.floor(g.seat / 10) % 10 - 4.5) * 0.165;
-      return { x: _cp.x - dz * o + dx * f, y: _cp.y - 1.53, z: _cp.z + dx * o + dz * f, yaw: L.lay.heading + (up ? 0 : Math.PI), sy: 0.9 };
+      const o = ((g.seat % 10) - 4.5) * 0.093, f = (Math.floor(g.seat / 10) % 10 - 4.5) * 0.15; // clear of the cabin's rounded corners
+      return { x: _cp.x - dz * o + dx * f, y: _cp.y - 1.5, z: _cp.z + dx * o + dz * f, yaw: L.lay.heading + (up ? 0 : Math.PI), sy: 0.86 };
     }
     // On a carpet guests stand on the belt; on a T-bar they slide up on their skis, one each side of the bar.
     if (L.type === 'carpet') return { x: _cp.x, y: _cp.y + 0.02, z: _cp.z, yaw: L.lay.heading, sy: 1 };
@@ -20170,7 +20275,7 @@ function wellOff(g) {
   } else if (g.st === 'ride') {
     const L = g.L; if (!L.chairs.visible) return true; // the whole line is out of view
     if (L.chairs.userData.ph !== L.phase) return false;
-    const A = L.chairs.instanceMatrix.array, o = g.chair * 16 + 12; x = A[o]; z = A[o + 2]; y = A[o + 1];
+    const A = L.chairs.userData.at, o = g.chair * 16 + 12; x = A[o]; z = A[o + 2]; y = A[o + 1];
   } else if ((g.st !== 'walk' && g.st !== 'glide' && g.st !== 'queue') || g.st === 'queue' || (g.then && g.then.k === 'queue')) return false; // lines, seats and lessons place guests away from where they stand
   return !onScreen(x, y ?? heightAt(x, z), z, r);
 }
@@ -33468,7 +33573,9 @@ function turnDemo() {
   const i = evalLift({ x: -12, z: 50 }, { x: -15, z: -10 }, 'hsq', false, undefined, false, { x: -36, z: 16 }), T = i.problems.length ? null : commitLift(i, 'hsq');
   computeNetwork();
   const run = (pts) => { const p = pts.map(([x, z]) => ({ x, z, y: heightAt(x, z) })), t = evalTrail(p, 'medium'); if (!t.an.problems.length) { commitTrail(t, p, 'medium'); computeNetwork(); } };
-  if (T) { run([[-34, 18], [-26, 27], [-24, 39], [-14, 49]]); run([[-13, -8], [-12, 8], [-6, 24], [-12, 38], [-11, 49]]); }
+  if (T) { run([[-34, 18], [-26, 27], [-24, 39], [-14, 49]]); run([[-13, -8], [-12, 8], [-6, 24], [-12, 38], [-11, 49]]);
+    run([[-17, -8], [-26, -8], [-34, 14]]); // and one that ends at it, so guests line up there
+    T.midLine = lineDefault(T.midUp); dressLine(T.midUp); }
   undoStack.length = 0; computeNetwork(); syncLabels(); updateCash(false);
   const phone = isPhone();
   const look = () => { if (!T) return; camTween = null; glide = null; const z = phone ? 38 : 20; cam.target.set(-22, heightAt(-22, z), z); cam.viewH = phone ? 135 : 80; cam.viewGoal = null; updateCamera(); };
@@ -33481,7 +33588,8 @@ function turnDemo() {
   document.body.appendChild(el);
   const draw = () => {
     el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Turning lifts preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px" aria-label="${folded ? 'Show' : 'Hide'} the preview buttons">${folded ? '+' : '−'}</button></div>`
-      + (folded ? '' : `<div class="tabs" style="margin-top:8px"><button data-d="look">The lift</button><button data-d="follow">Ride round the turn</button></div>
+      + (folded ? '' : `<div class="tabs" style="margin-top:8px"><button data-d="look">The lift</button><button data-d="follow">Ride round the turn</button><button data-d="line">The mid-station line</button></div>
+        <div class="field-label" style="margin-top:8px">See it as</div><div class="tabs">${[['double', 'Double'], ['quad', 'Quad'], ['hsq', 'Express 4'], ['eight', 'Express 8'], ['gondola', 'Gondola']].map(([k, n]) => `<button data-d="type" data-v="${k}" aria-pressed="${T && T.type === k}">${n}</button>`).join('')}</div>
         <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="bend">Bend this one</button><button class="btn secondary" data-d="place">Place your own</button></div>
         <p class="help" style="margin:6px 0 0">Bending or placing one closes the resort for the night first. ${phone ? 'Tap' : 'Click'} two stations, add the mid-station, then drag its marker off the line.</p>`);
   };
@@ -33496,6 +33604,8 @@ function turnDemo() {
       let g = next(); for (let n = 0; !g && n < 2400 && state.phase === 'open'; n++) { simStep(0.25); g = next(); }
       if (!g) toast('Nobody is coming up to the turn right now. Try again in a moment.', true); else { startFollow(g); cam.viewGoal = 9; }
     }
+    else if (d === 'line') { setTool('explore'); if (state.phase !== 'open') runTo(660); select(null); const m = T.midUp.a; camTween = null; glide = null; cam.target.set(m.x, heightAt(m.x, m.z), m.z); cam.viewH = 12; cam.viewGoal = null; updateCamera(); }
+    else if (d === 'type') { const at = state.phase === 'open' ? state.time : 600; setTool('explore'); night(); T.name = T.name.replace(LIFT_TYPES[T.type].name, LIFT_TYPES[b.dataset.v].name); T.type = b.dataset.v; T.bubble = T.type === 'eight' || undefined; rebuildLift(T); computeNetwork(); syncLabels(); runTo(clamp(at, 600, 720)); const m = T.midUp.a; camTween = null; glide = null; cam.target.set(m.x, heightAt(m.x, m.z), m.z); cam.viewH = 10; cam.viewGoal = null; updateCamera(); }
     else if (d === 'bend') { night(); startLiftMove(T); look(); }
     else if (d === 'place') { night(); setTool('lift'); draft.liftType = 'hsq'; renderSheet(); }
     if (phone && d !== 'fold') folded = true;
@@ -34961,8 +35071,7 @@ function setLiftColor(L, color) {
     if (Array.isArray(m.material)) m.material = m.material.map((mat) => mat === before ? after : mat);
     else if (m.material === before) m.material = after;
   });
-  if (LIFT_TYPES[L.type].cabin) { const old = L.chairs.geometry; L.chairs.geometry = isTram(L) ? tramCabinGeo(color) : cabinGeo(color); old.dispose(); } // its colours are baked in
-  else L.chairs.material.color.setHex(color);
+  if (isDrag(L.type)) L.chairs.material.color.setHex(color); else L.chairs.geometry = carrierGeo(L, nearCarriers(), color); // baked in
   L.color = color;
   labelsDirty = true; renderSheet(); scheduleSave();
 }
@@ -40143,15 +40252,15 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
-  { v: '4.100.0', date: 'Dec 28, 2026', title: 'Lifts that turn',
-    sum: 'Add a mid-station while you’re placing a chairlift or gondola, with the + on its line. Drag its marker off the line and the lift turns there. Lifts you already have can turn too: add a mid-station from the lift’s card, or move the one it has.', items: [
-    'New: add a mid-station while you’re placing a lift. Press the + halfway along the line, or turn on Mid-station in the New lift panel. You pay for it all at once.',
-    'New: a lift can turn at its mid-station, up to 90 degrees either way. Drag the mid-station’s marker off the line to turn it, or back near the line to run straight again. The marker shows how sharp the turn is.',
-    'Turning works for every chairlift and gondola, two-way lifts and blueprints included.',
-    'Already have the lift? Overnight, use Add a mid-station on its card and drag the marker. If it has a mid-station, use Move it. Turning a lift that’s already up costs the same as moving it, plus any extra length and trees.',
-    'Turning mid-stations have a new building with a round middle and an arm along each half of the lift. Guests wait beside it.',
-    'The path of a lift you’re placing or moving now shows over the trees.',
-    'Thanks to ColdBird on the forum for the idea!'] },
+  { v: '5.0.0', date: 'Dec 28, 2026', title: 'New chairs and cabins, and lifts that turn',
+    sum: 'New chairs, gondola cabins and trams. Lifts can turn partway up: press the + on the line while you place one, then drag the mid-station off the line. Mid-stations can have a lift line too.', items: [
+    'New chairs to match the new towers: slatted seats in a steel frame, and cushioned express seats with headrests.',
+    'New gondola cabins with big curved windows that light up after dark, and a new aerial tram cabin.',
+    'Add a mid-station while you place a lift: press the + halfway along the line.',
+    'Lifts can turn at a mid-station, up to 90 degrees. Drag its marker off the line, or back to run straight.',
+    'To turn a lift you already have, use Add a mid-station or Move it on its card overnight. It costs the same as moving the lift, plus any extra length and trees.',
+    'Mid-stations can have a lift line: choose Place the mid-station line on the lift’s card.',
+    'Thanks to ColdBird on the forum and everyone who sent feedback for the ideas!'] },
   { v: '4.99.0', date: 'Dec 28, 2026', title: 'Search the forum',
     sum: 'The forum has a search box at the top. Type a word or a player’s name to find threads and replies in every category.', items: [
     'Search the forum: a box at the top finds threads and replies in every category as you type.',

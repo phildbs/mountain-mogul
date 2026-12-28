@@ -31,7 +31,7 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   For crowd size changes, `?crowdDemo=1` opens a 26-lift resort at its busiest with 6,500 or 8,000 guests, and shows how smoothly the
   device runs it; it never saves.
   For lifts that turn, `?turnDemo=1` opens a starter resort at 10:00 with an express quad that turns at its mid-station, and buttons to
-  ride round the turn, bend it and place another; it never saves.
+  ride round the turn, see its lift line, see it as other lifts (for the chairs and cabins), bend it and place another; it never saves.
   For two-way lifts, `?twoDemo=1` opens a starter resort at 9:30 with a level two-way express quad along the base to a second lift, and
   buttons to follow a rider each way and place another; it never saves.
 - **Only merge to `main` when Phil says "Publish".** Then `git merge --ff-only <branch>` and push. Approval

@@ -52,10 +52,15 @@ export default async function ({ browser, url }) {
         const { x, z } = c; if (![x, z, c.y].every(Number.isFinite)) bad++; else if (liftDist({ x, z }, L) > 1.6) off++; } }
     return { legs, off, bad, got: (today.midOff || {})[L.id] || 0, on: (today.midOn || {})[L.id] || 0 }; })()`);
   assert(d.legs[0] > 20 && d.legs[1] > 20 && !d.off && !d.bad && d.got > 5 && d.on > 5, `guests ride both legs, on the line, and use the mid-station: ${JSON.stringify(d)}`);
+  // ---- a lift line at the mid-station: on the boarding side, clear of the chairs, and guests stand in it
+  const ml = await g.ev(`(() => { const L = world.lifts[1], S = L.midUp; openLineTool(S); const says = $('sheet').textContent; lineDraft.line.shape = 'lanes'; setLineAng(3); const top = lineDraft.line.ang, bad = lineDraft.info.problems; showLineGhost(); const P = lineDraft.info.P; saveLine();
+    let near = 9; for (let i = 0; i <= 6; i++) for (const a of [-P.hw, 0, P.hw]) near = Math.min(near, liftDist(penWorld(P, P.len * i / 6, a), L)); const q = queueSlot(S, 5), [o, a] = penLocal(S.pen, q);
+    return { says: says.includes('beside the mid-station'), top, bad, near, line: L.midLine, bottom: L.line || null, inPen: o > 0 && o < P.len && Math.abs(a) < P.hw, fence: !!S.lineG && S.lineG.parent === L.group, picked: selected && selected.obj === L, btn: $('sheet').textContent.includes('Change the mid-station line') }; })()`);
+  assert(ml.says && ml.top <= 0.7 && !ml.bad.length && ml.near > 0.75 && ml.line && ml.line.shape === 'lanes' && !ml.bottom && ml.inPen && ml.fence && ml.picked && ml.btn, `a mid-station has its own line: ${JSON.stringify(ml)}`);
   // ---- a mid-day save and reload
-  const s0 = await g.ev(`(() => { saveNow(); const L = world.lifts[1]; return [L.mid, Math.round(L.lay.hlen * 100), Math.round(L.total * 100)]; })()`);
+  const s0 = await g.ev(`(() => { saveNow(); const L = world.lifts[1]; return [L.mid, Math.round(L.lay.hlen * 100), Math.round(L.total * 100), L.midLine]; })()`);
   await g.reloaded(() => g.page.reload());
-  eq(await g.ev(`(() => { const L = world.lifts[1]; return [L.mid, Math.round(L.lay.hlen * 100), Math.round(L.total * 100)]; })()`), s0, 'it comes back just the same');
+  eq(await g.ev(`(() => { const L = world.lifts[1]; return [L.mid, Math.round(L.lay.hlen * 100), Math.round(L.total * 100), L.midLine]; })()`), s0, 'it comes back just the same');
   await g.ev(`(() => { let n = 0; while (state.phase === 'open' && n < 90000) { simStep(1.5); n++; } if (state.phase !== 'closed') nextDay(); })()`);
   // ---- moving: a station leaves the turn where it is, and the marker moves or straightens it
   const mv = await g.ev(`(() => { const L = world.lifts[1]; startLiftMove(L); const none = evalLiftMove(L, L.a, L.b).moved;
@@ -65,8 +70,8 @@ export default async function ({ browser, url }) {
   const up = await g.ev(`liftUpgrades(world.lifts[1]).map((u) => [u.type, Number.isFinite(u.cost), u.stats.cap > 0])`);
   assert(up.length && up.every((u) => u[1] && u[2]), `it can be upgraded: ${JSON.stringify(up)}`);
   // ---- removing it strings the lift straight, for the price it says; undo brings the turn back
-  const rm = await g.ev(`(() => { const L = world.lifts[1], o = midOut(L), c = state.cash; removeMid(L); const r = { bad: o.problems, paid: c - state.cash === o.cost, fee: o.cost > 0, mid: !!L.mid, bend: !!L.lay.bend, up: !!L.midUp }; undoLast(); return { ...r, back: world.lifts[1].mid && world.lifts[1].mid.x }; })()`);
-  eq(rm, { bad: [], paid: true, fee: true, mid: false, bend: false, up: false, back: -36 }, 'removing it');
+  const rm = await g.ev(`(() => { const L = world.lifts[1], o = midOut(L), c = state.cash; removeMid(L); const r = { bad: o.problems, paid: c - state.cash === o.cost, fee: o.cost > 0, mid: !!L.mid, bend: !!L.lay.bend, up: !!L.midUp, line: !!L.midLine }; undoLast(); return { ...r, back: world.lifts[1].mid && world.lifts[1].mid.x }; })()`);
+  eq(rm, { bad: [], paid: true, fee: true, mid: false, bend: false, up: false, line: false, back: -36 }, 'removing it');
   // ---- turning a lift that's already up, from its card: the price covers the new line
   const ad = await g.ev(`(() => { const L = world.lifts[0]; openMidTool(L); const st = midInfoNow().cost; setMidAt({ x: midPos(L.a, L.b, midDraft.m).x + 13, z: midPos(L.a, L.b, midDraft.m).z + 2 }); const i = midInfoNow(), c = state.cash, hid = !L.group.visible; buildMid();
     return { st, bad: i.problems, more: i.cost > st, fee: i.fee > 0, hid, paid: c - state.cash === i.cost, turned: !!L.lay.bend, shown: L.group.visible, card: $('sheet').textContent.includes('turning') }; })()`);
@@ -86,7 +91,8 @@ export default async function ({ browser, url }) {
   await g.page.close();
   // ---- the ?turnDemo=1 preview
   const t = await openGame(browser, url, { query: '?turnDemo=1' });
-  eq(await t.ev(`[world.lifts.length, !!world.lifts[1].lay.bend, world.trails.length]`), [2, true, 4], 'the preview has its lift and trails');
+  eq(await t.ev(`[world.lifts.length, !!world.lifts[1].lay.bend, world.trails.length]`), [2, true, 5], 'the preview has its lift and trails');
+  await t.click('#turnDemo [data-v=gondola]'); eq(await t.ev(`[world.lifts[1].type, state.phase, !!world.lifts[1].midUp.lineG]`), ['gondola', 'open', true], 'it can be seen as a gondola, with its line');
   await t.click('#turnDemo [data-d=follow]'); await t.click('#turnDemo [data-d=bend]'); eq(await t.ev(`[state.phase, !!draft.movingLift]`), ['closed', true], 'ready to bend it');
   await t.click('#turnDemo [data-d=place]'); eq(await t.ev(`[state.phase, state.tool]`), ['closed', 'lift'], 'ready to place another');
   eq(t.errors, [], 'no errors in the preview');
