@@ -1,4 +1,31 @@
-# Seasons: beta plan (First Tracks)
+# Seasons
+
+## Season 1: January Thaw (planned with Phil, Dec 28, 2026)
+
+Decided by Phil: opens **January 8, 2027** (not Jan 1); a **blank, large mountain** (not a run-down resort); **scoring as in
+First Tracks** (profit × happiness, three winters); the name **January Thaw**, with harsh, warm and icy winters; a **blue
+from the summit and a smaller summit for the greens**. First Tracks was the season beta's name only.
+
+Built on `claude/clever-shannon-jy58eh` (not published):
+- **Goliath** (`MOUNTAINS.goliath`, `GOL`): the game's first own Large map (`BIG_MTS`), about 2,170 ft. David, the small summit, and
+  its green are on the starting land; Goliath's summit and the west peak are to buy. Season-only, like Birch Hollow.
+- **`SEASONS['january-thaw']`**: `rules: 2`, `tag` (the badge), and `winters`: each year's own weather (`wxOf`) and a thaw on
+  set January dates (`thawDay`). One winter each, in order: harsh, warm, icy (Claude's reading; Phil to confirm).
+- Try it: `?seasonTry=january-thaw` (saved on that device only). `SEASON_NOW` is still `first-tracks`. Scenario 362.
+
+Set by Claude, for Phil to confirm: opens 6 PM Eastern on Jan 8, saves count until Feb 7 7 PM Eastern, voting two days.
+
+Still to do before it opens:
+1. Phone speed on Goliath (Phil), then balance: three winters played through, starting money, whether the warm winter can be survived.
+2. Challenges with a choice (a worn-out lift, a thaw forecast), the same dates for everyone. Their effect is on profit and
+   happiness, since the scoring stays.
+3. The season row in the database: `supabase/season-january-thaw.sql` (not run). Then switch `SEASON_NOW`, keeping First Tracks'
+   results and gallery reachable (the title shows one season at a time).
+4. CHANGES, guide.html, and the Jan 1 First Tracks results with a word about this one.
+
+Why shorter first steps matter: on Dec 28, 100 of First Tracks' 186 entries were still on opening day, 31 had finished a winter, 2 all three.
+
+## The beta: First Tracks
 
 Claude, Dec 14, 2026. Builds on Phil's brief (Dec 14) and the feasibility review that followed it. Branch
 `claude/focused-volta-o5qhl5`.

@@ -1,0 +1,40 @@
+// January Thaw (Season 1): Goliath, the game's own Large mountain, and a season whose three winters each have their own
+// weather with a thaw every January, the same for everyone. Until it opens, players see none of it: First Tracks stays
+// the season on the title. ?seasonTry=january-thaw plays it early, saved on this device only.
+import { openGame, eq, assert, SETUPS } from '../harness.mjs';
+export default async function ({ browser, url }) {
+  const [p, g, h] = await Promise.all([openGame(browser, url), openGame(browser, url, { query: '?seasonTry=january-thaw' }), openGame(browser, url, { query: '?seasonTry=january-thaw', mountain: 'goliath' })]);
+  // Without the link: nothing changes
+  eq(await p.ev(`[SEASON_NOW, MAP_SIZE, BOARD_MTS().includes('goliath')]`), ['first-tracks', 0, false], 'players still see First Tracks, and no Goliath');
+  // With it: the card, and joining opens the mountain on a Large page
+  eq(await g.ev(`[SEASON_NOW, document.querySelector('.cmpcard h2').textContent, document.querySelector('.cmpcard .sc-badge').textContent]`), ['january-thaw', 'January Thaw', 'Season 1'], 'the title card');
+  await g.ev(`joinSeason(SEASON_NOW)`).catch(() => {}); await g.reloaded();
+  eq(await g.ev(`[MOUNTAIN.id, MAP_SIZE, WN, PARCELS.length, state.cmp.id, !!state.snw, starterOffered()]`), ['goliath', 1, 288, 156, 'january-thaw', true, true], 'Goliath: Large, land to buy, the new snowmaking, a starter resort on offer');
+  await g.page.waitForFunction(() => !document.getElementById('cmpHi').hidden, null, { timeout: 20000 });
+  const hello = await g.ev(`[$('cmpHiTag').textContent, $('cmpHiTitle').textContent, $('cmpHiBody').textContent, $('cmpFab').innerText]`);
+  assert(hello[0] === 'Season 1' && /January Thaw/.test(hello[1]) && /harsh, then warm, then icy/.test(hello[2]) && /January Thaw/i.test(hello[3]), `the welcome names the season and its winters (${JSON.stringify(hello)})`);
+  // The starter resort plays a day
+  await g.ev(`(() => { for (const m of document.querySelectorAll('.modal-bg')) m.hidden = true; buildStarter(); openDay(); })()`); await g.ev(SETUPS.finishDay);
+  assert(await g.ev(`state.lastReport && state.lastReport.guests > 50`), 'the starter resort’s first day');
+  // A green from David, the small summit, home to the base on land owned from the start; from Goliath's summit a blue down
+  // the ridge, round behind David to that green (its land has to be bought)
+  const runs = await g.ev(`(() => { const cut = (L) => { const P = catmull(L.pts, 1).map(([x, y]) => { const q = { x: FU0 + x - HALF, z: FV0 - y - HALF }; return { ...q, y: heightAt(q.x, q.z) }; }); const t = evalTrail(P, 'medium'); return [t.an.rating, +t.an.maxGrade.toFixed(2), P.every((q) => inProperty(q.x, q.z))]; }; return { green: cut(GOL.green), blue: cut(GOL.blue), vert: ft(MOUNTAIN.summitH) - ft(MOUNTAIN.baseH) }; })()`);
+  eq([runs.green[0], runs.green[2]], [0, true], `David’s green, on your own land (${JSON.stringify(runs)})`);
+  eq([runs.blue[0], runs.blue[2]], [1, false], `Goliath’s blue, on land to buy (${JSON.stringify(runs)})`);
+  assert(runs.vert > 2000, `over 2,000 feet (${runs.vert})`);
+  // The winters: the same by date whatever else draws random numbers, each its own, with a thaw every January
+  const winters = (stir) => `(() => { state.cmp = { id: 'january-thaw', run: 1, years: [] }; const out = []; for (const y of [1, 2, 3, 4]) { state.season = y; const wx = { pat: 'cloudy', left: 1, n: 0, days: [], mild: false }, a = []; for (let d = -16; d < 121; d++) { ${stir ? 'Math.random();' : ''} a.push(genDay(d, wx)); } out.push(a); } return out; })()`;
+  const A = await g.ev(winters(false)), B = await h.ev(winters(true));
+  eq(A, B, 'everyone gets the same winters');
+  const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length, at = (y, d) => A[y][d + 16];
+  const S = await g.ev(`SEASONS['january-thaw'].winters.map((W) => W.thaw)`);
+  S.forEach((T, y) => { for (let d = T.from; d <= T.to; d++) assert(['warm', 'rain', 'ice'].includes(at(y, d).type) && at(y, d).hi >= 35, `Year ${y + 1}, day ${d}: the thaw (${JSON.stringify(at(y, d))})`); });
+  assert(at(2, S[2].to + 1).hi <= 24, 'the icy winter’s thaw ends in a hard freeze');
+  const hi = [0, 1, 2].map((y) => mean(A[y].map((w) => w.hi))), ice = [0, 1, 2].map((y) => A[y].filter((w) => w.type === 'ice').length);
+  assert(hi[0] < hi[2] && hi[2] < hi[1], `harsh is coldest, warm is warmest (${hi.map((x) => x.toFixed(1))})`);
+  assert(ice[2] >= 8 && ice[2] > 2 * Math.max(ice[0], ice[1]), `icy has the freezing rain (${ice})`);
+  // First Tracks and ordinary resorts keep the mountain's own weather
+  eq(await p.ev(`[wxOf() === MOUNTAIN.weather, (state.cmp = { id: 'first-tracks', run: 1 }, wxOf() === MOUNTAIN.weather), JSON.stringify(thawDay(42, { hi: 1 }))]`), [true, true, '{"hi":1}'], 'First Tracks’ weather is untouched');
+  for (const x of [p, g, h]) eq(x.errors, [], 'no errors');
+  return `${JSON.stringify(runs)}, highs ${hi.map((x) => x.toFixed(0)).join('/')}, ice days ${ice.join('/')}`;
+}
