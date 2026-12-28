@@ -1285,6 +1285,8 @@ body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, 
 .cmpcard h2 { margin: 0; font-size: 22px; } .cmpcard p { margin: 0; font-size: 14px; line-height: 1.4; }
 .cmpcard .eyebrow { font-size: 11px; font-weight: 700; color: var(--ink-2); display: flex; gap: 6px; align-items: center; }
 .cmpcard .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.pk-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 10px 0; }
+.pk-one { display: grid; gap: 3px; align-content: start; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; } .pk-one h3 { margin: 0; font-size: 12px; font-weight: 700; color: var(--ink-2); } .pk-one b { font-size: 15px; }
 .cmp-rules { margin: 4px 0 0; padding-left: 18px; font-size: 13.5px; line-height: 1.45; } .cmp-rules li { margin: 3px 0; }
 .cmp-score { display: flex; align-items: baseline; gap: 10px; margin: 6px 0; } .cmp-score b { font-size: 22px; } .cmp-score span { color: var(--ink-2); font-size: 13px; }
 .cmp-years { width: 100%; border-collapse: collapse; font-size: 13px; margin: 4px 0 8px; } .cmp-years th { text-align: left; font-weight: 600; color: var(--ink-2); } .cmp-years td, .cmp-years th { padding: 3px 4px; } .cmp-years .so-far td { color: var(--ink-2); font-style: italic; }
@@ -2693,7 +2695,9 @@ const LIFT_DEMO = new URLSearchParams(location.search).has('liftDemo');
 // ?snowDemo=1 is a quick look at realistic snowmaking: a starter resort in late November with guns on every trail, a pond
 // and a compressor, and buttons to pick the night's weather. Nothing is saved.
 const SNOW_DEMO = new URLSearchParams(location.search).has('snowDemo');
-const NO_SAVE = REFERRAL_PREVIEW || !!SUMMER_DEMO || SCHOOL_DEMO || TRAM_DEMO || LIFT_DEMO || SNOW_DEMO || EDITOR || !!LOOK;
+// ?pickDemo=1 shows the season's "Which resort do you want to keep?" question with made-up resorts. Never saves.
+const PICK_DEMO = new URLSearchParams(location.search).has('pickDemo');
+const NO_SAVE = REFERRAL_PREVIEW || PICK_DEMO || !!SUMMER_DEMO || SCHOOL_DEMO || TRAM_DEMO || LIFT_DEMO || SNOW_DEMO || EDITOR || !!LOOK;
 // Phones show Trails, Lifts and Buildings in the bottom bar; the other lists sit behind More.
 const MORE_LISTS = ['more', 'parking', 'ops', 'prices', 'events', 'evenings', 'reputation', 'snow', 'money', 'plans', 'land'];
 const isPhone = () => matchMedia('(max-width: 640px)').matches;
@@ -30127,6 +30131,7 @@ function showGameOver() {
     <p class="help">Start this mountain over from scratch, or head back to the title screen to play another.</p>`,
     `<button class="btn" id="crRestart">Start this mountain over</button><button class="btn secondary" id="crTitleBtn">Back to title</button>`);
   $('crRestart').onclick = () => {
+    if (inSeason()) { if (seasonStartOver()) { $('crisis').hidden = true; afterLoad(); } return; }
     const name = state.resortName;
     $('crisis').hidden = true;
     clearSave(); applySave(null);
@@ -34550,12 +34555,14 @@ $('mGfx').onclick = () => {
 };
 $('mReset').onclick = () => {
   if (visiting) { toast('Return home first.', true); return; }
+  $('mResetWhat').textContent = inSeason() ? 'Your season entry starts again from Year 1. Everything built, earned and scored goes, here and online. It can\'t be undone.' : 'This regrows every tree you cleared and resets your cash. It can\'t be undone.';
   $('menuMain').hidden = true; $('menuConfirm').hidden = false; };
 $('mResetNo').onclick = closeMenu;
 $('mFile').onclick = () => { closeMenu(); if (visiting || practice) { toast(visiting ? 'Return home first.' : 'The tutorial isn’t saved.', true); return; } saveToFile(slots.active); };
 $('mResetYes').onclick = () => {
   closeMenu(); setTool('explore');
   if (practice) { newTutorial(); renderTut(); toast('Tutorial restarted'); return; }
+  if (inSeason()) { seasonStartOver(); return; }
   const name = state.resortName, sandbox = state.sandbox;
   clearSave(); applySave(null); state.resortName = name; $('resortName').textContent = name;
   if (sandbox) startSandbox(); // starting over keeps it a sandbox
@@ -34819,11 +34826,12 @@ async function cloudSave(manual, forReferral = false) {
       : full ? `Your account already has ${MAX_MOUNTAINS} mountains online, so this one only saves in this browser. Delete one you no longer play on the title screen and this one saves online.`
       : perm ? 'This tab lost its sign-in, so the server turned the save away. Reload the page to sign in again: your progress is safe in this browser.'
       : sz ? (sz[1] === 'locked' || sz[1] === 'closed' ? 'The season has closed. Changes made after the cutoff stay on this device and don’t count.'
-        : sz[1] === 'rewind' ? 'A newer copy of your season resort is saved online, so this older one can’t replace it. Go back to the title screen and press Continue.'
+        : sz[1] === 'rewind' ? 'A newer copy of your season resort is saved online, so this one can’t replace it. Go back to the title screen and press Continue to choose which to keep.'
         : sz[1] === 'entry' ? 'You already have a resort in this season online. Go back to the title screen to carry on with it.'
         : 'This season resort was made with older rules. Reload the page to update the game.') : setupProblem(e);
     if (!(e && e.code === 'too_big') && !full && !sz) scheduleCloud();
     upFailed(slot); // said now if it's been waiting over an hour
+    if (sz && sz[1] === 'rewind') refreshMine().then(maybeSeasonPick);
   }
   CLOUD.uploading = false;
   refreshCommunity();
@@ -35981,6 +35989,7 @@ async function initCloud() {
   }
 }
 function offerCloudSave() {
+  maybeSeasonPick();
   if (CLOUD.offered || visiting || practice || !onlineIsAhead(activeSlot())) return;
   CLOUD.offered = true;
   toast('This mountain has a newer save in your account. Go back to the title screen to load it.');
@@ -38513,6 +38522,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.93.1', date: 'Dec 28, 2026', title: 'Season restarts that save', small: true, items: [
+    'Fixed: starting a First Tracks resort over from the menu, or after a foreclosure, stopped it saving online. Both now count as a restart, like the button in the season panel.',
+    'If that happened to you, the game asks which copy to keep when you open your season resort: the one in your browser or the one saved online. Choose before the season closes.',
+  ] },
   { v: '4.93.0', date: 'Dec 28, 2026', title: 'Snow under T-bars and platters',
     sum: 'T-bars and platters now need snow under them, just like trails, and can have their own snow guns. Select one to see its cover and add guns.', items: [
     'T-bars and platters pull riders up on their skis, so the track under them now needs at least 6 inches of snow to run. The thinnest half of the track is what counts, and a trail across the line lends its snow there. Magic carpets, rope tows, chairlifts and gondolas don’t need it.',
@@ -41116,14 +41129,19 @@ function joinSeason(id) {
 function restartSeason() {
   const sl = activeSlot(), S = cmpDef();
   if (!S || !sl || !sl.season || visiting || practice || state.phase === 'open' || seasonPhase(S) !== 'open') return;
-  const name = state.resortName, run = (state.cmp.run || 1) + 1;
+  seasonStartOver();
+}
+// The restart itself, also for "Start this mountain over" in the menu and after a foreclosure. Those used to reset the
+// resort without a new run, so the server took it for a rewind and refused every save after it (Health, Dec 28).
+const inSeason = () => { const sl = activeSlot(); return !!(cmpDef() && sl && sl.season && !visiting && !practice); };
+function seasonStartOver() {
+  const sl = activeSlot(), S = cmpDef();
+  if (seasonPhase(S) !== 'open') { toast(`${S.name} has closed, so your entry stays as it finished.`, true); return false; }
+  const name = state.resortName, m = (CLOUD.own || []).find((x) => x.id === sl.id);
+  const run = Math.max(state.cmp.run || 1, (m && m.cmp && m.cmp.run) || 1) + 1;
   cancelAuto(); clearUndo(); select(null);
   $('report').hidden = true;
-  const wasPc = sl.pc; delete sl.pc; // the People's Choice photo goes too (the server also drops it when the run changes)
-  if (GAL.photos) GAL.photos.delete(sl.id);
-  if (GAL.rows) GAL.rows = GAL.rows.filter((r) => r.id !== sl.id);
-  if (wasPc && wasPc.sent && !SEASON_TRY && CLOUD.ready) CLOUD.sb.from('season_gallery').delete().eq('mountain_id', sl.id).then(() => {}, () => {});
-  sl.run = run; writeSlots();
+  seasonNewRun(sl, run);
   try { dropStored(slotKey(sl.id)); } catch (e) { /* ignore */ }
   CLOUD.sentJson = '';
   applySave(null);
@@ -41132,6 +41150,72 @@ function restartSeason() {
   saveNow(); refreshTimebar(true);
   CLOUD.lastUp = 0; cloudSave(false);
   toast(`${name} starts over: Year 1, ${dateLabel(state.day)}.`);
+  return true;
+}
+// A new run of the entry: its People's Choice photo goes too (the server also drops it when the run changes).
+function seasonNewRun(sl, run) {
+  const wasPc = sl.pc; delete sl.pc;
+  if (GAL.photos) GAL.photos.delete(sl.id);
+  if (GAL.rows) GAL.rows = GAL.rows.filter((r) => r.id !== sl.id);
+  if (wasPc && wasPc.sent && !SEASON_TRY && CLOUD.ready) CLOUD.sb.from('season_gallery').delete().eq('mountain_id', sl.id).then(() => {}, () => {});
+  sl.run = run; writeSlots();
+}
+/* Which copy to keep: entries started over from the menu before 4.93.1 sit behind their own online copy, and no save from
+   them gets in. The player picks: this browser's copy goes online as a new run, or the online one comes back here. */
+let pickSaid = false; // once each time the resort is opened
+function seasonBehind() {
+  const sl = activeSlot(), m = sl && (CLOUD.own || []).find((x) => x.id === sl.id);
+  if (!inSeason() || !state.started || !CLOUD.uid || (sl.owner && sl.owner !== CLOUD.uid) || !m || !m.cmp || m.cmp.id !== state.cmp.id
+    || seasonPhase(cmpDef()) !== 'open' || onlineIsAhead(sl)) return null; // (saved on another device: that copy loads by itself)
+  const a = cmpSummary(), o = m.cmp, k = (c) => [c.run || 1, c.y || 1, c.d || 0], A = k(a), O = k(o), i = A.findIndex((v, n) => v !== O[n]);
+  return (i >= 0 && A[i] < O[i]) || (A[0] === O[0] && (o.years || []).some((v, n) => a.years[n] !== v)) ? m : null;
+}
+function maybeSeasonPick() {
+  if (pickSaid || leaving || staleFor || state.phase === 'open' || !seasonBehind()) return;
+  if (!$('crisis').hidden) { setTimeout(maybeSeasonPick, 2500); return; } // after any other popup
+  pickSaid = true; cancelAuto();
+  seasonPick({ ...summaryDoc() }, seasonBehind(), {
+    here: () => {
+      const sl = activeSlot(), m = seasonBehind(); if (!m) return;
+      const run = Math.max(state.cmp.run || 1, m.cmp.run || 1) + 1;
+      seasonNewRun(sl, run); state.cmp.run = run;
+      CLOUD.sentJson = ''; saveNow(); CLOUD.lastUp = 0; cloudSave(true);
+    },
+    online: async () => {
+      if (await loadNewerSave(activeSlot())) { try { sessionStorage.removeItem(SAVE_KEY + '.pulled'); } catch (e) { /* ignore */ } } // not "played on another device"
+      else toast('Couldn’t load the online copy. Nothing has changed: check your connection and try again.', true);
+    },
+    file: () => saveToFile(slots.active),
+  });
+}
+function seasonPick(a, b, act) {
+  const S = SEASONS[a.cmp.id], close = () => { $('crisis').hidden = true; };
+  const side = (t, m) => `<div class="pk-one"><h3>${t}</h3><b>${esc(m.when || '')}</b><span>${ptsWord(soFar(m.cmp))} so far</span><span>${plural(m.lifts || 0, 'lift')}, ${plural(m.trails || 0, 'trail')}, ${plural(m.buildings || 0, 'building')}</span></div>`;
+  const first = () => {
+    showCrisis(`<div><div class="eyebrow">${esc(S.name)}</div><h2 id="crTitle">Which resort do you want to keep?</h2></div>
+      <p class="help">There are two copies of ${esc(a.name)}, and the one you’re playing can’t save online. This happens if you used “Start this mountain over”: the season didn’t count it as a restart. That was our mistake, and it’s fixed now.</p>
+      <div class="pk-two">${side('In this browser', a)}${side('Saved online', b)}</div>
+      <p class="help">Only the online copy counts in the standings. ${esc(S.name)} takes its last saves ${whenLocal(S.locks)}, so choose before then.</p>`,
+    `<button class="btn" id="pkHere">Keep this browser’s</button><button class="btn" id="pkOnline">Go back to the online one</button><button class="btn secondary" id="pkLater">Decide later</button>`);
+    $('pkHere').onclick = () => sure(true); $('pkOnline').onclick = () => sure(false);
+    $('pkLater').onclick = () => { close(); toast('We’ll ask again next time you open this resort. Until you choose, don’t sign out or clear this site’s data.'); };
+  };
+  const sure = (here) => {
+    showCrisis(`<div><div class="eyebrow">${esc(S.name)}</div><h2 id="crTitle">${here ? 'Replace the online copy?' : 'Replace this browser’s copy?'}</h2></div>
+      <p class="help">${here ? `This browser’s copy goes online and counts from now on. The online one (${esc(b.when || '')}, ${ptsWord(soFar(b.cmp))} so far) is gone for good, with any People’s Choice photo.`
+        : `The online copy loads here and you carry on from ${esc(b.when || '')}. What you’ve built in this browser’s copy (${esc(a.when || '')}) is gone, unless you save it to a file first. A file can be loaded as an ordinary resort, outside the season.`}</p>`,
+    `<button class="btn" id="pkYes">${here ? 'Yes, keep this browser’s' : 'Yes, load the online one'}</button>${here ? '' : '<button class="btn secondary" id="pkFile">Save to a file first</button>'}<button class="btn secondary" id="pkBack">Back</button>`);
+    $('pkYes').onclick = () => { close(); (here ? act.here : act.online)(); };
+    if (!here) $('pkFile').onclick = act.file;
+    $('pkBack').onclick = first;
+  };
+  first();
+}
+// ?pickDemo=1: the question with made-up resorts; its buttons change nothing.
+function pickDemo() {
+  const c = (o) => ({ id: SEASON_NOW, run: 1, rules: 1, years: [], score: 0, done: false, ...o }), no = () => toast('Preview only: nothing was changed.');
+  seasonPick({ name: 'Birch Hollow', when: 'Year 1 · Fri, Jan 15', lifts: 4, trails: 11, buildings: 9, cmp: c({ y: 1, live: 3120 }) },
+    { when: 'Year 2 · Sat, Mar 5', lifts: 14, trails: 38, buildings: 27, cmp: c({ y: 2, years: [18400], score: 18400, live: 31250 }) }, { here: no, online: no, file: no });
 }
 function seasonRules(S) {
   return `<ul class="cmp-rules">
@@ -42059,6 +42143,7 @@ function startGame(camFrom) {
   keepAwake();
   if (cmpOn() && !visiting) setTimeout(cmpHello, 900); // a season entry's first time: the welcome
   if (cmpOn() && !visiting) setTimeout(pcNudge, 1500); // past Year 1 without a People's Choice photo
+  if (cmpOn() && !visiting) { pickSaid = false; setTimeout(maybeSeasonPick, 1000); } // two copies, and this one can't save
   cmpFabSync();
   if (state.bankrupt && !visiting) showGameOver();
   if (MOUNTAIN.scn && !practice && !visiting && !state.scnSeen && !EDITOR && !LOOK) { state.scnSeen = true; scheduleSave(); setTimeout(scnIntro, 600); }
@@ -42458,6 +42543,7 @@ function start(hot) {
     buildStarter(true); select(null);
     schoolDemo();
   }
+  if (PICK_DEMO) pickDemo();
   if (SNOW_DEMO) {
     $('title').hidden = true; $('hud').hidden = false; state.started = true;
     state.resortName = 'Snowmaking preview'; state.welcomed = true;
