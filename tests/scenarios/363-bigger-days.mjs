@@ -13,14 +13,14 @@ export default async function ({ browser, url }) {
   await g.ev(`{ window.realDemand = demandForDay; demandForDay = () => { window.realDemand(); dayWant = 20000; return Math.min(dayMost(), dayWant); }; }`);
   const day = async (label, want, full = true) => { await g.ev(calm); const d = await g.ev(open); assert(near(d.n, want) && d.full === full, `${label}: ${want} come (${JSON.stringify(d)})`); await g.ev(SETUPS.finishDay); return g.ev(`({ most: state.lastReport.most, text: $('rpBody').textContent })`); };
   // as before until it's picked, and the note says it can be
-  const a = await day('no limit', 6500);
+  const a = await day('the usual', 6500);
   assert(a.most === undefined && /up to 6,500 day skiers/.test(a.text) && /allow up to 8,000 under Daily guest limit/.test(a.text), 'the full house note points to it');
   // picked in Operations, for that plan only
   await g.ev(calm); await g.ev(`opsEdit = 'weekend'; openManage('ops')`);
-  assert(/No limit \(up to 6,500\)/.test(await g.ev(`$('sheet').querySelector('select[data-cap]').textContent`)), 'No limit says how many that is');
+  eq(await g.ev(`(() => { const s = $('sheet').querySelector('select[data-cap]'); return [s.selectedOptions[0].textContent, [...s.options].slice(-3).map((o) => o.textContent)]; })()`), ['6,500 (usual)', ['6,000 guests', '6,500 (usual)', '8,000 (bigger days)']], 'the choices go up in order, with the usual one picked');
   await g.page.selectOption('#sheet select[data-cap=weekend]', '8000');
   eq(await g.ev(`['weekday', 'weekend'].map((k) => opsState().plans[k].cap || 0)`), [0, 8000], 'just that plan');
-  assert(await g.ev(`$('sheet').querySelector('select[data-cap]').value === '8000' && /run slower, most of all on a phone/.test($('sheet').textContent)`), 'it stays picked and says what it costs');
+  assert(await g.ev(`$('sheet').querySelector('select[data-cap]').value === '8000' && /runs slower on busy days, most of all on a phone/.test($('sheet').textContent)`), 'it stays picked and says what it costs');
   await g.ev(cap(8000)); const b = await day('bigger days', 8000);
   assert(b.most === 8000 && /up to 8,000 day skiers/.test(b.text) && !/You can also allow/.test(b.text) && !/Sold out/.test(b.text), 'full at 8,000, and nothing more to offer');
   eq(await g.ev(`(() => { applySave(JSON.parse(JSON.stringify(saveData(false)))); return [opsState().plans.weekend.cap, state.lastReport.most]; })()`), [8000, 8000], 'saved with the plan');
@@ -32,7 +32,7 @@ export default async function ({ browser, url }) {
   await g.ev(calm); await g.ev(cap(8000));
   eq(await g.ev(`(() => { startOps(state.day); const own = dayMost(); visiting = { id: 'x', name: 'x' }; const v = dayMost(); visiting = null; const S = opsState().plans.summer; S.cap = 8000; const r = [own, v, bigDay(S)]; S.cap = 0; endOps(); return r; })()`), [8000, 6500, false], 'not on a visit or in summer');
   // an open season keeps everyone at 6,500; it's there once the season is over
-  eq(await g.ev(`(() => { const W = opsState().plans.weekend, S = SEASONS['first-tracks'], keep = { ...S }, look = () => [bigDay(W), /Bigger days/.test(capHtml(W)), /No limit/.test(capHtml(W))];
+  eq(await g.ev(`(() => { const W = opsState().plans.weekend, S = SEASONS['first-tracks'], keep = { ...S }, look = () => [bigDay(W), /bigger days\\)/.test(capHtml(W)), /6,500 \\(usual/.test(capHtml(W))];
     state.cmp = { id: 'first-tracks', run: 1, years: [] }; S.rules = 2; S.closes = S.locks = '2099-01-01T00:00:00Z'; const during = look(); S.closes = S.locks = '2020-01-01T00:00:00Z'; const after = look();
     Object.assign(S, keep); state.cmp = null; return [during, after]; })()`), [[false, false, true], [true, true, true]], 'not in an open season, but once it is over');
   eq(g.errors, [], 'no errors'); await g.page.close();
