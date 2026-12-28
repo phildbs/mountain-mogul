@@ -13,7 +13,10 @@ Built on `claude/clever-shannon-jy58eh` (not published):
   set January dates (`thawDay`). One winter each, in order: harsh, warm, icy (Claude's reading; Phil to confirm).
 - Try it: `?seasonTry=january-thaw` (saved on that device only). `SEASON_NOW` is still `first-tracks`. Scenario 362.
 
-Set by Claude, for Phil to confirm: opens 6 PM Eastern on Jan 8, saves count until Feb 7 7 PM Eastern, voting two days.
+Phil, Dec 28: the season, its finish and its voting all fit within January, and **Season 2 starts February 1**.
+Set by Claude to fit that, for Phil to confirm: opens Fri Jan 8 6 PM Eastern; saves count until Wed Jan 27 7 PM Eastern (19
+days; First Tracks had 15); voting until Sat Jan 30 7 PM Eastern (so Thursday and Friday, when far more people play than at
+weekends, are voting days); results on Sunday Jan 31. Season 2 needs its mountain and theme settled by mid-January.
 
 Still to do before it opens:
 1. Phone speed on Goliath (Phil), then balance: three winters played through, starting money, whether the warm winter can be survived.
