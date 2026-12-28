@@ -2775,12 +2775,22 @@ const units = { metric: savedUnits?.metric === true, celsius: savedUnits?.celsiu
   signs: ['alps', 'fr'].includes(savedUnits?.signs) ? savedUnits.signs : savedUnits?.euSigns === true ? 'alps' : 'na' };
 const errQueue = readJSON(ERRQ_KEY) || [], errSeen = new Set(errQueue.map((r) => r.message));
 let errSent = 0;
+// Chrome and the Google app on iPhone and iPad run scripts of their own in the page, and their errors carry the page's
+// address with small line numbers (30 reports in a week, Dec 28). Every frame above this script means it isn't the game's.
+const lineOf = (f) => { const m = /^(?:.*?[@(]|\s*at )?(\S+?):(\d+):\d+\)?\s*$/.exec(f); return m && { url: m[1].split(/[?#]/)[0], n: +m[2] }; };
+const GAME_LINE = (() => { try { return String(new Error().stack).split('\n').map(lineOf).filter(Boolean)[0].n; } catch (e) { return 0; } })();
+const appScript = (source, ua = navigator.userAgent) => {
+  if (!/CriOS|GSA\//.test(ua)) return false;
+  const at = String(source || '').split('\n').map(lineOf).filter(Boolean);
+  return at.length > 0 && at.every((f) => f.url === location.origin + location.pathname && f.n < GAME_LINE);
+};
 const storeErrs = () => { try { localStorage.setItem(ERRQ_KEY, JSON.stringify(errQueue.slice(0, 8))); } catch (e) { /* ignore */ } };
 function noteError(message, source, ctx) {
   try {
     message = String(message || 'Unknown error').slice(0, 500);
     if (/ResizeObserver loop|^Script error\.?$/.test(message) || errSeen.has(message) || errSeen.size >= 8) return;
     if (/-extension:\/\//.test(source || '') && !String(source).includes(location.origin)) return; // a browser add-on's own error, not the game's
+    if (appScript(source)) return;
     errSeen.add(message);
     let v = null; try { v = VERSION; } catch (e) { /* still loading */ }
     errQueue.push({ message, source: String(source || '').slice(0, 1500), v, ctx: ctx || null });
@@ -14578,8 +14588,13 @@ function rectCells(r, pad, cb) {
 const ROAD_WORLD0 = ROAD_WORLD.map((p) => ({ ...p }));
 const mainCtrl0 = () => simplifyPts(MOUNTAIN.road.map(([u, v]) => [FU0 + u * FN - HALF, FV0 - v * FN - HALF]), 0.3); // a handful of points to drag, not the map's fifty
 const mainCtrl = () => state.mainRoad || mainCtrl0();
+// The part of a rerouted access road that's in play: its last 4 units before the map's edge are only drawn.
+const mainInPlay = (ctrl) => easeBends(catmull(ctrl, 10), ROAD_TURN, 2).map(([x, z]) => ({ x, z })).filter((p) => Math.abs(p.x) < HALF - 4 && Math.abs(p.z) < HALF - 4);
 function setMainRoad() {
-  const ctrl = mainCtrl(), pts = state.mainRoad ? easeBends(catmull(ctrl, 10), ROAD_TURN, 2).map(([x, z]) => ({ x, z })).filter((p) => Math.abs(p.x) < HALF - 4 && Math.abs(p.z) < HALF - 4) : ROAD_WORLD0.map((p) => ({ ...p }));
+  let pts = state.mainRoad ? mainInPlay(state.mainRoad) : null;
+  // A road kept wholly along the map's edge has nothing in play, and stopped the resort loading (saved before 5.0.1): back to the map's route.
+  if (pts && pts.length < 2) { state.mainRoad = null; pts = null; }
+  if (!pts) pts = ROAD_WORLD0.map((p) => ({ ...p }));
   const same = pts.length === ROAD_WORLD.length && pts.every((p, i) => Math.abs(p.x - ROAD_WORLD[i].x) < 1e-6 && Math.abs(p.z - ROAD_WORLD[i].z) < 1e-6);
   if (same) return false;
   ROAD_WORLD.splice(0, ROAD_WORLD.length, ...pts);
@@ -15196,6 +15211,7 @@ function roadCheck(d) {
   }
   if (steepAt.length) add(`Too steep in places (in red), up to about ${Math.round(steep * 100)}%. A road can climb ${Math.round(ROAD_GRADE * 100)}% at most: wind it across the slope.`);
   if (len < 3) add('Too short. Drag further, or tap to add points.');
+  else if (d.main && pathLen(mainInPlay(d.pts)) < 3) add('It’s too close to the edge of the map. Bring it further in.');
   if (!d.main && d.R) for (const B of stopsOn(d.R)) {
     if (d.kind === 'drive') add(`Buses can’t use a driveway, and ${B.name} stands beside this road.`);
     else if (P.every((q) => distXZ(q, B) > hw + 5)) add(`${B.name} would be left off the road. Move it first, or keep the road beside it.`);
@@ -15334,10 +15350,12 @@ function cutOff(apply) {
   const was = parks().map((P, i) => parkReached(i)), roadsIn = proads().map((R) => !!proadIn(R));
   const keep = { proads: state.proads, mainRoad: state.mainRoad, parks: state.parks };
   const stops = world.buildings.filter((B) => B.road && proads().some((R) => R.id === B.road && proadIn(R)));
-  apply(); netRev++; if (newLots()) setMainRoad();
-  const now = parks().map((P, i) => parkReached(i)), roadsNow = proads().map((R) => !!proadIn(R)), names = proads().map((R) => R.name);
-  const stranded = stops.filter((B) => !proads().some((R) => R.id === B.road && proadIn(R))).map((B) => `${B.name} will have no road for its buses`);
-  Object.assign(state, keep); netRev++; if (newLots()) setMainRoad();
+  let now, roadsNow, names, stranded;
+  try {
+    apply(); netRev++; if (newLots()) setMainRoad();
+    now = parks().map((P, i) => parkReached(i)); roadsNow = proads().map((R) => !!proadIn(R)); names = proads().map((R) => R.name);
+    stranded = stops.filter((B) => !proads().some((R) => R.id === B.road && proadIn(R))).map((B) => `${B.name} will have no road for its buses`);
+  } finally { Object.assign(state, keep); netRev++; if (newLots()) setMainRoad(); } // whatever happens, the change being tried is never kept
   return [...parks().filter((P, i) => was[i] && !now[i]).map((P) => `${P.name} will have no way in`), ...names.filter((n, i) => roadsIn[i] && roadsNow[i] === false).map((n) => `${n} will be cut off`), ...stranded];
 }
 
@@ -15823,7 +15841,9 @@ function roadHandleSpecs() {
   return out;
 }
 function handleDrag(h, p) {
-  if (h.k === 'pt' || h.k === 'mid') {
+  const road = h.k === 'pt' || h.k === 'mid';
+  if (road ? !rdraft || h.i >= rdraft.pts.length : !ldraft) return; // the draft closed (Escape, another tool) with the handle still held
+  if (road) {
     const d = rdraft; let i = h.i;
     if (h.k === 'mid') { d.pts.splice(i + 1, 0, [p.x, p.z]); h.k = 'pt'; h.i = i = i + 1; roadHandlesSig = null; }
     let q = { x: p.x, z: p.z };
@@ -40252,6 +40272,9 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.0.1', date: 'Dec 28, 2026', title: 'Access road fixes', small: true, items: [
+    'Fixed: moving the whole access road to the very edge of the map could stop a resort from opening. The game now asks you to bring the road further in, and a resort saved that way opens with the road back on the map’s own route.',
+    'Fixed: an error when a road or parking lot you were changing closed while you were still dragging it.'] },
   { v: '5.0.0', date: 'Dec 28, 2026', title: 'New chairs and cabins, and lifts that turn',
     sum: 'New chairs, gondola cabins and trams. Lifts can turn partway up: press the + on the line while you place one, then drag the mid-station off the line. Mid-stations can have a lift line too.', items: [
     'New chairs to match the new towers: slatted seats in a steel frame, and cushioned express seats with headrests.',
