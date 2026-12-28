@@ -2707,7 +2707,9 @@ const SNOW_DEMO = new URLSearchParams(location.search).has('snowDemo');
 const TUBE_DEMO = new URLSearchParams(location.search).has('tubeDemo');
 // ?pickDemo=1 shows the season's "Which resort do you want to keep?" question with made-up resorts. Never saves.
 const PICK_DEMO = new URLSearchParams(location.search).has('pickDemo');
-const NO_SAVE = REFERRAL_PREVIEW || PICK_DEMO || !!SUMMER_DEMO || SCHOOL_DEMO || TRAM_DEMO || LIFT_DEMO || SNOW_DEMO || TUBE_DEMO || EDITOR || !!LOOK;
+// ?lastCallDemo=1 shows the season's last-call reminder with a made-up resort (=done, =none for the other wordings). Never saves.
+const CALL_DEMO = new URLSearchParams(location.search).get('lastCallDemo');
+const NO_SAVE = REFERRAL_PREVIEW || PICK_DEMO || CALL_DEMO !== null || !!SUMMER_DEMO || SCHOOL_DEMO || TRAM_DEMO || LIFT_DEMO || SNOW_DEMO || TUBE_DEMO || EDITOR || !!LOOK;
 // Phones show Trails, Lifts and Buildings in the bottom bar; the other lists sit behind More.
 const MORE_LISTS = ['more', 'parking', 'ops', 'prices', 'events', 'evenings', 'reputation', 'snow', 'money', 'plans', 'land'];
 const isPhone = () => matchMedia('(max-width: 640px)').matches;
@@ -18193,6 +18195,7 @@ function nextDay() {
   if (state.phase === 'season') return enterSummer();
   if (state.summer) return summerNext();
   setTimeout(nameNudge, 1500);
+  setTimeout(maybeLastCall, 1700);
   socialBonus();
   state.day++; state.phase = 'closed'; state.time = DAY_OPEN;
   state.events = evList().filter((e) => e.days[e.days.length - 1] >= state.day); // held, so done with
@@ -36636,7 +36639,7 @@ async function initCloud() {
   }
 }
 function offerCloudSave() {
-  maybeSeasonPick();
+  maybeSeasonPick(); setTimeout(maybeLastCall, 2600);
   if (CLOUD.offered || visiting || practice || !onlineIsAhead(activeSlot())) return;
   CLOUD.offered = true;
   toast('This mountain has a newer save in your account. Go back to the title screen to load it.');
@@ -39178,6 +39181,9 @@ const CHANGES = [
     'Tubing is $30 a person under Prices. The hill opens at 10 AM and closes at 7 PM in winter, and needs 8 inches of snow. You can add snow guns to it.',
     'Tubing hills aren’t part of First Tracks. Thanks to the player who asked for tubing in the Feedback box.',
     'Fixed: the building menu said “undefined seats” for the indoor pool and the groomer garage.',
+  ] },
+  { v: '4.93.2', date: 'Dec 28, 2026', title: 'Last call for First Tracks', small: true, items: [
+    'If you have a First Tracks resort, the game reminds you in the last two days, and again in the last six hours, that only finished winters count. It shows how many of yours are in, when scores lock, and when to come back and vote for People’s Choice.',
   ] },
   { v: '4.93.1', date: 'Dec 28, 2026', title: 'Season restarts that save', small: true, items: [
     'Fixed: starting a First Tracks resort over from the menu, or after a foreclosure, stopped it saving online. Both now count as a restart, like the button in the season panel.',
@@ -41874,6 +41880,47 @@ function pickDemo() {
   seasonPick({ name: 'Birch Hollow', when: 'Year 1 · Fri, Jan 15', lifts: 4, trails: 11, buildings: 9, cmp: c({ y: 1, live: 3120 }) },
     { when: 'Year 2 · Sat, Mar 5', lifts: 14, trails: 38, buildings: 27, cmp: c({ y: 2, years: [18400], score: 18400, live: 31250 }) }, { here: no, online: no, file: no });
 }
+/* Last call (Phil, Dec 28): everyone with an entry is told, whichever resort they open, that only finished winters count,
+   how long is left, and to come back and vote. Twice at most on a device: in the last two days, and in the last six hours. */
+const CALL_FROM = 48 * 3600e3, CALL_LAST = 6 * 3600e3;
+let callWait = 0;
+async function maybeLastCall() {
+  const S = SEASONS[SEASON_NOW], key = `mm.lastCall.${SEASON_NOW}`, left = S ? Date.parse(S.locks) - Date.now() : 0;
+  if (!S || seasonPhase(S) !== 'open' || left > CALL_FROM || NO_SAVE || SEASON_TRY || visiting || practice || simulating || state.devRun || !state.started) return;
+  const step = left <= CALL_LAST ? 2 : 1;
+  try { if (+localStorage.getItem(key) >= step) return; } catch (e) { return; }
+  const e = seasonEntry(SEASON_NOW); if (!e) return;
+  const sl = slotById(e.id), m = (CLOUD.own || []).find((x) => x.id === e.id), here = slots.active === e.id && cmpOn();
+  const sum = here ? summaryDoc() : (sl && !onlineIsNewer(sl) && sl.sum) || m || (sl && sl.sum);
+  if (!sum || !sum.cmp) return;
+  if (here && !sum.cmp.years.length && !(state.seasonStats && state.seasonStats.days)) return; // just joined: the welcome says it; this comes after a day
+  const busy = () => state.phase === 'open' || leaving || !!document.querySelector('.modal-bg:not([hidden])'), later = () => { clearTimeout(callWait); callWait = setTimeout(maybeLastCall, 2500); };
+  if (busy()) return later(); // between days, after any other popup
+  if (CLOUD.ready) await loadGallery(false); // a photo sent from another device counts
+  if (busy() || !state.started || visiting || (slots.active === e.id && cmpOn()) !== here) return later();
+  try { if (+localStorage.getItem(key) >= step) return; } catch (err) { return; }
+  try { localStorage.setItem(key, step); } catch (err) { return; }
+  lastCallCard(S, sum, { here, left, photo: !!pcMine(sl || { id: e.id }) || !GAL.rows || GAL.err, guest: CLOUD.guest, pub: here ? listed() : !m || m.public !== false, go: () => playSlot(e.id) });
+}
+function lastCallCard(S, sum, o) {
+  const c = sum.cmp, n = (c.years || []).length, close = () => { $('crisis').hidden = true; };
+  const now = c.done ? `<li><b>All ${S.years} of your winters are in</b>, for ${ptsWord(c.score)}. Nothing more to finish.</li>`
+    : `<li><b>Only finished winters count.</b> You have ${n ? `${n} of ${S.years} in, for ${ptsWord(c.score)}` : 'none in yet, so no place in the final standings'}.</li>
+      <li>${c.sum || n >= c.y ? `Year ${n + 1} only counts if you start it and finish it in time.` : `You’re on <b>${esc(sum.when)}</b>. If Year ${c.y} isn’t finished in time, none of its points count. You can end a winter yourself any time after March 31.`}</li>`;
+  showCrisis(`<div><div class="eyebrow">${esc(S.name)} · ${leftWords(o.left)} left</div><h2 id="crTitle">Last call to lock in your score</h2></div>
+    <p class="help">Scores for ${esc(sum.name)} lock <b>${esc(whenLocal(S.locks))}</b>. Winters must be finished and saved online by then.</p>
+    <ul class="cmp-rules">${now}
+      ${o.pub ? '' : '<li><b>Your resort is private.</b> Make it public to be in the standings.</li>'}
+      ${o.photo ? '' : '<li><b>You haven’t entered a People’s Choice photo yet.</b> Frame one from the purple button in your season resort before the same cutoff.</li>'}
+      <li><b>Then come back and vote.</b> People’s Choice voting runs from ${esc(whenLocal(S.locks))} to ${esc(whenLocal(S.closes))}. You get three votes, from the title screen.${o.guest ? ' You’ll need to sign in to vote.' : ''}</li></ul>`,
+  o.here ? '<button class="btn" id="lcOk">Got it</button>' : `<button class="btn" id="lcGo">Open ${esc(sum.name)}</button><button class="btn secondary" id="lcOk">Not now</button>`);
+  $('lcOk').onclick = close;
+  if (!o.here) $('lcGo').onclick = () => { close(); o.go(); };
+}
+function lastCallDemo() {
+  const S = SEASONS[SEASON_NOW], k = CALL_DEMO, c = k === 'done' ? { y: 3, years: [18400, 31250, 40100], score: 89750, done: true } : k === 'none' ? { y: 1, years: [], score: 0 } : { y: 2, years: [18400], score: 18400 };
+  lastCallCard(S, { name: 'Birch Hollow', when: `Year ${c.y} · Fri, Jan 15`, cmp: c }, { here: k !== 'none', left: Math.max(0, Date.parse(S.locks) - Date.now()), photo: k === 'done', guest: k === 'none', pub: true, go: () => toast('Preview only: nothing was changed.') });
+}
 function seasonRules(S) {
   return `<ul class="cmp-rules">
     <li>Everyone starts on ${esc(MOUNTAINS[S.mt] ? MOUNTAINS[S.mt].name : 'the same mountain')} with the same money and reputation, and gets the same weather, the same daily swing in crowds and the same summer weather on the same year and date. How many guests come is up to you: prices, open terrain, reputation and what you build.</li>
@@ -42801,6 +42848,7 @@ function startGame(camFrom) {
   if (cmpOn() && !visiting) setTimeout(cmpHello, 900); // a season entry's first time: the welcome
   if (cmpOn() && !visiting) setTimeout(pcNudge, 1500); // past Year 1 without a People's Choice photo
   if (cmpOn() && !visiting) { pickSaid = false; setTimeout(maybeSeasonPick, 1000); } // two copies, and this one can't save
+  if (!visiting) setTimeout(maybeLastCall, 2600); // the season's last two days, whichever resort this is
   cmpFabSync();
   if (state.bankrupt && !visiting) showGameOver();
   if (MOUNTAIN.scn && !practice && !visiting && !state.scnSeen && !EDITOR && !LOOK) { state.scnSeen = true; scheduleSave(); setTimeout(scnIntro, 600); }
@@ -43201,6 +43249,7 @@ function start(hot) {
     schoolDemo();
   }
   if (PICK_DEMO) pickDemo();
+  if (CALL_DEMO !== null) lastCallDemo();
   if (SNOW_DEMO) {
     $('title').hidden = true; $('hud').hidden = false; state.started = true;
     state.resortName = 'Snowmaking preview'; state.welcomed = true;
