@@ -2709,13 +2709,16 @@ const TUBE_DEMO = new URLSearchParams(location.search).has('tubeDemo');
 // ?twoDemo=1 is a quick look at two-way lifts: the starter resort with a second lift far along the base and a level express
 // chair to it, mid-morning, and buttons to follow a rider or place one. Nothing is saved.
 const TWO_DEMO = new URLSearchParams(location.search).has('twoDemo');
+// ?crowdDemo=1 is a quick look at bigger days: a resort with 26 lifts at its busiest, at 6,500 or 8,000 guests, with a line
+// saying how smoothly this device runs it. The resort is a file only the tests and this use. Nothing is saved.
+const CROWD_DEMO = new URLSearchParams(location.search).has('crowdDemo');
 // ?pickDemo=1 shows the season's "Which resort do you want to keep?" question with made-up resorts. Never saves.
 const PICK_DEMO = new URLSearchParams(location.search).has('pickDemo');
 // ?lastCallDemo=1 shows the season's last-call reminder with a made-up resort (=done, =none for the other wordings). Never saves.
 const CALL_DEMO = new URLSearchParams(location.search).get('lastCallDemo');
 // ?voteDemo=1 shows People's Choice voting as it will be after the cutoff, with the real photos (=guest: not signed in). Votes go nowhere; never saves.
 const VOTE_DEMO = new URLSearchParams(location.search).get('voteDemo');
-const NO_SAVE = REFERRAL_PREVIEW || PICK_DEMO || CALL_DEMO !== null || VOTE_DEMO !== null || !!SUMMER_DEMO || SCHOOL_DEMO || TRAM_DEMO || LIFT_DEMO || SNOW_DEMO || TUBE_DEMO || TWO_DEMO || EDITOR || !!LOOK;
+const NO_SAVE = REFERRAL_PREVIEW || PICK_DEMO || CALL_DEMO !== null || VOTE_DEMO !== null || !!SUMMER_DEMO || SCHOOL_DEMO || TRAM_DEMO || LIFT_DEMO || SNOW_DEMO || TUBE_DEMO || TWO_DEMO || CROWD_DEMO || EDITOR || !!LOOK;
 // Phones show Trails, Lifts and Buildings in the bottom bar; the other lists sit behind More.
 const MORE_LISTS = ['more', 'parking', 'ops', 'prices', 'events', 'evenings', 'reputation', 'snow', 'money', 'plans', 'land'];
 const isPhone = () => matchMedia('(max-width: 640px)').matches;
@@ -2804,7 +2807,7 @@ const BOOT = (() => { try { return JSON.parse(sessionStorage.getItem(BOOT_KEY)) 
 try { sessionStorage.removeItem(BOOT_KEY); } catch (e) { /* ignore */ }
 function bootMountainId() {
   if (SUMMER_DEMO) return SUMMER_DEMO;
-  if (SCHOOL_DEMO || TRAM_DEMO || SNOW_DEMO || TUBE_DEMO || TWO_DEMO) return 'juniper';
+  if (SCHOOL_DEMO || TRAM_DEMO || SNOW_DEMO || TUBE_DEMO || TWO_DEMO || CROWD_DEMO) return 'juniper';
   if (BOOT.mt) return BOOT.mt;
   try {
     const s = JSON.parse(localStorage.getItem(SLOTS_KEY));
@@ -15557,7 +15560,10 @@ function mergeColored(parts) {
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return geo;
 }
-const MAX_G = 6500, MAX_CARS = 3120; // guests a day (4.1: up from 5,000, once mid-day saves were packed small enough), and cars
+// Guests a day: DAY_G as a rule (4.1: up from 5,000, once mid-day saves were packed small enough), and MAX_G for players who
+// pick it under Daily guest limit (4.95, Zac, forum thread 59: a full day takes a computer about 22% longer and a phone 41%).
+// MAX_G is also the room for figures, and MAX_CARS for cars.
+const DAY_G = 6500, MAX_G = 8000, MAX_CARS = 3840;
 const W1 = [1, 1, 1];
 const FIG_GEO = {
   jacket: mergeColored([
@@ -17299,7 +17305,7 @@ function demandForDay() {
   if (runOps && runOps.hours === 'short') amen *= 0.9; // a shorter day tempts fewer people to make the drive
   if (runOps && runOps.apres === 'on') amen *= has('bar') ? 1.05 : 1.02; // a lively base after skiing draws a crowd
   dayWant = Math.round(base * f * season * priceF * amen * parkF * state.reputation * evF * (0.9 + seasonRoll(state.day, SALT.demand)() * 0.2));
-  return Math.min(MAX_G * AGENT, dayWant);
+  return Math.min(dayMost(), dayWant);
 }
 function gaussian() { return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()); }
 function makeSchedule(n) {
@@ -17990,7 +17996,7 @@ function resolvePlan(kind, dk) {
   const ops = { kind, dayKind: dk || kind, lifts: {}, bld: {}, lots: lotsIn(P), lotsOff: [...(P.lotsOff || [])], hours: P.hours, staff: P.staff, patrolCount: patrolOverride(P), off: [],
     shuttles: state.offsite >= 0 && hasStation() ? P.shuttles || 'normal' : 'off', townBus: P.townBus || 'on',
     apres: kind !== 'summer' && P.apres === 'on' && world.buildings.some(apresType) ? 'on' : 'off', night: kind === 'summer' ? 0 : nightOk(P),
-    lastCall: P.lastCall || APRES_END, security: P.security || 'full', cap: dayCap(P) || undefined };
+    lastCall: P.lastCall || APRES_END, security: P.security || 'full', cap: dayCap(P) || undefined, big: bigDay(P) || undefined };
   for (const L of world.lifts) ops.lifts[L.id] = liftModeIn(P, L);
   for (const B of world.buildings) ops.bld[B.id] = bldModeIn(P, B);
   for (const o of [...world.lifts, ...world.trails, ...world.areas]) { const h = hrsIn(P, o); if (h) (ops.hrs || (ops.hrs = {}))[o.id] = [...h]; }
@@ -18235,10 +18241,11 @@ function openDay() {
   }
   for (const B of world.buildings) initBldSim(B);
   const evQ = sm ? sevMorning() : []; // wedding and retreat guests: rooms first, then their arrivals
+  today.most = dayMost();
   const hotelN = bookHotels(n, short); // hotel guests come on top, up to the most the mountain can hold
-  const ownerN = condoMorning(MAX_G * AGENT - hotelN, short); // so do condo owners, summer too
-  schedule = makeSchedule(Math.ceil(Math.max(0, Math.min(n, MAX_G * AGENT - hotelN - ownerN)) / AGENT));
-  today.full = dayWant > MAX_G * AGENT - hotelN - ownerN; // more wanted to come than the day can hold: said in the report, as it looked like a bug
+  const ownerN = condoMorning(today.most - hotelN, short); // so do condo owners, summer too
+  schedule = makeSchedule(Math.ceil(Math.max(0, Math.min(n, today.most - hotelN - ownerN)) / AGENT));
+  today.full = dayWant > today.most - hotelN - ownerN; // more wanted to come than the day can hold: said in the report, as it looked like a bug
   if (!sm && ops.cap) limitDay(ops.cap, n, hotelN + ownerN);
   const bs = hrsMap && !sm ? baseSpan() : null; // guests know the hours: they come for the first lift, and not for the last
   if (bs) { for (const e of schedule) if (e.t < bs[0] - 15) e.t = bs[0] - 15 + Math.random() * 40; if (bs[1] < closeTime()) schedule = schedule.filter((e) => e.t < bs[1] - 45); }
@@ -18258,7 +18265,7 @@ function openDay() {
   schedule.push(...evQ);
   if (ops.night) schedule.push(...nightSchedule(Math.ceil(nightDemand(n) / AGENT)));
   if (!sm) schedule.push(...eveningSchedule(n));
-  if (!sm && tubeHills()) schedule.push(...tuberSchedule((ops.cap || MAX_G * AGENT) - hotelN - ownerN - skiersDue));
+  if (!sm && tubeHills()) schedule.push(...tuberSchedule((ops.cap || today.most) - hotelN - ownerN - skiersDue));
   schedule.sort((a, b) => b.t - a.t);
   guests = []; cars = []; gById.clear(); resetClasses(); buses = []; busPending = 0; nextBusAt = DAY_OPEN; nextParkAt = DAY_OPEN; offQueue = []; offCars = []; countCrowd();
   for (const L of world.lifts) initLiftSim(L);
@@ -18266,13 +18273,18 @@ function openDay() {
   refreshTimebar(true); renderSheet(); scheduleSave();
 }
 /* ---------- Daily guest limit (Plattiiii, forum thread 53) ----------
-   A winter plan can sell only so many day tickets (`P.cap`, 0 for no limit). Season pass holders, hotel guests and condo
+   A winter plan can sell only so many day tickets (`P.cap`, 0 for the usual DAY_G). Season pass holders, hotel guests and condo
    owners always get in, and count toward it; the night crowd comes on top. The rest of the day's tickets stop there, and
    the report says how many more would have come. */
 const DAY_CAPS = [250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000];
 const dayCap = (P) => (P.kind !== 'summer' && hrsOk() && DAY_CAPS.includes(P.cap) ? P.cap : 0);
+// Bigger days: the plan lets in up to MAX_G instead of DAY_G. Off until a player picks it, so nobody's game slows down by
+// itself: a visitor's device plays the usual size, and in an open season everyone has the same size of day.
+const bigOk = () => hrsOk() && (!cmpOn() || seasonPhase(cmpDef()) === 'over');
+const bigDay = (P) => P.kind !== 'summer' && P.cap === MAX_G && bigOk();
+const dayMost = () => (runOps && runOps.big && !visiting ? MAX_G : DAY_G) * AGENT;
 function limitDay(cap, n, staying) {
-  const want = Math.max(0, Math.min(n, MAX_G * AGENT - staying)), pass = Math.min(want, Math.round(want * (today.passShare || 0)));
+  const want = Math.max(0, Math.min(n, DAY_G * AGENT - staying)), pass = Math.min(want, Math.round(want * (today.passShare || 0)));
   const room = Math.max(0, cap - staying - pass), over = want - pass - room;
   if (over <= 0) return;
   const come = pass + room;
@@ -18284,13 +18296,13 @@ function limitDay(cap, n, staying) {
 }
 function capHtml(P) {
   if (P.kind === 'summer' || !hrsOk()) return '';
-  const cap = dayCap(P), r = state.lastReport;
-  return `<div class="field-label">Daily guest limit</div><div class="ops-row"><span>Stop selling tickets at</span><span class="hrs"><select data-cap="${P.kind}" aria-label="Daily guest limit"><option value="0">No limit</option>${DAY_CAPS.map((v) => `<option value="${v}"${v === cap ? ' selected' : ''}>${v.toLocaleString('en-US')} guests</option>`).join('')}</select></span></div>
-    <p class="help">${cap ? 'Once that many are coming, the day is sold out: shorter lines, but fewer tickets sold.' : 'Cap the crowd to keep lines short.'} Season pass holders, hotel guests and condo owners always get in and count toward it. Night skiers come on top.${r && r.guests && !r.summer ? ` Your last open day had ${r.guests.toLocaleString('en-US')} guests.` : ''}</p>`;
+  const cap = dayCap(P), big = bigDay(P), num = (v) => v.toLocaleString('en-US'), r = state.lastReport;
+  return `<div class="field-label">Daily guest limit</div><div class="ops-row"><span>Stop selling tickets at</span><span class="hrs"><select data-cap="${P.kind}" aria-label="Daily guest limit">${DAY_CAPS.map((v) => `<option value="${v}"${v === cap ? ' selected' : ''}>${num(v)} guests</option>`).join('')}<option value="0"${cap || big ? '' : ' selected'}>${num(DAY_G)} (usual)</option>${bigOk() ? `<option value="${MAX_G}"${big ? ' selected' : ''}>${num(MAX_G)} (bigger days)</option>` : ''}</select></span></div>
+    <p class="help">${big ? `That’s more than the usual ${num(DAY_G)}. Lines grow unless your lifts can carry the crowd, and the game runs slower on busy days, most of all on a phone. If it feels slow, pick ${num(DAY_G)} or fewer.` : cap ? 'Once that many are coming, the day is sold out: shorter lines, but fewer tickets sold.' : `Cap the crowd to keep lines short${bigOk() ? ', or allow bigger days if you’re often full' : ''}.`} Season pass holders, hotel guests and condo owners always get in and count toward it. Night skiers come on top.${r && r.guests && !r.summer ? ` Your last open day had ${r.guests.toLocaleString('en-US')} guests.` : ''}</p>`;
 }
 sheet.addEventListener('change', (e) => {
   const k = e.target.dataset.cap, P = k && opsState().plans[k], v = +e.target.value;
-  if (visiting || !P || !(v === 0 || DAY_CAPS.includes(v))) return;
+  if (visiting || !P || !(v === 0 || DAY_CAPS.includes(v) || (v === MAX_G && bigOk()))) return;
   P.cap = v; e.target.blur(); renderSheet(); scheduleSave();
 });
 function closeEarly() {
@@ -18380,7 +18392,7 @@ function endDay() {
       gondola: crossSites().lifts.some((e) => e.L.open), shuttle: crossSites().stns.filter((S) => S && S.some(bldOpenNow)).length > 1 } : null, // more than one base: who parked where, and getting between them
     liftWaits: Object.fromEntries(world.lifts.filter((L) => (today.liftRiders[L.id] || 0) >= 10).map((L) => [L.id, Math.round(today.liftWait[L.id] / today.liftRiders[L.id] * 10) / 10])), // for Upgrade lift
     liftTypes: Object.fromEntries(world.lifts.map((L) => [L.id, L.type])),
-    full: !!today.full, soldOut: today.soldOut || undefined, cap: today.cap || undefined, day: today.day, guests: today.guests, passGuests: today.passGuests, passesSold: today.passesSold || 0, turnedAway: today.turnedAway, tubersAway: today.tubersAway || undefined, peak: today.peak,
+    full: !!today.full, most: today.full && today.most !== DAY_G * AGENT ? today.most : undefined, soldOut: today.soldOut || undefined, cap: today.cap || undefined, day: today.day, guests: today.guests, passGuests: today.passGuests, passesSold: today.passesSold || 0, turnedAway: today.turnedAway, tubersAway: today.tubersAway || undefined, peak: today.peak,
     rev: { ...today.rev, refunds: today.refunds }, refunded: today.refunded, snow: state.snw && !state.summer && state.nightCost && state.nightCost.waitN ? { ran: state.nightCost.ran, want: state.nightCost.want, wait: state.nightCost.wait, waitN: state.nightCost.waitN, dry: pondsLow() || undefined } : undefined, groom: today.groom || undefined, bumpy: today.bumpy || undefined, dayGroom: today.dayGroom && today.dayGroom.cost ? { n: today.dayGroom.n, names: (today.dayGroom.names || []).slice(0, 5), cost: today.dayGroom.cost } : undefined, pmHolds: today.pmHolds, exp: { lifts: Math.round(today.exp.lifts), grooming: today.exp.grooming, park: today.exp.park || 0, staff: today.exp.staff, upkeep: today.exp.upkeep, parking: today.exp.parking, shuttles: today.exp.shuttles || 0, claims: today.exp.claims, cogs: today.exp.cogs, snowmaking: today.exp.snowmaking || 0, interest: today.exp.interest || 0, overhead: today.exp.overhead || 0, lease: today.exp.lease || 0, investor: today.exp.investor, apres: today.exp.apres || 0, night: today.exp.night || 0 },
     payroll: { other: costs.other, patrol: costs.patrol },
     ops: opsReport(ops, claims, repHit), baseBare: !!today.baseBare, baseDepth: today.baseDepth, hubMud: today.hubMud ? Object.entries(today.hubMud).map(([id, n]) => { const A = areaById(+id); return [A ? A.name : 'A guest area', n, A ? A.id : 0]; }) : undefined,
@@ -26537,7 +26549,7 @@ function bookHotels(n, short) {
     B.today.rooms = rooms + ev; B.today.revenue += rev; state.cash += rev;
     if (condo) { today.rev.condo = (today.rev.condo || 0) + rev; today.condoRented = (today.condoRented || 0) + rooms; today.condoEmpty = (today.condoEmpty || 0) + all; }
     else { today.rev.lodging += rev; today.rooms = (today.rooms || 0) + rooms + ev; today.roomsAll = (today.roomsAll || 0) + all + ev; }
-    let left = Math.min(rooms * per(B), MAX_G * AGENT - out);
+    let left = Math.min(rooms * per(B), today.most - out);
     B.today.visits = left; out += left;
     while (left > 0) { // out of the door from just before the lifts open: first chair
       const size = Math.min(left, 1 + Math.floor(Math.random() * 4)); left -= size;
@@ -31786,7 +31798,7 @@ function summerDemand() {
   dayPull = day;
   const bp = bikePull(); bikeShare = bp / (1 + bp); // riders come on top of the sightseers
   dayWant = Math.round((1 + bp) * SUMMER_GUESTS * MOUNTAIN.draw * view * amen * day * S.pull * (WX[w.type].demand + (w.type === 'sumrain' ? poolRain() : 0)) * priceF * parkF * state.reputation * sevBoost() * (0.9 + seasonRoll(state.day, SALT.sumDemand)() * 0.2));
-  return Math.min(MAX_G * AGENT, dayWant);
+  return Math.min(DAY_G * AGENT, dayWant);
 }
 // A summer guest at the base: up the mountain first, then a bite or the shop, then home.
 let bikeShare = 0; // the part of today's summer guests who come to ride (see bikePull)
@@ -33051,6 +33063,59 @@ function twoDemo() {
   runTo(570); select(null); look(); draw();
   toast('Two-way lifts preview: follow a rider, or place a lift of your own. Nothing here is saved.');
 }
+/* ---------- Bigger days preview (?crowdDemo=1) ----------
+   A 26-lift resort where far more people want to come than fit, on a Saturday, at the usual 6,500 or at 8,000. The card
+   says how many pictures a second this device draws and how fast the day really runs, to compare the two. Never saves. */
+async function crowdDemo() {
+  const el = document.createElement('div');
+  el.id = 'crowdDemo'; el.className = 'panel';
+  el.style.cssText = `position:fixed;${isPhone() ? 'left:calc(12px + env(safe-area-inset-left,0px));top:calc(152px + env(safe-area-inset-top,0px))' : 'left:108px;top:128px'};z-index:30;width:300px;max-width:calc(100vw - 24px);padding:10px 12px;font-size:13px`;
+  el.textContent = 'Loading the resort…'; document.body.appendChild(el);
+  try { applySave(await (await fetch('tests/fixtures/big-resort.json')).json()); afterLoad(); } catch (e) { el.textContent = 'The preview resort didn’t load. Reload the page to try again.'; return; }
+  lookNow = null; Object.assign(state, { resortName: 'Bigger days preview', welcomed: true, started: true, cash: 5e7, reputation: 1.5 }); $('resortName').textContent = state.resortName;
+  while (dateOf(state.day).getUTCDay() !== 6) state.day++;
+  const day0 = state.day, s0 = stalls.slice(), number = (v) => Math.round(v).toLocaleString('en-US');
+  let size = DAY_G, folded = false, busy = 0, run = 0;
+  const draw = () => {
+    el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Bigger days preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px" aria-label="${folded ? 'Show' : 'Hide'} the preview buttons">${folded ? '+' : '−'}</button></div><p class="help" data-live style="margin:6px 0 0"></p>`
+      + (folded ? '' : `<div class="field-label" style="margin-top:8px">Play a busy Saturday with</div><div class="tabs">${[DAY_G, MAX_G].map((v) => `<button data-d="size" data-v="${v}" aria-pressed="${v === size}">${number(v)} guests</button>`).join('')}</div>
+        <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="ops">See the setting</button></div>
+        <p class="help" style="margin:6px 0 0">Each one runs ahead to 12:30, the busiest time, which can take a minute on a phone. Try both at 8×. Parking is made up here. Nothing is saved.</p>`);
+  };
+  // In short turns, so the page never locks up while it gets to lunchtime
+  const play = (v) => {
+    const me = ++run; size = v; busy = 1; $('report').hidden = true; state.phase = 'closed'; state.day = day0;
+    for (const k of ['quiet', 'weekday', 'weekend']) opsState().plans[k].cap = v === MAX_G ? MAX_G : 0;
+    for (let k = 0; k < NV * NV; k++) NS[k] = 60;
+    Object.assign(todayWx(), { hi: 26, lo: 14, type: 'sunny', snow: 0, wind: 4, windPm: 4 }); setWindHolds(4); refreshSnowState(todayWx());
+    stalls.length = 0; stalls.push(...s0); while (stalls.length < MAX_CARS) stalls.push({ ...s0[stalls.length % s0.length], car: null }); // room for every car, some on top of each other
+    openDay(); state.speed = 0; skipRun = { from: state.time, to: 750 }; draw(); // no drawing meanwhile, as when you skip
+    const turn = () => {
+      if (me !== run) return;
+      const t = performance.now(); while (state.phase === 'open' && state.time < 750 && performance.now() - t < 120) simStep(1.5);
+      if (state.phase === 'open' && state.time < 750) { live(`Running ahead: ${clockLabel(state.time)}`); setTimeout(turn, 0); return; }
+      busy = 0; skipRun = null; state.speed = 8; refreshTimebar(true);
+    };
+    turn();
+  };
+  const live = (t) => { const p = el.querySelector('[data-live]'); if (p) p.textContent = t; };
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-d]'); if (!b) return;
+    const d = b.dataset.d;
+    if (d === 'fold') { folded = !folded; draw(); }
+    else if (d === 'size') { if (isPhone()) folded = true; play(+b.dataset.v); }
+    else if (d === 'ops') { if (isPhone()) folded = true; draw(); opsEdit = 'weekend'; openManage('ops'); }
+  };
+  let pics = 0, last = drawnT, at = performance.now(), clock0 = state.time;
+  const watch = () => { if (drawnT !== last) { last = drawnT; pics++; } requestAnimationFrame(watch); };
+  watch();
+  setInterval(() => {
+    const now = performance.now(), s = (now - at) / 1000, sp = (state.time - clock0) / s / (GS_PER_REAL / 60);
+    if (!busy && state.phase === 'open') live(`${number(guests.filter((g) => g.st !== 'incar' && !g.gone).length)} on the mountain · ${Math.round(pics / s)} pictures a second${state.speed ? ` · day running at ${Math.max(0, sp).toFixed(1)}× of ${state.speed}×` : ' · paused'}`);
+    pics = 0; at = now; clock0 = state.time;
+  }, 2000);
+  play(DAY_G);
+}
 /* ---------- Aerial tram preview (?tramDemo=1) ----------
    The starter resort in midwinter with a tram from the base to the highest spot a station fits, run to mid-morning so
    the cabins are busy; a small card rides a cabin or jumps to either station. $30M to build more. Never saves. */
@@ -33470,7 +33535,7 @@ function showReport(r = state.lastReport, past = false) {
   if (r.bases && r.bases.xQuit) note(4, `${r.bases.xQuit.toLocaleString('en-US')} guests gave up on the base shuttle line (some after ${r.bases.xQuitWait} minutes) and stayed at the base they were at. ${SHUTTLE_TIP}`);
   if (r.bases && r.bases.stranded) note(4, `${r.bases.stranded} guests ended up at the wrong base with no way back to their car and waited a long time for a ride.${r.bases.wind >= r.bases.stranded / 2 ? ' The wind had stopped your village gondola.' : ''}`);
   if (r.soldOut) note(3, `Sold out: you reached your limit of ${r.cap.toLocaleString('en-US')} guests, and about ${r.soldOut.toLocaleString('en-US')} more wanted to come. Change it under Daily guest limit in Operations.`);
-  if (r.full) note(3, `Full house: more people wanted to ski here today than the mountain can hold. A day takes up to ${(MAX_G * AGENT).toLocaleString('en-US')} day skiers, hotel guests and condo owners, plus the night crowd. ${ticketOn(r.day) >= ticketMax(state.ticketPeak != null && peakDay(r.day)) ? 'Your ticket is already at the highest price there is, so this is simply your resort at its busiest.' : 'Raising ticket prices now earns more from the same crowd.'}`);
+  if (r.full) note(3, `Full house: more people wanted to ski here today than the mountain can hold. A day takes up to ${(r.most || DAY_G * AGENT).toLocaleString('en-US')} day skiers, hotel guests and condo owners, plus the night crowd. ${ticketOn(r.day) >= ticketMax(state.ticketPeak != null && peakDay(r.day)) ? 'Your ticket is already at the highest price there is, so this is simply your resort at its busiest.' : 'Raising ticket prices now earns more from the same crowd.'}${!r.most && !r.summer && !visiting && bigOk() ? ` You can also allow up to ${(MAX_G * AGENT).toLocaleString('en-US')} under Daily guest limit in Operations.` : ''}`);
   if (r.busGuests) note(1, `${r.busGuests} guests arrived by town bus without needing a parking space.`);
   if (r.hotel && r.hotel.all) note(2, `Your hotels were ${Math.round(r.hotel.rooms / r.hotel.all * 100)}% full: ${r.hotel.rooms} of ${r.hotel.all} rooms. ${r.hotel.guests} hotel guests skied today without needing a parking space${r.hotel.naps ? `, and ${r.hotel.naps} went back to their rooms for a rest, then out again` : ''}.`);
   if (r.condo) {
@@ -39520,7 +39585,7 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
-  { v: '4.95.0', date: 'Dec 28, 2026', title: 'Two-way lifts, fewer long walks',
+  { v: '4.96.0', date: 'Dec 28, 2026', title: 'Two-way lifts, fewer long walks',
     sum: 'Turn on Two-way travel for a chairlift or gondola, as you build it or later on its card, and guests can ride it in both directions, even across level ground. Guests also stop hiking over mountains to get to a lift or their car.', items: [
     'New: Two-way travel, a switch for chairlifts and gondolas, when you place one and on the lift’s card overnight. Guests can board at both stations and ride either way.',
     'A two-way lift can run over level ground. Use one as a transport lift across a long base, between two bases, or from the top of one lift to the start of another run. It doesn’t need to climb 66 ft.',
@@ -39530,6 +39595,14 @@ const CHANGES = [
     'On resorts with several bases, guests are pickier about walking to another base’s lifts. They walk for a short trip, and stay for the lifts beside them rather than hike half a mile.',
     'Guests walking between two bases keep to the low ground instead of cutting over a hill.',
     'Bus riders at the wrong base no longer walk over the mountain to their stop.',
+  ] },
+  { v: '4.95.0', date: 'Dec 28, 2026', title: 'Bigger days',
+    sum: 'If your resort is often full, it can now welcome up to 8,000 guests a day. Pick 8,000 under Daily guest limit in Operations.', items: [
+    'A full resort can grow again: pick 8,000 under Daily guest limit in Operations, and up to 8,000 guests can come in a day instead of 6,500. Each winter plan has its own setting, so you can use it for weekends only. Night skiers still come on top.',
+    'It’s off until you pick it. Bigger crowds make longer lines and unhappy guests unless your lifts can carry them, and busy days run slower, most of all on phones. If the game feels slow, pick 6,500 or fewer.',
+    'The list now shows the usual 6,500 instead of “No limit”, which was always the most a day could hold.',
+    'The day report’s Full house note now tells you about it.',
+    'Resorts in an open season like First Tracks stay at 6,500, so everyone competes with the same size of day. Thanks to Zac and Liam on the forum.',
   ] },
   { v: '4.94.1', date: 'Dec 28, 2026', title: 'Voting for People’s Choice', small: true, items: [
     'When First Tracks closes and voting opens, the game tells you once, whichever resort you’re playing, with a button to the photos.',
@@ -43696,6 +43769,13 @@ function start(hot) {
     $('resortName').textContent = state.resortName;
     buildStarter(true); select(null);
     twoDemo();
+  }
+  if (CROWD_DEMO) {
+    $('title').hidden = true; $('hud').hidden = false; state.started = true;
+    state.resortName = 'Bigger days preview'; state.welcomed = true;
+    $('resortName').textContent = state.resortName;
+    select(null);
+    crowdDemo();
   }
   if (TRAM_DEMO) {
     $('title').hidden = true; $('hud').hidden = false; state.started = true;

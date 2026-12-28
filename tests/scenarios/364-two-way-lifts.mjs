@@ -1,4 +1,4 @@
-// Two-way travel (4.95, from feedback Dec 28): a switch on chairlifts and gondolas that lets guests board at both stations, so a
+// Two-way travel (4.96, from feedback Dec 28): a switch on chairlifts and gondolas that lets guests board at both stations, so a
 // lift can also run over level ground and carry them across the base, to another base or between two parts of the mountain.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 import { ridgeBuild } from '../ridge-resort.mjs';
