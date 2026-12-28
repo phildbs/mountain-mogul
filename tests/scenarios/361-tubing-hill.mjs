@@ -109,6 +109,8 @@ export default async function ({ browser, url }) {
   const d = await openGame(browser, url, { query: '?tubeDemo=1' }); await d.wait(300);
   assert(await d.ev(`(() => { const B = world.buildings.find((B) => B.tub); return B && B.tub.n === 8 && B.used.tube > 5; })()`), 'the preview opens with a busy hill');
   for (const k of ['look', 'follow', 'hue']) { await d.click(`#tubeDemo [data-d=${k}]`); await d.wait(60); }
+  await d.click('#tubeDemo [data-d=place]'); eq(await d.ev(`[state.phase, draft.btype]`), ['closed', 'tubing'], 'ready to place another, overnight');
+  assert(!/undefined/.test(await d.ev(`(() => { draft.btype = null; return BGROUPS.map((q) => { setBTab(q[0]); renderSheet(); return $('sheet').textContent; }).join(); })()`)), 'the building menu reads properly');
   eq(d.errors, [], 'no errors in the preview');
   await d.page.close();
 }
