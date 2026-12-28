@@ -7927,7 +7927,7 @@ function rerigCrossing(L) {
   }
 }
 // Lifts are built on one object shape too (see TrailShape): optional fields made four shapes on one resort.
-const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes bubble cover learn lane lessons lay stats upPath downPath upCum downCum upLen total midP chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK line pen lineG decks ents okT okL osT osV dsE ds hcE hcN pit'.split(' ')));
+const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes bubble cover learn lane lessons lay stats upPath downPath upCum downCum upLen total midP chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK line pen lineG decks ents okT okL osT osV dsE ds hcE hcN pit sm machine snow snowNat snowHold smRanTonight'.split(' ')));
 const liftShell = (o) => Object.assign(new LiftShape(), o);
 function addLift(L) {
   L.lay = layOf(L);
@@ -9409,6 +9409,7 @@ function computeNetwork() {
   condoHomes();
   rebuildPads();
   if (!layingOut) refreshTrailMeshes();
+  if (!layingOut && state.started) updateLiftSnow();
   rebuildGuns(); if (!layingOut) rebuildLights();
   for (const B of world.buildings) if (B.type === 'tlight') faceTrail(B); else if (B.type === 'flood') aimFlood(B);
   if (!layingOut) drawTrailMap();
@@ -10064,7 +10065,8 @@ function evalLiftMove(L, a, b) {
     const s = t.samples[0], e = t.samples[t.samples.length - 1];
     return (distXZ(s, L.b) < STATION_R && distXZ(s, info.b) >= STATION_R) || (distXZ(e, L.a) < STATION_R && distXZ(e, info.a) >= STATION_R);
   }) : [];
-  return { ...info, fee, extra, moved, cut, build: fee + extra, cost: fee + extra + info.treeSet.size * TREE_COST };
+  const guns = L.sm ? Math.max(0, snowmakingCost({ lay: info.lay }) - snowmakingCost(L)) : 0; // its snow guns come along; a longer track needs more
+  return { ...info, fee, extra, moved, cut, build: fee + extra + guns, cost: fee + extra + guns + info.treeSet.size * TREE_COST };
 }
 function startLiftMove(L) {
   if (state.phase !== 'closed' || visiting) return;
@@ -10086,8 +10088,10 @@ function doLiftMove(L, info) {
   state.cash -= info.cost;
   L.a = { x: info.a.x, z: info.a.z }; L.b = { x: info.b.x, z: info.b.z };
   L.cost = (L.cost || 0) + info.extra; // the longer line is part of what it's worth
+  L.machine = 0; // the new track has only the snow that's there
   rebuildLift(L);
   computeNetwork(); syncLabels(); updateCash(true);
+  if (dragLift(L.type)) styleSnowVisuals(); // the white strip goes with it
 }
 // Back to the lift's panel, unchanged.
 function cancelLiftMove() { const L = draft.movingLift; setTool('explore'); if (L) select({ kind: 'lift', obj: L }); }
@@ -10137,10 +10141,11 @@ function upgradeLift(L, type) {
   L.type = type; L.cost = (L.cost || 0) + up.cost;
   if (!LIFT_TYPES[type].surface) L.learn = L.lessons = undefined; // a chairlift is for everyone
   if (!canBubble(type)) L.bubble = undefined;
+  let sold = 0; if (L.sm && !dragLift(type)) { sold = snowOutBack(L); state.cash += sold; L.sm = undefined; L.machine = 0; } // a chair needs no track
   liftUpFor = null;
   rebuildLift(L);
-  computeNetwork(); syncLabels(); updateCash(true);
-  toast(`Upgraded to a ${LIFT_TYPES[type].long.toLowerCase()} · −${money(up.cost)}`);
+  computeNetwork(); if (sold) styleSnowVisuals(); syncLabels(); updateCash(true);
+  toast(`Upgraded to a ${LIFT_TYPES[type].long.toLowerCase()} · −${money(up.cost)}${sold ? `. Its track’s snow guns were sold · +${money(sold)}` : ''}`);
   renderSheet(); scheduleSave();
 }
 /* ---------- Lift lines (lift panel › Lift line) ----------
@@ -11710,12 +11715,12 @@ function liftSheet(L) {
       <input class="name" id="nameInput" value="${esc(L.name)}" maxlength="28" aria-label="Lift name">${NAME_DICE}
       <button class="x" data-action="close" aria-label="Close">✕</button>
     </div>
-    <div class="status"><span class="pill ${L.planOff || !L.open || liftPlanMode(L) === 'off' || (hrsShut(L) && !L.windHold) ? 'off' : (L.windHold && !state.summer) || liftPlanMode(L) === 'slow' ? 'slow' : 'on'}">${L.planOff ? 'Off today' : !L.open ? 'Stopped' : L.windHold && !state.summer ? 'Wind hold' : liftPlanMode(L) === 'off' ? 'Off in plan' : hrsWord(L) || (liftPlanMode(L) === 'slow' ? 'Running slow' : 'Running')}</span>
+    <div class="status"><span class="pill ${L.planOff || !L.open || liftPlanMode(L) === 'off' || (hrsShut(L) && !L.windHold) ? 'off' : (L.windHold && !state.summer) || liftPlanMode(L) === 'slow' ? 'slow' : 'on'}">${L.planOff ? 'Off today' : !L.open ? 'Stopped' : L.windHold && !state.summer ? (L.snowHold ? 'Needs snow' : 'Wind hold') : liftPlanMode(L) === 'off' ? 'Off in plan' : hrsWord(L) || (liftPlanMode(L) === 'slow' ? 'Running slow' : 'Running')}</span>
       <span class="muted">${type.long}${L.learn ? ' · learners only' : ''}</span>
       <button class="link" data-action="toggleOpen">${L.open ? 'Stop lift' : 'Start lift'}</button></div>
     ${state.phase === 'open' && today ? `<div class="field-label">Today</div><p class="conn"><b>${liftInLine(L) * AGENT}</b> in line · about ${Math.round(liftWaitShown(L))} min wait · ${liftRiding(L) * AGENT} riding<br>${((today.liftRiders[L.id] || 0) * AGENT).toLocaleString('en-US')} rides so far · power ${money(Math.round((today.liftCost || {})[L.id] || 0))}</p>${visiting ? '' : `<div class="asset-plan"><span>Right now</span>${opsSeg('liftNow', L.id, liftNowMode(L), LIFT_MODES, `Right now: ${L.name}`)}</div>
       <p class="help">Until tonight. Slow carries ${Math.round((1 - SLOW.speed) * 100)}% fewer guests for ${Math.round((1 - SLOW.cost) * 100)}% less power; Off saves it all. Guests notice cutbacks.</p>`}` : ''}
-    ${L.windHold && L.open && !state.summer ? `<p class="help lotwarn"><b>On wind hold.</b> Today’s winds are ${fmtWind(windNow())}, and this lift stops above ${fmtWind(windLimit(L))}.${LIFT_TYPES[L.type].surface ? '' : ' Carpets and other surface lifts keep running in much stronger wind.'}</p>` : ''}
+    ${L.windHold && !L.snowHold && L.open && !state.summer ? `<p class="help lotwarn"><b>On wind hold.</b> Today’s winds are ${fmtWind(windNow())}, and this lift stops above ${fmtWind(windLimit(L))}.${LIFT_TYPES[L.type].surface ? '' : ' Carpets and other surface lifts keep running in much stronger wind.'}</p>` : ''}
     <dl class="kv">
       <div><dt>Capacity</dt><dd>${slow ? `${liftCapShown(L).toLocaleString('en-US')}/hr<br><small class="muted">Slow · ${s.cap.toLocaleString('en-US')} at full speed</small>` : `${s.cap.toLocaleString('en-US')}/hr`}</dd></div>
       <div><dt>Ride time</dt><dd>${fmtTime(slow ? s.ride / SLOW.speed : s.ride)}</dd></div>
@@ -11727,6 +11732,7 @@ function liftSheet(L) {
     </dl>
     ${type.tram ? `<p class="help">${tramNote(L)}</p>` : ''}
     <p class="conn">${esc(feeders)}${departing ? '<br>' + esc(departing) : ''}</p>
+    ${liftSnowSection(L)}
     ${assetPlans('lift', L)}
     ${hrsSection(L)}
     ${liftColorPicker(L)}
@@ -11740,7 +11746,7 @@ function liftSheet(L) {
     ${bubbleSection(L)}
     ${bikeCarrierSection(L)}
     ${!overnightOk() || visiting ? '' : `<button class="btn secondary" data-action="moveLift">Move a station · from ${money(liftMoveFee(L))}</button>${state.cash < liftMoveFee(L) ? `<p class="help">Moving costs at least ${money(liftMoveFee(L))} and you have ${money(state.cash)}. Short of cash? Draw a short trail from the station to the trail instead.</p>` : ''}`}
-    ${state.phase !== 'closed' ? '' : removeBlock('lift', `Removing this lift returns ${money((L.cost || 0) * 0.25)} in salvage. Cleared trees stay cleared.`)}`;
+    ${state.phase !== 'closed' ? '' : removeBlock('lift', `Removing this lift returns ${money((L.cost || 0) * 0.25 + (L.sm ? snowOutBack(L) : 0))} in salvage. Cleared trees stay cleared.`)}`;
 }
 
 sheet.addEventListener('pointermove', (e) => chartHover(e));
@@ -11946,16 +11952,16 @@ function sheetAct(b) {
   else if (a === 'groom' && obj) { obj.groomed = !obj.groomed; updateTrailSnow(obj, todayWx()); renderSheet(); scheduleSave(); }
   else if ((a === 'smInstall' || a === 'baseSmInstall') && scnNo('snow')) toast('No snowmaking on this mountain: it’s one of the scenario’s rules.', true);
   else if (a === 'lightsInstall' && scnNo('night')) toast('No night skiing on this mountain: it’s one of the scenario’s rules.', true);
-  else if (a === 'smInstall' && obj) {
+  else if (a === 'smInstall' && obj && !(isLiftObj(obj) && (!needsTrack(obj) || visiting))) {
     const cost = snowmakingCost(obj);
     if (!shut() || state.cash < cost || (obj.sm && obj.sm.on)) return;
     pushUndo(`snowmaking on ${obj.name}`);
-    state.cash -= cost; obj.sm = { on: true, mode: 'auto', target: isHub(obj) ? 18 : isLearn(obj) ? LEARN_SM_TARGET : Math.max(needOf(obj) + 12, 30) };
+    state.cash -= cost; obj.sm = { on: true, mode: 'auto', target: isLiftObj(obj) ? LIFT_SM_TARGET : isHub(obj) ? 18 : isLearn(obj) ? LEARN_SM_TARGET : Math.max(needOf(obj) + 12, 30) };
     if (obj.cells) obj.cost = (obj.cost || 0) + cost;
     rebuildGuns(); updateCash(true); renderSheet(); scheduleSave();
     toast(`Snowmaking added to ${obj.name} · −${money(cost)}`);
   }
-  else if (a === 'smPipe' && obj && state.snw && !obj.cells && !scnNo('snow')) {
+  else if (a === 'smPipe' && obj && state.snw && !obj.cells && !isLiftObj(obj) && !scnNo('snow')) {
     const cost = pipeCost(obj);
     if (!shut() || state.cash < cost || (obj.sm && obj.sm.on)) return;
     pushUndo(`hydrants on ${obj.name}`);
@@ -12136,10 +12142,10 @@ function sheetAct(b) {
     else if (selected.kind === 'area') { state.cash += Math.round((obj.cost || 0) * 0.25); removeArea(obj); computeNetwork(); updateCash(true); }
     else if (selected.kind === 'pond') { const sold = Math.max(0, (obj.pumps || 0) - (obj.pumpsFree || 0)); if (sold) { state.cash += sold * PUMP_COST * PUMP_RESALE; updateCash(true); } removePond(obj, true); } // bought pumps are sold with it
     else if (selected.kind === 'bld') { state.cash += Math.round((obj.spent || 0) * 0.25); if (obj.type === 'garage') returnGift(obj); removeBuilding(obj); updateCash(true); }
-    else { state.cash += Math.round((obj.cost || 0) * 0.25); removeLift(obj); updateCash(true); }
+    else { state.cash += Math.round((obj.cost || 0) * 0.25) + (obj.sm ? snowOutBack(obj) : 0); removeLift(obj); updateCash(true); }
     toast(`Removed ${obj.name}`);
-    select(null);
-    computeNetwork(); syncLabels(); scheduleSave();
+    const strip = !!obj.machine && isLiftObj(obj); select(null);
+    computeNetwork(); if (strip) styleSnowVisuals(); syncLabels(); scheduleSave();
   }
 }
 // The dice beside a name: a fresh name that fits it.
@@ -12489,7 +12495,7 @@ function updateLabels() {
       const q = open && L.queue ? liftInLine(L) * AGENT : 0;
       const up = open ? liftRiding(L) * AGENT : 0;
       const slow = open && L.open && liftMode(L) === 'slow';
-      setLabel(L.labelEl, `<i class="ldot" style="background:${hex}"></i><span>${esc(L.name)}</span>${L.planOff ? '<em>Off today</em>' : !L.open ? '<em>Stopped</em>' : L.windHold && !state.summer ? '<em>Wind hold</em>' : hrsShut(L) ? `<em>${hrsWord(L)}</em>` : open ? `${slow ? '<em class="slow">Slow</em>' : ''}<span class="cnt"><b>${up}</b> riding · <b>${q}</b> in line</span>` : ''}`);
+      setLabel(L.labelEl, `<i class="ldot" style="background:${hex}"></i><span>${esc(L.name)}</span>${L.planOff ? '<em>Off today</em>' : !L.open ? '<em>Stopped</em>' : L.windHold && !state.summer ? `<em>${L.snowHold ? 'Needs snow' : 'Wind hold'}</em>` : hrsShut(L) ? `<em>${hrsWord(L)}</em>` : open ? `${slow ? '<em class="slow">Slow</em>' : ''}<span class="cnt"><b>${up}</b> riding · <b>${q}</b> in line</span>` : ''}`);
       L.labelEl.classList.toggle('sel', !!(selected && selected.obj === L));
       L.labelEl.classList.toggle('off', !L.open || hrsShut(L));
       L.labelEl._prio = 3;
@@ -12851,7 +12857,7 @@ function serializeWorld() {
   return {
     nextId: world.nextId,
     trails: realTrails().map((t) => ({ id: t.id, name: t.name, pts: t.pts, width: t.width, open: t.open, sign: t.sign, groomed: t.groomed, gn: t.gn == null ? undefined : t.gn, bumps: t.bumps ? Math.round(t.bumps * 100) / 100 : undefined, heaps: t.heaps ? Math.round(t.heaps * 10) / 10 : undefined, machine: t.machine, sm: t.sm, lit: t.lit, litCost: t.litCost, edge: cleanEdge(t.edge), icy: t.icy, sinceSnow: t.sinceSnow, ws: t.ws || undefined, snowClosed: t.snowClosed || undefined, mate: t.mate || undefined, part: t.part || undefined, feats: t.feats && t.feats.length ? t.feats.map((f) => ({ id: f.id, type: f.type, at: f.at, off: f.off, rm: f.rm || undefined })) : undefined })),
-    lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, bubble: L.bubble || undefined, line: L.line || undefined, pit: L.pit || undefined, learn: L.learn || undefined, lane: L.lane || undefined, lessons: L.lessons || undefined })),
+    lifts: world.lifts.map((L) => ({ id: L.id, name: L.name, type: L.type, a: L.a, b: L.b, color: L.color, open: L.open || !!L.planOff, cost: L.cost, mid: L.mid || undefined, bikes: L.bikes || undefined, bubble: L.bubble || undefined, line: L.line || undefined, pit: L.pit || undefined, learn: L.learn || undefined, lane: L.lane || undefined, lessons: L.lessons || undefined, sm: L.sm ? { ...L.sm } : undefined, machine: L.machine ? Math.round(L.machine * 10) / 10 : undefined })),
     buildings: world.buildings.filter((B) => !B.temp).map((B) => ({ ...bldCore(B), bare: B.bare || undefined, hue: B.hue || undefined, cols: B.cols && B.cols.length ? B.cols : undefined, pts: B.pts || undefined, cats: B.cats || undefined, free: B.free || undefined, patrollers: B.type === 'patrol' ? patrolSize(B) : undefined, ice: B.ice || undefined, style: B.style || undefined, sold: B.sold || undefined, sales: B.sales || undefined, road: B.road || undefined, keep: B.keep || undefined, wear: B.wear ? Math.round(B.wear * 1000) / 1000 : undefined, crewOff: B.crewOff || undefined, winter: B.winter || undefined, instr: B.type === 'school' && Number.isFinite(B.instr) ? B.instr : undefined })),
     areas: world.areas.map((a) => ({ id: a.id, name: a.name, kind: a.kind, cells: a.cells, cost: a.cost, sm: a.sm, fenced: a.fenced || undefined, noFence: a.noFence && a.noFence.length ? a.noFence : undefined, thin: a.thin, trees0: a.trees0, signs: a.signs, closed: a.closed || undefined, snowClosed: a.snowClosed || undefined, lessons: a.lessons || undefined })),
     ponds: world.ponds.length ? world.ponds.map((P) => ({ id: P.id, name: P.name, cells: P.cells, cost: P.cost, water: P.water, orig: P.orig, pump: P.pump, free: P.free || undefined, pumps: P.pumps, pumpsFree: P.pumpsFree || undefined, lv: P.lv == null ? undefined : Math.round(P.lv) })) : undefined,
@@ -16768,7 +16774,7 @@ function baseDecision(g, skipHub = false) {
   if (best && baseCount() > 1 && baseOf(best.a) !== zg && !g.leaving && !walkOver(g, best.a, baseOf(best.a))) return crossTo(g, baseOf(best.a), { k: 'queue', lid: best.id });
   if (!best && ropeDrop(g)) return;
   if (!best && !g.leaving && !xLate && baseCount() > 1 && villageShut()) return late(() => baseDecision(g)); // nothing at this base, and the gondola to the next isn't open: it runs for them all the same
-  if (!best) { refundGuest(g, world.lifts.some((L) => L.fromBase && L.windHold) ? 'Wind hold on the lifts. Getting my money back.' : null); return goCar(g); }
+  if (!best) { refundGuest(g, world.lifts.some((L) => L.fromBase && L.windHold && !L.snowHold) ? 'Wind hold on the lifts. Getting my money back.' : null); return goCar(g); }
   if (balk(g, best, { k: 'base' })) return;
   if (g.leaving) return baseDecision(g);
   if (A && best.hubBottom === A && walkHub(g, A, best.a, { k: 'hubQueue', lid: best.id, aid: A.id })) return;
@@ -16932,9 +16938,10 @@ let dayPull = 1; // today's draw relative to an ordinary weekend day (weekdays l
 let dayWant = 0; // how many wanted to come today, before the most a day can hold
 function demandForDay() {
   dayWant = 0;
-  const open = realTrails().filter((t) => runnable(t) && t.reachable && t.returns);
-  if (!open.length || !world.lifts.some((L) => L.open && L.fromBase)) return 0;
-  const cap = world.lifts.filter((L) => L.open && L.reachable).reduce((a, L) => a + L.stats.cap * (liftMode(L) === 'slow' ? SLOW.speed : 1) * (hrsMap && !isVillage(L) ? hrsShare(runOps, L) : 1), 0);
+  const bare = world.lifts.some((L) => L.snowHold) && flowSets(null, (L) => !L.snowHold); // what a T-bar with no snow under it cuts off draws nobody
+  const open = realTrails().filter((t) => runnable(t) && t.reachable && t.returns && (!bare || (bare.trailR.has(t) && bare.ret.has(t))));
+  if (!open.length || !world.lifts.some((L) => L.open && L.fromBase && !L.snowHold)) return 0;
+  const cap = world.lifts.filter((L) => L.open && L.reachable && !L.snowHold).reduce((a, L) => a + L.stats.cap * (liftMode(L) === 'slow' ? SLOW.speed : 1) * (hrsMap && !isVillage(L) ? hrsShare(runOps, L) : 1), 0);
   const variety = new Set(open.map(trailSign)).size;
   const base = pullOf(open, cap, variety);
   const d = dateOf(state.day), dow = d.getUTCDay();
@@ -16972,7 +16979,7 @@ function demandForDay() {
   if (w.snow >= 6 && w.type !== 'rain') wxF = Math.max(wxF, w.snow >= 10 ? 1.75 : 1.5); // powder day
   dayPull = f * (w.snow >= 6 && w.type !== 'rain' ? 1.6 : 1);
   if (w.hi < 10) wxF *= 0.75;
-  const baseLifts = world.lifts.filter((L) => L.open && L.fromBase);
+  const baseLifts = world.lifts.filter((L) => L.open && L.fromBase && !L.snowHold); // one with no snow to pull on is as good as stopped
   const heldCap = baseLifts.filter((L) => L.windHold).reduce((a, L) => a + L.stats.cap, 0);
   const allCap = baseLifts.reduce((a, L) => a + L.stats.cap, 0);
   if (heldCap) {
@@ -17260,6 +17267,7 @@ function unloadTop(L, i, staff = patrolCrew()) {
     if (isTram(L) && !g.trammed) { g.trammed = true; g.sat = clamp(g.sat + 3, 0, 100); if (Math.random() < 0.3) thought(g, `What a ride up ${L.name}!`); } // the famous ride, once a day
     if (cabinLift(L) && todayWx().hi < 20) { g.sat = clamp(g.sat + 1.5, 0, 100); if (Math.random() < 0.15) thought(g, `Warm and cozy on ${L.name}.`); }
     else if (L.bubble && bubbleDay()) { g.sat = clamp(g.sat + 1, 0, 100); if (Math.random() < 0.12) thought(g, `Out of the wind under the bubble on ${L.name}.`); }
+    if (L.snow < LIFT_THIN) { g.sat = clamp(g.sat - 0.5, 0, 100); if (Math.random() < 0.08) thought(g, `${L.name} needs more snow. My skis scraped all the way up.`); }
     if (!topDecision(g, L)) { g.chair = i; keep.push(id); thought(g, 'No way down from up here! Riding back.'); }
   }
   L.riders[i] = keep;
@@ -17854,11 +17862,12 @@ function openDay() {
   if (!n && !(sm && sevToday().some((e) => e.guests))) { // a wedding still goes ahead with no lift running for sightseers
     // Read before endOps, which restarts the lifts today's plan stopped. Every base lift stopped or every trail closed
     // by hand used to be blamed on the snow (Cedar Peak, Dec 3).
-    const bl = world.lifts.filter((L) => L.fromBase), planOff = bl.some((L) => L.planOff), stopped = bl.length && !bl.some((L) => L.open);
+    const bl = world.lifts.filter((L) => L.fromBase), planOff = bl.some((L) => L.planOff), stopped = bl.length && !bl.some((L) => L.open), snowless = !stopped && bl.length && bl.every((L) => !L.open || L.snowHold);
     const net = realTrails().filter((t) => t.reachable && t.returns), shut = net.length && !net.some((t) => t.open || t.snowClosed);
     endOps();
     if (sm) { toast('Summer guests come for the ride up. Run a chairlift or gondola from the base in your Summer plan.', true, { label: 'Summer plan', fn: () => { opsEdit = 'summer'; resortTab = 'ops'; openManage('ops'); } }); return; }
     if (stopped) { toast(planOff ? 'Today’s Operations plan has every lift from the base turned off. Turn one on, then open.' : 'Every lift from the base is stopped. Select one and press Start lift, then open.', true, planOff ? { label: 'Operations', fn: () => { opsEdit = planFor(state.day); resortTab = 'ops'; openManage('ops'); } } : undefined); return; }
+    if (snowless) { toast(`${bl.find((L) => L.open).name} is your way up from the base, and the track under it needs ${inch(LIFT_NEED)} of snow to run. Wait for a storm, or add snow guns on its card.`, true, { label: 'Show me', fn: () => select({ kind: 'lift', obj: bl.find((L) => L.snowHold) }) }); return; }
     if (shut) { toast('Every trail that leads back to the base is closed. Select one and press Open trail, then open.', true); return; }
     const hasNetwork = world.trails.some((t) => t.open && t.reachable && t.returns) || net.some((t) => t.snowClosed);
     if (hasNetwork) { toast('None of your connected trails have enough snow to open yet. Wait for a storm or make snow.', true); return; }
@@ -17896,7 +17905,7 @@ function openDay() {
   today.exp.overhead = state.ohAcc || 0; state.ohAcc = 0;
   today.exp.lease = state.leaseAcc || 0; state.leaseAcc = 0; // land rent, paid nightly
   today.wx = { ...todayWx() };
-  today.holds = world.lifts.filter((L) => L.windHold).map((L) => L.name);
+  today.holds = world.lifts.filter((L) => L.windHold && !L.snowHold).map((L) => L.name);
   if (today.holds.length) {
     const baseOk = world.lifts.some((L) => L.fromBase && L.open && !L.windHold);
     toast(baseOk ? `Wind hold on ${today.holds.join(', ')} this morning. Winds may ease by noon.`
@@ -18170,7 +18179,7 @@ function nextDay() {
   // Snowmaking is paid each night and reported with the next open day, closed nights included.
   state.smAcc = (state.smAcc || 0) + smr.cost;
   if (smr.cost > 0) state.smNights = (state.smNights || 0) + 1;
-  state.nightCost = { snowmaking: smr.cost, smTrails: smr.trails, tooWarm: smr.tooWarm, base: smr.base, grooming: 0, want: smr.want, ran: smr.ran, pond: smr.pond, wait: smr.wait, waitN: smr.waitN };
+  state.nightCost = { snowmaking: smr.cost, smTrails: smr.trails, smLifts: smr.lifts || undefined, tooWarm: smr.tooWarm, base: smr.base, grooming: 0, want: smr.want, ran: smr.ran, pond: smr.pond, wait: smr.wait, waitN: smr.waitN };
   chargeInterest(1);
   const oh = dailyOverhead() * (preOpening() ? OFFSEASON_RATE : 1); // until opening day, a skeleton crew
   state.cash -= oh; state.ohAcc = (state.ohAcc || 0) + oh;
@@ -18189,7 +18198,7 @@ function nextDay() {
   refreshTimebar(true); renderSheet(); scheduleSave();
   styleSnowVisuals();
   const w = todayWx();
-  if (!hadPlans) toast(w.snow >= 4 && w.type !== 'rain' ? `${inch(w.snow)} of new snow overnight!` : smr.trails ? `Snowmaking ran on ${smr.trails} ${smr.trails === 1 ? 'trail' : 'trails'} overnight${smr.ran < smr.want ? (state.snw ? (smr.waitN ? `, ${smr.waitN} more waiting for water` : '') : `, short of water (${Math.round(smr.ran / smr.want * 100)}% each)`) : ''} · −${money(smr.cost)}` : 'Overnight: build and plan, then open for the day.');
+  if (!hadPlans) toast(w.snow >= 4 && w.type !== 'rain' ? `${inch(w.snow)} of new snow overnight!` : smr.trails || smr.lifts ? `Snowmaking ran on ${ranOn(smr.trails, smr.lifts)} overnight${smr.ran < smr.want ? (state.snw ? (smr.waitN ? `, ${smr.waitN} more waiting for water` : '') : `, short of water (${Math.round(smr.ran / smr.want * 100)}% each)`) : ''} · −${money(smr.cost)}` : 'Overnight: build and plan, then open for the day.');
 }
 
 /* =====================================================================
@@ -27793,6 +27802,82 @@ function updateTrailSnow(t, w) {
   else if (groomedNow(t)) t.surface = 'groomed';
   else t.surface = (t.sinceSnow || 0) >= 2 || (GROOM_ON && (t.bumps || 0) >= BUMP_AT) ? 'moguls' : 'variable';
 }
+/* ---------- Snow under T-bars and platters (rattenslang, forum thread 58) ----------
+   Riders are pulled up on their skis, so the track up the line needs snow like a trail does: LIFT_NEED inches to run, and
+   it's thin and scratchy below LIFT_THIN. The track is the natural snow under the line plus its own guns' snow
+   (L.machine), or a trail's where one crosses it. Carpets and rope tows stand in learning areas, which have their own snow.
+   A lift short of snow is held just as wind holds one (L.windHold, with L.snowHold to say why), so its guests are looked
+   after the same way. A First Tracks entry has none of this until its season closes (state.snw). */
+const LIFT_NEED = 6, LIFT_THIN = 10, LIFT_SM_TARGET = 18, LIFT_GUN_STEP = 12; // a track is narrow: a gun every 12, against every 6 on a trail
+const needsTrack = (L) => dragLift(L.type) && !!state.snw && !state.summer;
+const ranOn = (trails, lifts) => [trails ? plural(trails, 'trail') : '', lifts ? plural(lifts, 'lift') : ''].filter(Boolean).join(' and ');
+const isLiftObj = (o) => !!o && !!o.lay;
+// The spots under the line, and the trail over each if there is one.
+let trackMemo = { gen: -1, m: null };
+function trackOf(L) {
+  if (trackMemo.gen !== netGen) trackMemo = { gen: netGen, m: new WeakMap() };
+  const had = trackMemo.m.get(L.lay); if (had) return had;
+  const n = Math.max(3, Math.ceil(L.lay.hlen / 2)), out = [], x0 = Math.min(L.a.x, L.b.x) - 8, x1 = Math.max(L.a.x, L.b.x) + 8, z0 = Math.min(L.a.z, L.b.z) - 8, z1 = Math.max(L.a.z, L.b.z) + 8, near = [];
+  for (const t of realTrails()) for (const q of t.samples) if (q.x > x0 && q.x < x1 && q.z > z0 && q.z < z1) near.push([t, q, sampleHW(t, q)]);
+  for (let i = 0; i <= n; i++) {
+    const p = { x: lerp(L.a.x, L.b.x, i / n), z: lerp(L.a.z, L.b.z, i / n) };
+    let t = null, bd = Infinity;
+    for (const [T, q, hw] of near) { const d = distXZ(p, q) - hw; if (d < 0 && d < bd) { bd = d; t = T; } }
+    out.push({ p, t });
+  }
+  trackMemo.m.set(L.lay, out);
+  return out;
+}
+const liftMidY = (L) => (trueY(L.a.x, L.a.z) + trueY(L.b.x, L.b.z)) / 2;
+function updateLiftSnow() {
+  if (!state.wx) return;
+  let sn = null;
+  for (const L of world.lifts) {
+    if (!needsTrack(L)) { if (L.snowHold) { L.snowHold = false; labelsDirty = true; L.windHold = !state.summer && windHoldAt(L, windNow()); } L.snow = undefined; continue; }
+    const m = L.machine || 0;
+    // The thinnest half of the track decides: a deep trail across it doesn't make up for a long bare stretch.
+    const S = trackOf(L).map(({ p, t }) => { const nat = sampleGrid(NS, p.x + HALF, p.z + HALF); return [Math.max(nat + m, t ? t.base || 0 : 0), nat]; }).sort((a, b) => a[0] - b[0]);
+    S.length = Math.ceil(S.length / 2);
+    L.snow = S.reduce((a, q) => a + q[0], 0) / S.length; L.snowNat = S.reduce((a, q) => a + q[1], 0) / S.length;
+    if (L.snow < LIFT_NEED !== !!L.snowHold) { L.snowHold = !L.snowHold; L.windHold = windHoldAt(L, windNow()); labelsDirty = true; }
+    if (m > 0.2) { // drawn as a white strip on the ground
+      sn ||= new Float32Array(NV * NV);
+      const dx = L.b.x - L.a.x, dz = L.b.z - L.a.z, hh = dx * dx + dz * dz, R = 2.6;
+      for (let j = Math.max(0, Math.ceil(Math.min(L.a.z, L.b.z) + HALF - R)); j <= Math.min(WN, Math.max(L.a.z, L.b.z) + HALF + R); j++) for (let i = Math.max(0, Math.ceil(Math.min(L.a.x, L.b.x) + HALF - R)); i <= Math.min(WN, Math.max(L.a.x, L.b.x) + HALF + R); i++) {
+        const f = clamp(((i - HALF - L.a.x) * dx + (j - HALF - L.a.z) * dz) / hh, 0, 1), d = Math.hypot(i - HALF - L.a.x - dx * f, j - HALF - L.a.z - dz * f);
+        if (d < R) sn[j * NV + i] = Math.max(sn[j * NV + i], Math.min(m, 6) * (1 - sstep(0.8, R, d)));
+      }
+    }
+  }
+  liftSn = sn; okEpoch++; baseLoadTick = -1;
+}
+// The sun and the rain take a track's machine snow as they do a trail's.
+function meltLiftMachine(L, w) {
+  if (!L.machine) return;
+  L.machine = Math.max(0, L.machine - Math.max(0, tempAt(w.hi, liftMidY(L)) - 33) * 0.18 * (w.type === 'sunny' || w.type === 'warm' ? 1.2 : 0.6) - (w.type === 'rain' ? 1 : 0));
+}
+const dragWord = (L) => LIFT_TYPES[L.type].long;
+function liftSnowSection(L) {
+  if (!needsTrack(L)) return '';
+  const d = L.snow || 0, sm = L.sm, ok = overnightOk() && !visiting, cost = snowmakingCost(L);
+  const pill = L.snowHold ? '<span class="pill off">Not enough snow</span>' : d < LIFT_THIN ? '<span class="pill warn">Thin cover</span>' : '<span class="pill on">Good cover</span>';
+  let guns;
+  if (visiting) guns = '';
+  else if (!sm || !sm.on) guns = scnNo('snow') ? '<p class="help">No snowmaking on this mountain: it’s one of the scenario’s rules.</p>' : `<p class="help">Snowmaking adds ${gunCount(L)} snow guns beside the track.</p>
+      <button class="btn secondary" data-action="smInstall" ${ok && state.cash >= cost ? '' : 'disabled'}>${ok ? `Add snowmaking · ${money(cost)}` : 'Add snowmaking overnight'}</button>`;
+  else guns = `<div class="seg" role="group" aria-label="Snowmaking mode">
+        <button data-action="smMode" data-v="auto" aria-pressed="${sm.mode === 'auto'}">Auto<small>below ${inch(sm.target)}</small></button>
+        <button data-action="smMode" data-v="always" aria-pressed="${sm.mode === 'always'}">Always<small>every cold night</small></button>
+        <button data-action="smMode" data-v="off" aria-pressed="${sm.mode === 'off'}">Off<small>guns idle</small></button></div>
+      ${sm.mode === 'auto' ? `<div class="stepper small"><span>Target base</span><button data-action="smTarget" data-d="-6" aria-label="Lower target">−</button><output>${inch(sm.target)}</output><button data-action="smTarget" data-d="6" aria-label="Raise target">+</button></div>` : ''}
+      <p class="help">${plural(gunCount(L), 'gun')} · about ${money(gunCount(L) * GUN_NIGHT)} on a full night with village water. ${snowWhy(L)}</p>
+      <button class="link" data-action="smRemove" ${ok ? '' : 'disabled'}>Remove guns and hydrants · +${money(snowOutBack(L))}</button>`;
+  return `<div class="field-label">Snow under the lift</div>
+    <div class="status">${pill}<span class="muted">${inch(d)} on the track · needs ${inch(LIFT_NEED)}</span></div>
+    <dl class="kv"><div><dt>Natural snow</dt><dd>${inch(L.snowNat || 0)}</dd></div><div><dt>Machine snow</dt><dd>${inch(L.machine || 0)}</dd></div></dl>
+    <p class="help">${L.snowHold ? 'Riders go up on their skis, so it can’t run until the track has enough snow.' : d < LIFT_THIN ? `It runs, but riders don’t enjoy a scratchy track. It stops below ${inch(LIFT_NEED)}.` : 'Riders go up on their skis, so the track needs snow. Its thinnest half is what counts, with a trail’s snow where one crosses.'}</p>
+    ${guns}`;
+}
 function meltTrailMachine(t, w) {
   const temp = trailMidTemp(t, w.hi);
   const sun = w.type === 'sunny' || w.type === 'warm' ? 1.2 : 0.6;
@@ -27806,11 +27891,13 @@ function meltTrailMachine(t, w) {
 }
 function refreshSnowState(w) {
   for (const t of world.trails) updateTrailSnow(t, w);
+  updateLiftSnow();
 }
 
 /* ---------- Snowmaking ---------- */
-function gunCount(t) { return t.cells ? Math.max(1, Math.ceil(t.cells.length / 60)) : Math.max(2, Math.ceil(t.an.len / GUN_SPACING * widthFactor(t) - 0.001)); }
-function snowmakingCost(t) { return gunCount(t) * GUN_COST + Math.round((t.cells ? t.cells.length : t.an.len) * PIPE_PER_UNIT / 100) * 100; }
+function gunCount(t) { return t.cells ? Math.max(1, Math.ceil(t.cells.length / 60)) : isLiftObj(t) ? Math.max(2, Math.ceil(t.lay.hlen / LIFT_GUN_STEP)) : Math.max(2, Math.ceil(t.an.len / GUN_SPACING * widthFactor(t) - 0.001)); }
+const pipeLen = (t) => (t.cells ? t.cells.length : isLiftObj(t) ? t.lay.hlen : t.an.len);
+function snowmakingCost(t) { return gunCount(t) * GUN_COST + Math.round(pipeLen(t) * PIPE_PER_UNIT / 100) * 100; }
 function smWants(t) {
   const sm = t.sm;
   if (!sm || !sm.on) return false;
@@ -27875,6 +27962,7 @@ function smGunsInstalled() {
   let n = 0;
   for (const t of realTrails()) if (t.sm && t.sm.on) n += gunsOf(t);
   for (const A of world.areas) if (smArea(A) && A.sm && A.sm.on) n += gunCount(A);
+  for (const L of smLifts()) n += gunCount(L);
   if (state.baseSm) n += baseGuns();
   return n;
 }
@@ -27941,6 +28029,7 @@ function snowPlan(w) {
   };
   for (const t of world.trails) if (t.sm && t.sm.on && !t.link) add({ t, sm: t.sm, g: gunsOf(t), n: gunCount(t), y: t.samples[Math.floor(t.samples.length / 2)].y, depth: t.base || 0, need: needOf(t) + 3, rank: groomRank(t), busy: runs[t.id] || 0, shut: !t.open });
   for (const A of world.areas.filter(smArea)) if (A.sm && A.sm.on) add({ A, sm: A.sm, g: gunCount(A), n: gunCount(A), y: areaMidY(A), depth: hubDepth(A), need: isLearn(A) ? OPEN_NEED[0] + 3 : BASE_NEED + 2, rank: isLearn(A) ? -2 : -1, busy: 1e6 });
+  for (const L of smLifts()) add({ L, sm: L.sm, g: gunCount(L), n: gunCount(L), y: liftMidY(L), depth: L.snow || 0, need: LIFT_NEED + 3, rank: -1, busy: 1e6, shut: !L.open && !L.planOff });
   const bs = state.baseSm, bz = bs ? baseGunZone() : [];
   if (bs && bz.length) add({ base: bz, sm: bs, g: baseGuns(), n: baseGuns(), y: MOUNTAIN.baseH, depth: baseGunDepth(), need: BASE_NEED + 2, rank: -3, busy: 1e7 });
   const N = state.snw, front = (o) => (o.t && o.t.id === N.first ? 0 : 1);
@@ -27964,7 +28053,7 @@ function snowPlan(w) {
   }
   return { items, run, src, want, ran, pond, cost, tooWarm };
 }
-const snowName = (o) => (o.t ? o.t.name : o.A ? o.A.name : 'the base area');
+const snowName = (o) => (o.t || o.A || o.L || { name: 'the base area' }).name;
 // Tonight's snowmaking runs in tomorrow's forecast weather (nextDay moves the day on first).
 const tonightWx = () => state.wx.days[1] || state.wx.days[0];
 const snowTonight = () => snowPlan(tonightWx());
@@ -27978,15 +28067,17 @@ function runSnowmaking(w) {
   const S = snowPlan(w);
   for (const t of world.trails) t.smRanTonight = false;
   for (const A of world.areas) A.smRanTonight = false;
-  let base = false, trails = 0;
+  for (const L of world.lifts) L.smRanTonight = false;
+  let base = false, trails = 0, lifts = 0;
   for (const o of S.run) if (o.got > 0.01) {
     if (o.t) { o.t.machine = (o.t.machine || 0) + o.inches; o.t.heaps = (o.t.heaps || 0) + o.inches; o.t.smRanTonight = true; if (o.why === 'run') trails++; }
     else if (o.A) { for (const k of o.A.cells) NS[Math.round(keyZ(k) + HALF) * NV + Math.round(keyX(k) + HALF)] += o.inches; o.A.smRanTonight = true; }
+    else if (o.L) { o.L.machine = (o.L.machine || 0) + o.inches; o.L.smRanTonight = true; if (o.why === 'run') lifts++; }
     else { for (const k of o.base) NS[k] += o.inches; base = true; }
   }
   for (const s of S.src) if (s.P) { s.P.lv = Math.max(0, s.store); s.P.smRan = !!s.used; }
   const wait = S.run.filter((o) => o.why === 'wait').map(snowName);
-  return { cost: Math.round(S.cost), trails, tooWarm: S.tooWarm, guns: Math.round(S.ran), want: S.want, ran: Math.round(S.ran), pond: Math.round(S.pond), base, wait: wait.slice(0, 6), waitN: wait.length };
+  return { cost: Math.round(S.cost), trails, lifts, tooWarm: S.tooWarm, guns: Math.round(S.ran), want: S.want, ran: Math.round(S.ran), pond: Math.round(S.pond), base, wait: wait.slice(0, 6), waitN: wait.length };
 }
 const pondsLow = () => !!state.snw && world.ponds.length > 0 && world.ponds.some((P) => P.pumps) && world.ponds.reduce((n, P) => n + pondLeft(P), 0) < 0.1 * world.ponds.reduce((n, P) => n + pondStore(P), 0);
 // How many more cold nights a pond can run every pump it has.
@@ -28025,7 +28116,7 @@ function setGunRows(t, d) {
   rebuildGuns(); updateCash(true); renderSheet(); scheduleSave();
   toast(d > 0 ? `${gunCount(t)} more guns on ${t.name} · −${money(cost)}` : `Took ${gunCount(t)} guns off ${t.name} · +${money(cost * 0.25)}`);
 }
-const pipeCost = (t) => gunCount(t) * HYDRANT_COST + Math.round(t.an.len * PIPE_PER_UNIT / 100) * 100;
+const pipeCost = (t) => gunCount(t) * HYDRANT_COST + Math.round(pipeLen(t) * PIPE_PER_UNIT / 100) * 100;
 // Taking it all out: any guns, the hydrants and the pipe, for a quarter back. Sled guns go back to the shed; the snow stays.
 const snowOutBack = (t) => Math.round((gunRowCost(t) * gunLv(t) + pipeCost(t)) * 0.25);
 function removeSnowmaking(t) {
@@ -28034,12 +28125,12 @@ function removeSnowmaking(t) {
   pushUndo(`removing ${what} from ${t.name}`);
   delete t.sm; t.smRanTonight = false; if (state.snw.first === t.id) state.snw.first = null;
   state.cash += back;
-  rebuildGuns(); placeHeaps(); updateCash(true); renderSheet(); scheduleSave();
+  rebuildGuns(); placeHeaps(); updateCash(true); renderSheet(); scheduleSave(); // (a lift's track keeps its snow too)
   toast(`Removed the ${what} from ${t.name} · +${money(back)}${sleds ? `. ${plural(sleds, 'sled gun')} free to send elsewhere` : ''}`);
 }
-const WHY = { off: 'Its guns are off', deep: 'Deep enough: its guns rest until the base drops below its target', warm: 'Too warm to make snow here tonight', wait: 'Waiting its turn: other trails get the water first', none: 'Hydrants only: send sled guns, or add fixed guns' };
+const WHY = { off: 'Its guns are off', deep: 'Deep enough: its guns rest until the base drops below its target', warm: 'Too warm to make snow here tonight', wait: 'Waiting its turn: others get the water first', none: 'Hydrants only: send sled guns, or add fixed guns' };
 function snowWhy(t) {
-  const o = snowTonight().items.find((x) => x.t === t); if (!o) return '';
+  const o = snowTonight().items.find((x) => (x.t || x.L) === t); if (!o) return '';
   if (o.why !== 'run') return `<b>Tonight:</b> ${WHY[o.why]}.`;
   return `<b>Tonight:</b> about ${inch(Math.max(1, o.inches))} of new snow${o.got < o.g - 0.5 ? `, with water for ${Math.round(o.got)} of its ${o.g} guns` : ''} · ${plural(o.airOn ? o.airHrs : o.hrs, 'hour')} cold enough${o.airOn ? ', with compressed air' : ''}.`;
 }
@@ -28373,7 +28464,8 @@ const GROUND = {
   dry: [0.56, 0.52, 0.37], dirt: [0.43, 0.36, 0.27], green: [0.35, 0.49, 0.23], lush: [0.27, 0.43, 0.18],
   needles: [0.25, 0.23, 0.17], tundra: [0.47, 0.44, 0.37], water: [0.3, 0.45, 0.58],
 };
-function snowCover(idx) { return winterView ? 1 : sstep(0.4, 6, NS[idx]); }
+let liftSn = null; // machine snow on the tracks under T-bars and platters, by ground point
+function snowCover(idx) { return winterView ? 1 : sstep(0.4, 6, liftSn ? NS[idx] + liftSn[idx] : NS[idx]); }
 function groundColor(i, j, idx, out) {
   const n = 0.5 + 0.5 * vnoise(i * 0.21, j * 0.21, 61), n2 = vnoise(i * 0.9, j * 0.9, 62) * 0.03;
   const g = state.summer ? lerp(1, 0.45, fallAmount()) : 0.12; // lush in summer, drying off by the fall
@@ -28559,6 +28651,13 @@ function rebuildGuns() {
       gunSpots.push({ x, y: heightAt(x, z), z, aim: i * 2.4, t: A });
     }
   }
+  for (const L of smLifts()) { // beside the track, one side then the other, clear of the towers and the stations
+    const n = gunCount(L), dx = (L.b.x - L.a.x) / L.lay.hlen, dz = (L.b.z - L.a.z) / L.lay.hlen;
+    for (let k = 0; k < n && gunSpots.length < MAX_GUNS; k++) {
+      const f = lerp(0.08, 0.92, (k + 0.5) / n), side = k % 2 ? 1 : -1, x = lerp(L.a.x, L.b.x, f) - dz * side * 1.7, z = lerp(L.a.z, L.b.z, f) + dx * side * 1.7;
+      gunSpots.push({ x, y: heightAt(x, z), z, aim: Math.atan2(dz * side, -dx * side), t: L });
+    }
+  }
   const hidden = new Set(world.noGuns || []); let visible = 0, towers = 0, sleds = 0;
   gunSpots.forEach((g) => {
     g.key = gunModelKey(g.t, g.x, g.z); g.hidden = hidden.has(g.key);
@@ -28633,6 +28732,7 @@ function endOfDaySnow() {
   const w = todayWx();
   applyDayMelt(w);
   for (const t of world.trails) meltTrailMachine(t, w);
+  for (const L of world.lifts) meltLiftMachine(L, w);
   state.treeSnow = treeSnowAfter(w);
 }
 // Called as a new day begins: the overnight storm lands, winds are forecast.
@@ -28657,13 +28757,14 @@ function windLimit(L) {
   if (!snwSeason()) return !exposed ? 62 : LIFT_TYPES[L.type].express ? 52 : 46;
   return (WIND_CHAIR[L.type] || [64, 52])[exposed ? 1 : 0] - (L.bubble ? WIND_BUBBLE : 0);
 }
-const windHoldAt = (L, wind) => wind > windLimit(L);
+const windHoldAt = (L, wind) => wind > windLimit(L) || !!L.snowHold; // or short of snow, which no lull in the wind mends (updateLiftSnow)
 const windNow = () => { const w = todayWx(); return state.phase === 'open' && today && today.pmDone ? w.windPm ?? w.wind : w.wind; };
 // A notice under the time bar for as long as wind stops any lift (Phil, Dec 24: two chairs were held all day, and it
 // looked as if guests had given up on them). The message at opening goes in a few seconds.
 let windHidden = '';
 function windNote() {
-  const el = $('windNote'), held = !state.summer && (state.phase === 'closed' || (state.phase === 'open' && state.time < closeTime())) ? world.lifts.filter((L) => L.windHold && L.open && !L.planOff) : [];
+  const el = $('windNote'), held = !state.summer && (state.phase === 'closed' || (state.phase === 'open' && state.time < closeTime())) ? world.lifts.filter((L) => L.windHold && !L.snowHold && L.open && !L.planOff) : [];
+  if (!held.length) return snowNote(el);
   const key = held.length ? `${state.day}:${held.map((L) => L.id).join()}` : '';
   el.hidden = !key || key === windHidden; if (el.hidden) return;
   const names = held.length > 2 ? `${held.length} lifts` : held.map((L) => L.name).join(' and '), are = held.length > 1 ? 'are' : 'is', on = state.phase === 'open';
@@ -28671,10 +28772,19 @@ function windNote() {
   if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
   el.dataset.key = key;
 }
+// The same for a T-bar or platter without enough snow under it, while a trail from its top could be skied.
+function snowNote(el) {
+  const held = !state.summer && !visiting && (state.phase === 'closed' || (state.phase === 'open' && state.time < closeTime())) ? world.lifts.filter((L) => L.snowHold && L.open && !L.planOff && L.departing.some((t) => t.open && t.snowOk !== false)) : [];
+  const key = held.length ? `snow:${held.map((L) => L.id).join()}` : '';
+  el.hidden = !key || key === windHidden; if (el.hidden) return;
+  const html = `<button data-w="see"><b>Not enough snow:</b> ${held.length > 2 ? `${held.length} lifts` : held.map((L) => esc(L.name)).join(' and ')} can’t run on a bare track. Add snow guns on ${held.length > 1 ? 'their cards' : 'its card'}, or wait for a storm.</button><button data-w="x" aria-label="Hide until this changes" title="Hide until this changes">✕</button>`;
+  if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+  el.dataset.key = key;
+}
 $('windNote').onclick = (e) => {
   const b = e.target.closest('[data-w]'); if (!b) return;
   if (b.dataset.w === 'x') { windHidden = $('windNote').dataset.key; return windNote(); }
-  const L = world.lifts.find((L) => L.windHold && L.open && !L.planOff); if (L) select({ kind: 'lift', obj: L });
+  const up = (L) => L.windHold && L.open && !L.planOff, L = world.lifts.find((L) => up(L) && !L.snowHold) || world.lifts.find((L) => up(L) && L.departing.some((t) => t.open && t.snowOk !== false)); if (L) select({ kind: 'lift', obj: L });
 };
 function setWindHolds(wind) {
   baseLoadTick = -1; okEpoch++; // the lifts loading this step change with the wind
@@ -28696,7 +28806,7 @@ function middayWind() {
   if (reopened.length) toast(`Winds eased to ${fmtWind(pm)}. ${reopened.map((L) => L.name).join(', ')} ${reopened.length === 1 ? 'is' : 'are'} spinning again.`);
   if (held.length) toast(`Winds picked up to ${fmtWind(pm)}. ${held.map((L) => L.name).join(', ')} went on wind hold.`, true);
   for (const L of held) { for (const g of L.queue.splice(0)) { if (L.fromBase) baseDecision(g); else hikeOut(g); } if (L.midUp) for (const g of L.midUp.queue.splice(0)) hikeOut(g); }
-  today.pmHolds = world.lifts.filter((L) => L.windHold).map((L) => L.name);
+  today.pmHolds = world.lifts.filter((L) => L.windHold && !L.snowHold).map((L) => L.name);
 }
 function avgBase() {
   const ts = realTrails();
@@ -28769,15 +28879,16 @@ const baseSmCost = () => baseGuns() * GUN_COST + BASE_PIPE;
 // Every snow gun at once, trails, guest areas and the base, plus all the guest areas on their own (Adum888's idea, Nov 30).
 const smHubs = () => world.areas.filter((A) => isHub(A) && A.sm && A.sm.on);
 const smTrailsOn = () => world.trails.filter((t) => t.sm && t.sm.on);
+const smLifts = () => world.lifts.filter((L) => L.sm && L.sm.on && dragLift(L.type)); // T-bars and platters with guns by the track
 const smLearn = () => world.areas.filter((A) => isLearn(A) && A.sm && A.sm.on);
-const smAll = () => [...smTrailsOn().map((t) => t.sm), ...smHubs().map((A) => A.sm), ...smLearn().map((A) => A.sm), ...(state.baseSm ? [state.baseSm] : [])];
+const smAll = () => [...smTrailsOn().map((t) => t.sm), ...smHubs().map((A) => A.sm), ...smLearn().map((A) => A.sm), ...smLifts().map((L) => L.sm), ...(state.baseSm ? [state.baseSm] : [])];
 const smShared = (sms) => (sms.length && sms.every((m) => m.mode === sms[0].mode) ? sms[0].mode : null);
 const smSeg = (act, mode, label) => `<div class="seg" role="group" aria-label="${label}">${[['auto', 'Auto', 'each to its target'], ['always', 'Always', 'every cold night'], ['off', 'Off', 'guns idle']]
   .map(([k, l, sub]) => `<button data-action="${act}" data-v="${k}" aria-pressed="${mode === k}">${l}<small>${sub}</small></button>`).join('')}</div>`;
 function allSnowSection() {
   const all = smAll(), hubs = smHubs();
   if (visiting || !all.length) return '';
-  const nT = smTrailsOn().length, nL = smLearn().length, parts = [nT ? `${nT} ${nT === 1 ? 'trail' : 'trails'}` : '', hubs.length ? `${hubs.length} guest ${hubs.length === 1 ? 'area' : 'areas'}` : '', nL ? `${nL} learning ${nL === 1 ? 'area' : 'areas'}` : '', state.baseSm ? 'the base area' : ''].filter(Boolean);
+  const nT = smTrailsOn().length, nL = smLearn().length, nD = smLifts().length, parts = [nT ? `${nT} ${nT === 1 ? 'trail' : 'trails'}` : '', hubs.length ? `${hubs.length} guest ${hubs.length === 1 ? 'area' : 'areas'}` : '', nL ? `${nL} learning ${nL === 1 ? 'area' : 'areas'}` : '', nD ? `${nD} ${nD === 1 ? 'lift' : 'lifts'}` : '', state.baseSm ? 'the base area' : ''].filter(Boolean);
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
   return `<div class="field-label">All snow guns</div>${smSeg('smAll', smShared(all), 'All snow guns')}
     <p class="help">Sets the guns on ${list} at once${smShared(all) ? '' : ' (right now they’re mixed)'}. Always makes snow every cold night, even with plenty already down: more snow, a bigger bill. You can still change any one on its own card.</p>
@@ -29035,11 +29146,12 @@ function weatherSheet(noHead) {
   const w = todayWx(), days = state.wx.days;
   const open = realTrails().filter(runnable).length;
   const sm = state.nightCost || {};
-  const holds = world.lifts.filter((L) => L.windHold);
+  const holds = world.lifts.filter((L) => L.windHold && !L.snowHold), bare = world.lifts.filter((L) => L.snowHold && L.open);
   const spring = state.day > SEASON_LAST;
   return `${head}
     <div class="wxnow"><span class="wxbig" aria-hidden="true">${WX[w.type].icon}</span><div><b>${WX[w.type].label}</b><span>High ${tempF(w.hi)} · low ${tempF(w.lo)} at mid-mountain · wind ${fmtWind(w.wind)}</span></div></div>
     ${holds.length ? `<ul class="problems soft"><li>Wind hold today on ${holds.map((L) => esc(L.name)).join(', ')}.</li></ul>` : ''}
+    ${bare.length ? `<ul class="problems soft"><li>Not enough snow under ${bare.map((L) => esc(L.name)).join(', ')}: T-bars and platters need ${inch(LIFT_NEED)} on the track to run.</li></ul>` : ''}
     <div class="field-label">Forecast</div>
     <div class="wxrow">${days.slice(0, 5).map((d, i) => wxCard(d, i === 0 ? 'Today' : DOW[dateOf(state.day + i).getUTCDay()])).join('')}</div>
     <div class="field-label">Snow report</div>
@@ -29051,8 +29163,8 @@ function weatherSheet(noHead) {
       <div><dt>Trails with snow</dt><dd>${open} of ${realTrails().length}</dd></div>
       <div><dt>Season snowfall</dt><dd>${inch(state.seasonStats ? state.seasonStats.snowfall : 0)}</dd></div>
     </dl>
-    <p class="help">${sm.smTrails ? `Snowmaking ran on ${sm.smTrails} ${sm.smTrails === 1 ? 'trail' : 'trails'} last night for ${money(sm.snowmaking || 0)}.` : 'No snowmaking ran last night.'}${sm.tooWarm && !gunsPacked() ? ` It was too warm to make snow on ${sm.tooWarm}.` : ''}
-      ${state.snw ? `Snowmaking starts at about ${tempF(28)}, a few degrees warmer in dry air, and makes the most below ${tempF(16)}.` : `Snowmaking needs about ${tempF(28)} or colder.`} Trails need ${inch(OPEN_NEED[0])} of base to open, and ${hardRuns()} need ${inch(OPEN_NEED[2])}.
+    <p class="help">${sm.smTrails || sm.smLifts ? `Snowmaking ran on ${ranOn(sm.smTrails, sm.smLifts)} last night for ${money(sm.snowmaking || 0)}.` : 'No snowmaking ran last night.'}${sm.tooWarm && !gunsPacked() ? ` It was too warm to make snow on ${sm.tooWarm}.` : ''}
+      ${state.snw ? `Snowmaking starts at about ${tempF(28)}, a few degrees warmer in dry air, and makes the most below ${tempF(16)}.` : `Snowmaking needs about ${tempF(28)} or colder.`} Trails need ${inch(OPEN_NEED[0])} of base to open, and ${hardRuns()} need ${inch(OPEN_NEED[2])}.${state.snw && world.lifts.some((L) => dragLift(L.type)) ? ` T-bars and platters need ${inch(LIFT_NEED)} under them.` : ''}
       ${spring ? ` ${springOld() ? `Spring bonus days continue while the average trail base stays at ${inch(SPRING_MIN_BASE)} or more, until May 31.` : `Spring bonus days continue while a lift from the base and trails with enough snow still bring skiers back to the base, until May 31.${springLoop() ? '' : ' Right now none do, so the season ends tonight.'}`}${gunsPacked() ? ' Snowmaking is off for the season, so May runs on the snow that’s left.' : ' Snowmaking stops after April 30.'}` : ''}</p>
     ${state.snw ? snowSection() : waterSection()}
     ${allSnowSection()}
@@ -29105,7 +29217,7 @@ function trailSnowSection(t) {
 const springTrail = (t) => t.snowOk !== false && !(t.virtual && !t.glade && !t.link); // a learning area isn't a run home
 function springLoop() {
   if (!world.lifts.some((L) => L.fromBase)) return false;
-  const { trailR, ret } = flowSets(springTrail);
+  const { trailR, ret } = flowSets(springTrail, (L) => !L.snowHold); // nor on a T-bar with no snow to pull on
   return [...ret].some((t) => trailR.has(t));
 }
 const springOld = () => state.springRule === 'avg';
@@ -31884,10 +31996,11 @@ function liftDemo() {
 }
 /* ---------- Snowmaking preview (?snowDemo=1) ----------
    The starter resort on bare ground in late November, with a blue and a black run more, two rows of guns on every
-   trail (more than there's water for), a pond, a small compressor and six sled guns. The card makes a night of any weather and opens each panel. Never saves. */
+   trail (more than there's water for), a T-bar with guns by its track, a pond, a small compressor and six sled guns. The card makes a night of any weather and opens each panel. Never saves. */
 function snowDemo() {
   lookNow = null; winterView = false; state.cash = 3e7; NS.fill(0); // bare ground, not the title screen's snow
-  const L = world.lifts[0]; demoBlueRun(L); demoBlackLift(L);
+  const L = world.lifts[0]; demoBlueRun(L); demoBlackLift(L); demoBlackLift(L, 'tbar', [0, 1], [60, 50, 40]);
+  const T = world.lifts.find((o) => o.type === 'tbar'); if (T) T.sm = { on: true, mode: 'auto', target: LIFT_SM_TARGET }; // a T-bar whose track needs snow too
   for (const t of realTrails()) { t.sm = { on: true, mode: 'auto', target: Math.max(needOf(t) + 12, 30), lv: 2 }; t.machine = 0; }
   state.snw.sleds = 6; state.snw.seen = true;
   // a pond and a compressor on the first spots near the lift that take them, the lowest first
@@ -31916,7 +32029,7 @@ function snowDemo() {
     el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Snowmaking preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px" aria-label="${folded ? 'Show' : 'Hide'} the preview buttons">${folded ? '+' : '−'}</button></div>`
       + (folded ? '' : `<div class="field-label" style="margin-top:8px">Tonight’s weather</div><div class="tabs">${Object.entries(NIGHTS).map(([k, n]) => `<button data-d="night" data-v="${k}" aria-pressed="${k === night}">${n[0]}</button>`).join('')}</div>
         <div class="row" style="margin-top:8px"><button class="btn" data-d="wait">Make snow tonight</button></div>
-        <div class="field-label" style="margin-top:8px">Look at</div><div class="tabs"><button data-d="plan">Plan</button><button data-d="trail">Trail</button>${world.ponds.length ? '<button data-d="pond">Pond</button>' : ''}<button data-d="air">Air</button><button data-d="map">Map</button></div>`);
+        <div class="field-label" style="margin-top:8px">Look at</div><div class="tabs"><button data-d="plan">Plan</button><button data-d="trail">Trail</button>${T ? '<button data-d="tbar">T-bar</button>' : ''}${world.ponds.length ? '<button data-d="pond">Pond</button>' : ''}<button data-d="air">Air</button><button data-d="map">Map</button></div>`);
   };
   el.onclick = (e) => {
     const b = e.target.closest('[data-d]'); if (!b) return;
@@ -31927,10 +32040,11 @@ function snowDemo() {
     else if (d === 'wait') { setNight(); nextDay(); setNight(); }
     else if (d === 'plan') openManage('snow');
     else if (d === 'trail') { const t = realTrails()[0], q = t.samples[Math.floor(t.samples.length / 2)]; select({ kind: 'trail', obj: t }); spot(q.x, q.z, 22); }
+    else if (d === 'tbar') { select({ kind: 'lift', obj: T }); spot((T.a.x + T.b.x) / 2, (T.a.z + T.b.z) / 2, 34); }
     else if (d === 'pond') { const P = world.ponds[0], k = P.cells[Math.floor(P.cells.length / 2)]; select({ kind: 'pond', obj: P }); spot(keyX(k), keyZ(k), 22); }
     else if (d === 'air') { const B = world.buildings.find((o) => o.type === 'compressor'); if (B) { select({ kind: 'bld', obj: B }); spot(B.x, B.z, 14); } }
     else if (d === 'map') setMapView(overlay.guns ? false : 'guns');
-    if (isPhone() && ['plan', 'trail', 'pond', 'air', 'map'].includes(d)) folded = true; // out of the panel's way
+    if (isPhone() && ['plan', 'trail', 'tbar', 'pond', 'air', 'map'].includes(d)) folded = true; // out of the panel's way
     draw();
   };
   select(null); setNight(); refreshSnowState(todayWx()); rebuildGuns(); styleSnowVisuals(); draw();
@@ -32023,15 +32137,15 @@ function demoProps() {
   state.cash = 5e6;
 }
 // A second chairlift from beside the first, with a black run back down, so private lessons tour from lift to lift.
-function demoBlackLift(L) {
+function demoBlackLift(L, type = 'triple', ratings = [2, 3], lens = [90, 70]) {
   const ux = L.b.x - L.a.x, uz = L.b.z - L.a.z, h = Math.hypot(ux, uz);
-  for (const side of [1, -1]) for (const off of [10, 12, 14]) for (const deg of [-30, 0, -45, -15, 15, 30]) for (const len of [90, 70]) {
+  for (const side of [1, -1]) for (const off of [10, 12, 14]) for (const deg of [-30, 0, -45, -15, 15, 30]) for (const len of lens) {
     const nx = -uz / h * side, nz = ux / h * side, A = { x: L.a.x + nx * off, z: L.a.z + nz * off }, ang = Math.atan2(ux, uz) + side * deg * Math.PI / 180;
-    const Bp = { x: A.x + Math.sin(ang) * len, z: A.z + Math.cos(ang) * len }, i = evalLift(A, Bp, 'triple');
+    const Bp = { x: A.x + Math.sin(ang) * len, z: A.z + Math.cos(ang) * len }, i = evalLift(A, Bp, type);
     if (i.problems.length) continue;
-    const id = commitLift(i, 'triple').id, M = liftById(id); computeNetwork();
+    const id = commitLift(i, type).id, M = liftById(id); computeNetwork();
     const vx = A.x - M.b.x, vz = A.z - M.b.z, at = (f, o) => ({ x: M.b.x + vx * f - vz / len * o, z: M.b.z + vz * f + vx / len * o });
-    for (const rating of [2, 3]) for (const e of [1.08, 1.15]) for (const w of [8, -8, 14, -14, 4]) { // ending just past its bottom, in the base area
+    for (const rating of ratings) for (const e of [1.08, 1.15]) for (const w of [8, -8, 14, -14, 4]) { // ending just past its bottom, in the base area
       const pts = [at(0.04, 3 * side), at(0.4, w), at(0.75, w * 0.6), at(e, 4 * side)].map((p) => ({ x: p.x, z: p.z, y: heightAt(p.x, p.z) }));
       const t = evalTrail(pts, 'wide');
       if (!t.problems && !t.an.problems.length && t.an.rating === rating) { commitTrail(t, pts, 'wide'); computeNetwork(); return true; }
@@ -32100,6 +32214,7 @@ function enterSummer() {
   startSummer();
   NS.fill(0); state.treeSnow = 0;
   for (const t of world.trails) { t.machine = 0; t.heaps = 0; updateTrailSnow(t, todayWx()); }
+  for (const L of world.lifts) L.machine = 0; updateLiftSnow();
   for (const P of world.ponds) delete P.lv;
   pavSeason(); styleSnowVisuals(); refreshTimebar(true); renderSheet(); scheduleSave();
   if (cmpOn()) setTimeout(pcNudge, 900); // Year 1 is in: People's Choice
@@ -32124,6 +32239,7 @@ function newSeason() {
   state.seasonStats = newSeasonStats();
   seedPreseasonSnow(); state.treeSnow = 0.4;
   for (const t of world.trails) { t.machine = 0; t.heaps = 0; }
+  for (const L of world.lifts) L.machine = 0;
   for (const P of world.ponds) delete P.lv; // full again after the summer
   refreshSnowState(todayWx());
   pavSeason(); styleSnowVisuals(); refreshTimebar(true); renderSheet(); scheduleSave();
@@ -32915,7 +33031,7 @@ function smTargetsHtml() {
 function liftStatus(L) {
   if (L.planOff) return ['Off today', 'off'];
   if (!L.open) return ['Stopped', 'off'];
-  if (L.windHold && !state.summer) return ['Wind hold', 'warn'];
+  if (L.windHold && !state.summer) return [L.snowHold ? 'Needs snow' : 'Wind hold', 'warn'];
   if (hrsShut(L)) return [hrsWord(L), 'off'];
   const m = liftPlanMode(L); // between days: what the next day's plan does (the summer plan shuts most lifts)
   if (m === 'off') return ['Off in plan', 'off'];
@@ -38397,6 +38513,14 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.93.0', date: 'Dec 28, 2026', title: 'Snow under T-bars and platters',
+    sum: 'T-bars and platters now need snow under them, just like trails, and can have their own snow guns. Select one to see its cover and add guns.', items: [
+    'T-bars and platters pull riders up on their skis, so the track under them now needs at least 6 inches of snow to run. The thinnest half of the track is what counts, and a trail across the line lends its snow there. Magic carpets, rope tows, chairlifts and gondolas don’t need it.',
+    'Below 10 inches the cover is thin: the lift still runs, but riders enjoy the scratchy ride a little less.',
+    'Add snow guns beside the track from the lift’s card, with Auto, Always and Off and a target depth, like a trail’s. They share your snowmaking water, and you can take them out for a quarter back.',
+    'In a normal winter you’ll rarely notice. In spring, a T-bar low on the mountain can run out of snow from the middle of April. A notice under the time bar tells you when a lift is short of snow.',
+    'First Tracks resorts carry on without this until the season closes. Thanks to rattenslang, Dowager and train guy on the forum.',
+  ] },
   { v: '4.92.1', date: 'Dec 28, 2026', title: 'Smaller night crowds', small: true, items: [
     'Night skiing no longer draws a bigger crowd than the whole day did. The night crowd is now at most about half as many people as come to ski that day, or more for a moonlight glow ski. Well-liked resorts that stay open late will sell fewer night tickets. Many can charge more for a night ticket and still fill the night. Thanks to Zac on the forum.',
     'Fixed: groomers drove out to groom the learning areas on summer evenings.',
