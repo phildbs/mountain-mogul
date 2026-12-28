@@ -19,6 +19,9 @@ export default async function ({ browser, url }) {
     at(12); const near = L.chairs.count, g1 = L.chairs.geometry; L.phase += 0.4; updateChairs(); const bad = full(); let off = 0; for (let i = 0; i < L.chairs.count; i++) { L.chairs.getMatrixAt(i, M); p.setFromMatrixPosition(M); if (!onScreen(p.x, p.y - 0.4, p.z, 1.5)) off++; }
     at(60); return { near, all: L.chairs.count, of: L.chairCount, swap: g1 !== L.chairs.geometry, bad: bad + full(), off }; })()`);
   assert(d.near > 0 && d.near < d.of && d.all === d.of && d.swap && !d.bad && !d.off, `close up, only chairs in view are drawn: ${JSON.stringify(d)}`);
+  // recoloured while it's off the screen, then looked at: the model still suits the view
+  eq(await g.ev(`(() => { const L = world.lifts[0], was = L.color, m = midAt(L.a, L.b, 0.4), at = (x, v) => { camTween = null; glide = null; cam.target.set(x, 0, m.z); cam.viewH = v; cam.viewGoal = null; updateCamera(); updateChairs(); };
+    at(m.x, 12); at(m.x, 60); L.chairs.visible = false; cam.viewH = 12; setLiftColor(L, LIFT_COLORS.find((c) => c !== was)); at(m.x, 60); const far = L.chairs.geometry === carrierGeo(L, false); at(m.x, 12); const near = L.chairs.geometry === carrierGeo(L, true); setLiftColor(L, was); return [far, near]; })()`), [true, true], 'a recoloured lift keeps to the right model');
   // a new colour, a bubble, a gondola's lights, and leaving one lift alone when another with the same model is changed
   const c = await g.ev(`(() => { const L = world.lifts[0], was = L.chairs.geometry; setLiftColor(L, LIFT_COLORS.find((c) => c !== L.color)); const recolored = L.chairs.geometry !== was;
     L.type = 'eight'; L.bubble = true; rebuildLift(L); updateChairs(); const cover = !!L.cover; L.type = 'gondola'; L.bubble = undefined; rebuildLift(L); computeNetwork(); openDay(); while (state.time < 600) simStep(1.5); updateChairs(); const day = L.cabinGlow.visible;
