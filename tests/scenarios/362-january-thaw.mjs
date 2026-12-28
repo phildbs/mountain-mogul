@@ -12,7 +12,7 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`[MOUNTAIN.id, MAP_SIZE, WN, PARCELS.length, state.cmp.id, !!state.snw, starterOffered()]`), ['goliath', 1, 288, 156, 'january-thaw', true, true], 'Goliath: Large, land to buy, the new snowmaking, a starter resort on offer');
   await g.page.waitForFunction(() => !document.getElementById('cmpHi').hidden, null, { timeout: 20000 });
   const hello = await g.ev(`[$('cmpHiTag').textContent, $('cmpHiTitle').textContent, $('cmpHiBody').textContent, $('cmpFab').innerText]`);
-  assert(hello[0] === 'Season 1' && /January Thaw/.test(hello[1]) && /harsh, then warm, then icy/.test(hello[2]) && /January Thaw/i.test(hello[3]), `the welcome names the season and its winters (${JSON.stringify(hello)})`);
+  assert(hello[0] === 'Season 1' && /January Thaw/.test(hello[1]) && /good, then warm, then harsh/.test(hello[2]) && /January Thaw/i.test(hello[3]), `the welcome names the season and its winters (${JSON.stringify(hello)})`);
   // The starter resort plays a day
   await g.ev(`(() => { for (const m of document.querySelectorAll('.modal-bg')) m.hidden = true; buildStarter(); openDay(); })()`); await g.ev(SETUPS.finishDay);
   assert(await g.ev(`state.lastReport && state.lastReport.guests > 50`), 'the starter resort’s first day');
@@ -29,12 +29,16 @@ export default async function ({ browser, url }) {
   const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length, at = (y, d) => A[y][d + 16];
   const S = await g.ev(`SEASONS['january-thaw'].winters.map((W) => W.thaw)`);
   S.forEach((T, y) => { for (let d = T.from; d <= T.to; d++) assert(['warm', 'rain', 'ice'].includes(at(y, d).type) && at(y, d).hi >= 35, `Year ${y + 1}, day ${d}: the thaw (${JSON.stringify(at(y, d))})`); });
-  assert(at(2, S[2].to + 1).hi <= 24, 'the icy winter’s thaw ends in a hard freeze');
+  assert(at(2, S[2].to + 1).hi <= 24, 'the harsh winter’s thaw ends in a hard freeze');
   const hi = [0, 1, 2].map((y) => mean(A[y].map((w) => w.hi))), ice = [0, 1, 2].map((y) => A[y].filter((w) => w.type === 'ice').length);
-  assert(hi[0] < hi[2] && hi[2] < hi[1], `harsh is coldest, warm is warmest (${hi.map((x) => x.toFixed(1))})`);
-  assert(ice[2] >= 8 && ice[2] > 2 * Math.max(ice[0], ice[1]), `icy has the freezing rain (${ice})`);
+  const held = [0, 1, 2].map((y) => A[y].filter((w) => w.type === 'wind').length), nights = A[0].filter((w) => w.d >= 9 && w.d <= 43 && w.lo <= 24).length;
+  assert(hi[1] > hi[0] + 4 && hi[1] > hi[2] + 2, `the warm winter is the warmest (${hi.map((x) => x.toFixed(1))})`);
+  assert(ice[2] >= 8 && ice[2] > 2 * Math.max(ice[0], ice[1]) && held[2] > held[0], `the harsh one has the freezing rain and the wind (${ice}; ${held})`);
+  // The first is a kind one to build in: no rain or freezing rain before spring, little wind, and cold nights for the guns before the thaw
+  eq(A[0].filter((w) => w.d >= 9 && w.d <= 90 && ['rain', 'ice'].includes(w.type)).length, 0, 'the first winter has no rain before March');
+  assert(held[0] <= 4 && nights >= 30, `light winds and cold nights in the first winter (${held[0]}, ${nights} of 35)`);
   // First Tracks and ordinary resorts keep the mountain's own weather
   eq(await p.ev(`[wxOf() === MOUNTAIN.weather, (state.cmp = { id: 'first-tracks', run: 1 }, wxOf() === MOUNTAIN.weather), JSON.stringify(thawDay(42, { hi: 1 }))]`), [true, true, '{"hi":1}'], 'First Tracks’ weather is untouched');
   for (const x of [p, g, h]) eq(x.errors, [], 'no errors');
-  return `${JSON.stringify(runs)}, highs ${hi.map((x) => x.toFixed(0)).join('/')}, ice days ${ice.join('/')}`;
+  return `${JSON.stringify(runs)}, highs ${hi.map((x) => x.toFixed(0)).join('/')}, ice days ${ice.join('/')}, windy ${held.join('/')}, cold nights before the first thaw ${nights} of 35`;
 }

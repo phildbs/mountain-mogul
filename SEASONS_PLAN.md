@@ -3,14 +3,15 @@
 ## Season 1: January Thaw (planned with Phil, Dec 28, 2026)
 
 Decided by Phil: opens **January 8, 2027** (not Jan 1); a **blank, large mountain** (not a run-down resort); **scoring as in
-First Tracks** (profit × happiness, three winters); the name **January Thaw**, with harsh, warm and icy winters; a **blue
+First Tracks** (profit × happiness, three winters); the name **January Thaw**, with a decent first winter, then warm and harsh, icy ones; a **blue
 from the summit and a smaller summit for the greens**. First Tracks was the season beta's name only.
 
 Built on `claude/clever-shannon-jy58eh` (not published):
 - **Goliath** (`MOUNTAINS.goliath`, `GOL`): the game's first own Large map (`BIG_MTS`), about 2,170 ft. David, the small summit, and
   its green are on the starting land; Goliath's summit and the west peak are to buy. Season-only, like Birch Hollow.
 - **`SEASONS['january-thaw']`**: `rules: 2`, `tag` (the badge), and `winters`: each year's own weather (`wxOf`) and a thaw on
-  set January dates (`thawDay`). One winter each, in order: harsh, warm, icy (Claude's reading; Phil to confirm).
+  set January dates (`thawDay`). In order: a good one to build in and get snowmaking ready (Phil, Dec 28), then the warm one, then the
+  harsh one with the wind and the ice.
 - Try it: `?seasonTry=january-thaw` (saved on that device only). `SEASON_NOW` is still `first-tracks`. Scenario 362.
 
 Phil, Dec 28: the season, its finish and its voting all fit within January, and **Season 2 starts February 1**.
