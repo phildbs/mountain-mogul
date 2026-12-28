@@ -20,7 +20,14 @@ days; First Tracks had 15); voting until Sat Jan 30 7 PM Eastern (so Thursday an
 weekends, are voting days); results on Sunday Jan 31. Season 2 needs its mountain and theme settled by mid-January.
 
 Still to do before it opens:
-1. Phone speed on Goliath (Phil), then balance: three winters played through, starting money, whether the warm winter can be survived.
+1. Phone speed on Goliath (Phil). Balance was played by scripted players on Dec 28 (simple ones: First Tracks' real first winters
+   had a median of 9,237 points, theirs 500 to 6,800):
+   - Three winters, four kinds of player: all finished, none in the red for a winter. One that borrowed all it could and kept no
+     cash was foreclosed before Year 2. Starting money stays $2.4M.
+   - The same resort (14 trails, 4 lifts) in the warm winter: $4.4M profit with guns on every trail, $2.3M without; the guns and pumps
+     cost $1.7M. Halving that winter's snow made both poorer and the guns worth less, so it stays as it is.
+   - Guns bought early in the good winter earn nothing yet: lifts and parking first, guns before Year 2, came out ahead.
+   - Goliath's summit with the blue: about $1.9M of land and a $0.8M to $1.5M lift, a goal for Year 2.
 2. Challenges with a choice (a worn-out lift, a thaw forecast), the same dates for everyone. Their effect is on profit and
    happiness, since the scoring stays.
 3. The season row in the database: `supabase/season-january-thaw.sql` (not run). Then switch `SEASON_NOW`, keeping First Tracks'
