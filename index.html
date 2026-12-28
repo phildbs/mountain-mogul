@@ -18790,7 +18790,9 @@ function nightGap(P) {
 function nightVenue(B, night = nightEnd()) { if (!night || B.isBase || !NIGHT_APRES.includes(B.type)) return false; nightNet(); return nightVenues.has(B); }
 const sessionEnd = (g) => (g.night && nightEnd() ? nightEnd() : closeTime());
 // The night crowd: a share of a day's demand, more on weeknights (after work), fewer when it's bitter
-// cold, and more the more lit terrain there is to ski.
+// cold, and more the more lit terrain there is to ski. At most NIGHT_MAX of the day's demand, more for a glow ski: a busy
+// resort open until 9 drew more people at night than all day (Zac, forum thread 59).
+const NIGHT_MAX = 0.5;
 function nightDemand(dayN) {
   const lit = [...nightTrails()].filter(runnable); // lit trails night skiers can get to and home from
   if (!lit.length) return 0;
@@ -18799,7 +18801,8 @@ function nightDemand(dayN) {
   const terrain = Math.min(1.3, 0.45 + lit.length * 0.2), hours = (nightEnd() - DAY_CLOSE) / 120;
   const cold = todayWx().lo < 5 ? 0.7 : 1;
   const glow = evTypeToday('glow') ? 1 + (EVENTS.glow.night - 1) * evExtra(eventToday()) / (EVENTS.glow.boost - 1) * evWx().f : 1; // about 1.8x for a regional glow ski
-  return Math.round(dayN * 0.22 * f * priceF * terrain * hours * cold * state.reputation * glow);
+  const share = 0.22 * f * priceF * terrain * hours * cold * state.reputation;
+  return Math.round(dayN * (hrsOk() ? Math.min(NIGHT_MAX, share) : share) * glow); // a First Tracks entry keeps its old crowds until the season closes
 }
 function nightSchedule(n) {
   const out = [];
@@ -26474,7 +26477,7 @@ function planGrooming(nightUntil = groomNightEnd()) {
   // to network point `node`; the groomer ends up at `to`, and starts its next drive from `next`.
   const take = (c, job, m) => { c.clock = job.end; c.hrs += m / 60; c.src = job.next; c.jobs.push(job); };
   let areas = 0;
-  for (const A of learnAreas()) if (cats.length) { // learning areas: by the groomer free soonest
+  if (!state.summer) for (const A of learnAreas()) if (cats.length) { // learning areas: by the groomer free soonest (4.92.1: in summer too, they mowed the grass every evening)
     const c = soonest(), at = areaCenter(A), D = routeFrom(c.src).dist;
     let n = -1; R.nodes.forEach((q, k) => { if (D[k] < Infinity && (n < 0 || Math.hypot(q.x - at.x, q.z - at.z) < Math.hypot(R.nodes[n].x - at.x, R.nodes[n].z - at.z))) n = k; });
     if (n < 0) continue;
@@ -33265,7 +33268,7 @@ function nightOpsHtml(P) {
   const lights = Math.round((lit.filter((t) => t.open).reduce((a, t) => a + t.len, 0) + extra) * LIGHT_HOUR_UNIT * MOUNTAIN.costs);
   const r = planNight((L) => liftModeIn(P, L)), lifts = world.lifts.filter((L) => r.lifts.has(L)).length, gap = nightGap(P), n = r.trails.size; // only what night skiers can get to and home from
   return `<div class="field-label">Night skiing</div>${opsSeg('opsNight', 0, String(P.night || 0), NIGHT_HOURS.map(([k]) => [String(k), nightLabel(k)]), 'Night skiing')}
-    <p class="help">${!n ? `None of your lit trails can be skied after dark yet, so there’s no night skiing. ${gap}</p>` : `${n < lit.length ? `${n} of ${lit.length} lit trails` : `${n} lit trail${n === 1 ? '' : 's'}`} on ${lifts} lift${lifts === 1 ? '' : 's'}. ${gap ? gap + ' ' : ''}${P.night ? `About ${money(Math.round((lights + (NIGHT_BASE_HR + NIGHT_LIFT_HR * lifts) * MOUNTAIN.costs) * hrs))} for lights and night crew, plus lift power.` : 'A night crowd of locals buys night tickets; some day guests stay on.'}</p>`}`;
+    <p class="help">${!n ? `None of your lit trails can be skied after dark yet, so there’s no night skiing. ${gap}</p>` : `${n < lit.length ? `${n} of ${lit.length} lit trails` : `${n} lit trail${n === 1 ? '' : 's'}`} on ${lifts} lift${lifts === 1 ? '' : 's'}. ${gap ? gap + ' ' : ''}${P.night ? `About ${money(Math.round((lights + (NIGHT_BASE_HR + NIGHT_LIFT_HR * lifts) * MOUNTAIN.costs) * hrs))} for lights and night crew, plus lift power.` : 'A night crowd of locals buys night tickets; some day guests stay on.'}${hrsOk() ? ' The night crowd is at most about half the size of the day’s.' : ''}</p>`}`;
 }
 // Opening hours on a lift, trail, glade or bowl's card, and in Operations: when it opens and closes in each winter plan.
 function hrsPicks(P, o, label) {
@@ -33300,7 +33303,8 @@ function setHrs(el) {
 sheet.addEventListener('change', (e) => { if (e.target.dataset.hrs != null) setHrs(e.target); });
 // In Operations: every lift, and the trails with hours of their own.
 function hrsOps(P) {
-  if (P.kind === 'summer' || !hrsOk() || !world.lifts.length) return '';
+  if (P.kind !== 'summer' && !hrsOk()) return `<p class="help">Opening hours and the daily guest limit aren’t in ${esc(cmpDef().name)} resorts, which keep the rules they started with. You’ll get them here when the season closes, ${esc(whenLocal(cmpDef().closes))}.</p>`; // asked for (Åre 2.0, Dec 26)
+  if (P.kind === 'summer' || !world.lifts.length) return '';
   const lifts = world.lifts, runs = [...realTrails().filter((t) => !isLower(t)), ...world.areas.filter(isGlade)].filter((o) => hrsIn(P, o)), n = lifts.filter((L) => hrsIn(P, L)).length + runs.length;
   const base = lifts.filter((L) => L.fromBase && !isVillage(L) && L.open && !L.learn && liftModeIn(P, L) !== 'off'), a = P.hours === 'short' ? SHORT_OPEN : DAY_OPEN, b = P.hours === 'short' ? SHORT_CLOSE : DAY_CLOSE;
   const from = Math.min(...base.map((L) => (hrsIn(P, L) || [0])[0] || a)), to = Math.max(...base.map((L) => (hrsIn(P, L) || [0, 0])[1] || b));
@@ -38393,6 +38397,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.92.1', date: 'Dec 28, 2026', title: 'Smaller night crowds', small: true, items: [
+    'Night skiing no longer draws a bigger crowd than the whole day did. The night crowd is now at most about half as many people as come to ski that day, or more for a moonlight glow ski. Well-liked resorts that stay open late will sell fewer night tickets. Many can charge more for a night ticket and still fill the night. Thanks to Zac on the forum.',
+    'Fixed: groomers drove out to groom the learning areas on summer evenings.',
+    'First Tracks resorts keep the night crowds they started with until the season closes. Operations now says that opening hours and the daily guest limit reach them then too.',
+  ] },
   { v: '4.92.0', date: 'Dec 25, 2026', title: 'Fences, gondola hours and a guest limit', sum: 'Rope or net the edges of a trail from its card, and fence the low spot in front of a chairlift from the lift’s card. Village gondolas can have opening hours, and Operations has a daily guest limit.', items: [
     'Trail fences: put rope or orange netting down both sides of a trail, all the way or only on the steep parts. Pick it under Edge fences on the trail’s card. Gaps are left where other trails, glades and lifts meet it. Free, and just for looks. Thanks to ColdBird on the forum.',
     'Fence in front of the station: a switch on a chairlift’s card puts orange netting round the low spot where the chairs come in and out. Free, and just for looks. Thanks to 2ez on the forum.',
