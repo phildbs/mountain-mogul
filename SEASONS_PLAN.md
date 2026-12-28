@@ -8,7 +8,7 @@ from the summit and a smaller summit for the greens**. First Tracks was the seas
 
 Built on `claude/clever-shannon-jy58eh` (not published):
 - **Goliath** (`MOUNTAINS.goliath`, `GOL`): the game's first own Large map (`BIG_MTS`), about 2,170 ft. David, the small summit, and
-  its green are on the starting land; Goliath's summit and the west peak are to buy. Season-only, like Birch Hollow.
+  its green are on the starting land, and so is a tarn on the stream, a snowmaking pond with one pump (Phil, Dec 28); Goliath's summit and the west peak are to buy. Season-only, like Birch Hollow.
 - **`SEASONS['january-thaw']`**: `rules: 2`, `tag` (the badge), and `winters`: each year's own weather (`wxOf`) and a thaw on
   set January dates (`thawDay`). In order: a good one to build in and get snowmaking ready (Phil, Dec 28), then the warm one, then the
   harsh one with the wind and the ice.

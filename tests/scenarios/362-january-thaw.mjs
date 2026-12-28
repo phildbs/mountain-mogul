@@ -13,6 +13,13 @@ export default async function ({ browser, url }) {
   await g.page.waitForFunction(() => !document.getElementById('cmpHi').hidden, null, { timeout: 20000 });
   const hello = await g.ev(`[$('cmpHiTag').textContent, $('cmpHiTitle').textContent, $('cmpHiBody').textContent, $('cmpFab').innerText]`);
   assert(hello[0] === 'Season 1' && /January Thaw/.test(hello[1]) && /good, then warm, then harsh/.test(hello[2]) && /January Thaw/i.test(hello[3]), `the welcome names the season and its winters (${JSON.stringify(hello)})`);
+  // It comes with a snowmaking pond on your own land, on the stream (so it refills twice as fast), with one pump to start
+  const pond = await g.ev(`world.ponds.map((P) => [P.pumps, P.pumpsFree, P.cells.length > 90, P.cells.every((k) => inProperty(keyX(k), keyZ(k))), P.cells.some((k) => creekDist(keyX(k), keyZ(k)) < 1), pondFed(P), state.cash === START_CASH])`);
+  eq(pond, [[1, 1, true, true, true, true, true]], 'a free pond on the stream, with one pump');
+  // The water has a shore all round, and the same ground after saving and loading; filled in, the stream runs as it did
+  const water = await g.ev(`(() => { const P = world.ponds[0], sill = [...P.mask].filter(([, v]) => v >= 0.06 && v < 0.12).map(([k]) => HT[k] - P.water), was = HT.slice(), d = saveData(false); applySave(JSON.parse(JSON.stringify(d)));
+    const Q = world.ponds[0], same = HT.every((h, k) => Math.abs(h - was[k]) < 1e-3), one = world.ponds.length === 1 && Q.pumps === 1; removePond(Q, true); const back = HT.every((h, k) => Math.abs(h - HT0[k]) < 1e-3); applySave(JSON.parse(JSON.stringify(d))); return [Math.min(...sill) > -0.12, same, one, back, world.ponds.length]; })()`);
+  eq(water, [true, true, true, true, 1], 'the pond holds its water, and comes back from a save');
   // The starter resort plays a day
   await g.ev(`(() => { for (const m of document.querySelectorAll('.modal-bg')) m.hidden = true; buildStarter(); openDay(); })()`); await g.ev(SETUPS.finishDay);
   assert(await g.ev(`state.lastReport && state.lastReport.guests > 50`), 'the starter resort’s first day');

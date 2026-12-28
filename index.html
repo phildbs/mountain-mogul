@@ -3099,7 +3099,7 @@ MOUNTAINS.goliath = {
   name: 'Goliath',
   level: 'Advanced', dot: 'var(--ink)',
   size: 1,
-  blurb: 'Two summits on a Large map with room to spread out. David, the small one, is yours from the start, with long greens home. Goliath stands behind it, over 2,000 feet up, bare and windy: buy your way to the top for a long blue down the ridge, a steep face, and a cirque and rocky west peak for experts.',
+  blurb: 'Two summits on a Large map with room to spread out. David, the small one, is yours from the start, with long greens home and a snowmaking pond. Goliath stands behind it, over 2,000 feet up, bare and windy: buy your way to the top for a long blue down the ridge, a steep face, and a cirque and rocky west peak for experts.',
   cash: 2400000,
   weather: { storm: 1.1, wind: 1.5, warm: 0.95 },
   skiers: [0.3, 0.37, 0.23, 0.1],
@@ -3108,7 +3108,10 @@ MOUNTAINS.goliath = {
   baseFt: 6880,
   treeline: 46,
   road: catmull([[-0.3, -0.3], [-0.08, -0.16], [0.14, -0.06], [0.32, 0.0], [0.43, 0.035], [0.5, 0.05]], 10),
-  creek: catmull([[0.26, 0.68], [0.19, 0.53], [0.13, 0.36], [0.02, 0.21], [-0.14, 0.11], [-0.36, 0.06]], 10), // out of the cirque and off to the west, clear of the base
+  // A tarn on the stream, on a shelf partway up (Phil, Dec 28): your snowmaking water, with one pump to start. The stream
+  // keeps it filled, and it's out of the way of the runs. r: its size; at: its middle; h: the shelf's height.
+  pond: { at: [50, 82], r: 6, h: 20.7, pumps: 1 },
+  creek: catmull([[0.26, 0.68], [0.222, 0.565], [0.256, 0.475], [0.245, 0.4], [0.212, 0.34], [0.165, 0.285], [0.05, 0.215], [-0.13, 0.12], [-0.36, 0.06]], 10), // out of the cirque, through the pond and off to the west, clear of the base
   height(u, v) {
     const s = this.seed, x = u * GOL.U, y = v * GOL.U;
     // The summit: a round top, steep below it, easing out to the valley floor. The west peak is lower and rougher.
@@ -3133,6 +3136,8 @@ MOUNTAINS.goliath = {
     h = smoothMax(h, crest - fallOff * (Math.hypot(near, wide) - wide) - 0.005 * Math.max(0, near - 14) ** 2 + spurs, lerp(6, 3, low));
     h += high * sstep(5, 16, near) * 1.6 * (ridged(u * 11, v * 8, s + 53, 3) - 0.5); // broken, wind-scoured ground up high
     h += 2 + 0.4 * fbm(u * 4, v * 4, s + 1, 3);
+    const dp = Math.hypot((x - this.pond.at[0]) / 1.1, y - this.pond.at[1]) + 3 * fbm(u * 9, v * 9, s + 61, 2);
+    h = lerp(h, this.pond.h + 0.03 * (y - this.pond.at[1]), 1 - sstep(8, 21, dp)); // the pond's shelf
     // Past the land: a range behind, and wooded hills to either side.
     if (v > 0.98) h += 26 * Math.pow(sstep(1, 1.2, v), 1.2) * (0.4 + 0.8 * ridged(u * 4, v * 3, s + 11, 4));
     h += 14 * sstep(0.1, 0.22, Math.max(-u, u - 1)) * (0.5 + 0.9 * fbm(u * 4, v * 4, s + 13, 3)) * sstep(-0.1, 0.3, v);
@@ -3729,7 +3734,17 @@ function mountainDef(mt) {
 }
 // Leaderboards: one per built-in mountain, and one for every custom mountain together.
 const boardOf = (mt) => (isCustomId(mt) ? 'custom' : mt || 'juniper');
-for (const id of Object.keys(BIG_MTS)) if (MAP_SIZE === BIG_MTS[id]) MOUNTAINS[id].landMap = sizedLand(); // squares to buy, as on a player's Large map
+for (const id of Object.keys(BIG_MTS)) if (MAP_SIZE === BIG_MTS[id]) {
+  const M = MOUNTAINS[id], P = M.pond; M.landMap = sizedLand(); // squares to buy, as on a player's Large map
+  if (P) { // a pond that comes with the mountain, with an uneven shore: longer down the stream, with a cove or two
+    const c = [], cx = Math.round(FU0 + P.at[0] - HALF), cz = Math.round(FV0 - P.at[1] - HALF);
+    for (let i = -11; i <= 11; i++) for (let j = -11; j <= 11; j++) {
+      const t = Math.atan2(j, i), r = P.r * (1 + 0.2 * Math.sin(2 * t - 2.1) + 0.13 * Math.sin(3 * t + 0.8) + 0.07 * Math.sin(5 * t + 2));
+      if (Math.hypot(i, j) <= r) c.push((cx + i) * 4096 + cz + j); // (cellKey numbers, as in validPond)
+    }
+    setMapPonds(M, [c]);
+  }
+}
 const MOUNTAIN = EDITOR ? editorMountain() : mountainDef(LOOK || bootMountainId());
 const START_CASH = MOUNTAIN.cash;
 
@@ -28920,10 +28935,12 @@ function pondMask(P) {
 // Dig it: the water level sits just under the lowest point of its bank, the bed falls away from the shore,
 // the uphill bank slopes down to the water instead of standing as a wall, and a low embankment closes the
 // downhill side. Remembers the ground it changed, to fill it back in.
-function digPond(P) {
+// On a stream (stream: a mountain's own pond the creek runs through) the bed is dug through the creek's, and the creek
+// comes in and goes out over a low sill at the water's edge.
+function digPond(P, stream) {
   const m = pondMask(P);
   let low = Infinity;
-  for (const [idx, v] of m) if (v > 0.15 && v < 0.6) low = Math.min(low, HT[idx]);
+  for (const [idx, v] of m) if (v > 0.15 && v < 0.6 && !(stream && CREEKD[idx] < 2.2)) low = Math.min(low, HT[idx]);
   P.water = low - 0.12;
   const orig = [];
   for (const [idx, v] of m) {
@@ -28932,7 +28949,8 @@ function digPond(P) {
     else if (v > 0.12) h = Math.min(h, lerp(h, P.water + 0.3, sstep(0.12, 0.5, v)));
     // the bank holds the water in all round: on the downhill side that's a low embankment, as on a real pond
     if (v > 0.01 && v < 0.5) h = Math.max(h, P.water + 0.14 * sstep(0.01, 0.05, v));
-    h = lerp(HT[idx], h, groundKeep(idx));
+    if (stream && CREEKD[idx] < 2.2) { if (v < 0.5) h = lerp(HT[idx], P.water + lerp(0.04, -0.25, sstep(0.12, 0.5, v)), sstep(0.01, 0.06, v)); }
+    else h = lerp(HT[idx], h, groundKeep(idx));
     if (Math.abs(h - HT[idx]) > 1e-4) { orig.push([idx, HT[idx]]); HT[idx] = h; }
   }
   P.orig = orig;
@@ -29108,8 +29126,9 @@ function mountainPonds() {
   const used = new Set(world.ponds.map((P) => P.name));
   for (const cells of MOUNTAIN.ponds) {
     const P = { id: world.nextId++, name: pickFree(POND_NAMES, used) || `Pond ${world.ponds.length + 1}`, cells: cells.slice(), cost: 0, free: true };
+    if (MOUNTAIN.pond) P.pumps = P.pumpsFree = MOUNTAIN.pond.pumps; // else as many as its size runs, in ensureSnw
     used.add(P.name); P.set = new Set(P.cells);
-    digPond(P); addPond(P); gradeAndRefresh(P.box);
+    digPond(P, !!MOUNTAIN.pond); addPond(P); gradeAndRefresh(P.box);
   }
 }
 function openPondTool() {
