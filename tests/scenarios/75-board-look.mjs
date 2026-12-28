@@ -4,7 +4,7 @@
 // short ones too (a tablet on its side), and in line under your resort on phones.
 import { openGame, eq, assert } from '../harness.mjs';
 const seed = `(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{"rows":[],"users":{}}');
-  for (let i = 0; i < 30; i++) d.rows.push({ id: 'r' + i, owner: 'u' + i, public: true, updated_at: new Date().toISOString(), summary: { v: 1, mt: ['maple', 'juniper', 'raven'][i % 3], name: 'Resort ' + i, creator: i % 4 ? 'P' + i : '', guest: !(i % 4), stars: i % 5, when: 'Season 1', trails: 5, lifts: 2, buildings: 3, bestGuests: 9000 - i * 200, bestDayProfit: 1000, bestSeasonProfit: 10000, totalVisitors: 50000 - i * 100, rep: 1 } });
+  for (let i = 0; i < 30; i++) d.rows.push({ id: 'r' + i, owner: 'u' + i, public: true, updated_at: new Date().toISOString(), summary: { v: 1, mt: ['maple', 'juniper', 'raven'][i % 3], name: 'Resort ' + i, creator: i % 4 ? 'P' + i : '', guest: !(i % 4), stars: i % 5, when: 'Season 1', trails: 5, lifts: 2, buildings: 3, bestGuests: 9000 - i * 200, busy: 9000 - i * 200, bestDayProfit: 1000, bestSeasonProfit: 10000, totalVisitors: 50000 - i * 100, rep: 1 } });
   localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`;
 export default async function ({ browser, url }) {
   for (const [w, h, wide] of [[1280, 800, true], [1000, 505, true], [390, 844, false]]) {

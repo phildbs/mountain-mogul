@@ -40,6 +40,30 @@ $$;
 revoke all on function public.board_peek(text, uuid, int) from public;
 grant execute on function public.board_peek(text, uuid, int) to anon, authenticated;
 
+-- 4.96.0: the same for the fresh Busiest day board (summary 'busy', from Dec 28, 2026). Resorts not played since aren't on it.
+-- board_peek stays for pages opened before the update.
+create or replace function public.busy_peek(mt text, me uuid, best int)
+returns jsonb language sql stable security definer set search_path = public as $$
+  with b as (
+    select m.id, m.summary s, (m.summary ->> 'busy')::numeric g
+    from mountains m
+    where m.public and m.id is distinct from me and m.summary ->> 'busy' is not null
+      and coalesce(m.summary ->> 'name', '') <> '' and not coalesce((m.summary ->> 'sandbox')::boolean, false)
+      and (case when m.summary ->> 'mt' like 'c:%' then 'custom' else coalesce(nullif(m.summary ->> 'mt', ''), 'juniper') end) = busy_peek.mt
+  )
+  select jsonb_build_object(
+    'n', (select count(*) from b),
+    'ahead', (select count(*) from b where g > coalesce(best, 0)),
+    'top', (select coalesce(jsonb_agg(t), '[]'::jsonb) from (
+      select id, s ->> 'name' as name, g as best from b order by g desc limit 3) t),
+    'likes', (select count(*) from likes l where l.mountain_id = me
+              and exists (select 1 from mountains m where m.id = me and (m.public or m.owner = auth.uid()))),
+    'visits', (select count(*) from visits v where v.mountain_id = me
+               and exists (select 1 from mountains m where m.id = me and (m.public or m.owner = auth.uid()))));
+$$;
+revoke all on function public.busy_peek(text, uuid, int) from public;
+grant execute on function public.busy_peek(text, uuid, int) to anon, authenticated;
+
 -- The game notes the first time each day a player opens the leaderboard or Browse. Guests count too.
 create or replace function public.record_board_open(what text)
 returns boolean language plpgsql security definer set search_path = '' as $$

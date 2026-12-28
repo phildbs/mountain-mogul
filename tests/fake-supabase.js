@@ -321,11 +321,11 @@ function query(table) {
       if (q.op === 'delete' && rows.some((r) => r.owner === me && r.season && seasonAt(d, r.season) === 'voting')) return { data: null, error: { code: 'P0001', message: 'season_locked' } };
       if (q.op === 'delete') { const ids = new Set(rows.filter((r) => r.owner === me).map((r) => r.id)); d.rows = d.rows.filter((r) => !ids.has(r.id)); put(d); return { data: null, error: null }; }
       const cols = q.cols.split(',').map((c) => c.trim());
-      const inSave = (c) => /^\w+:save->>\w+$/.test(c) && c.split(/:|->>/); // alias:save->>field, like the real one
+      const inSave = (c) => /^\w+:save(->\w+)*->>?\w+$/.test(c) && c.split(/:|->>?/); // alias:save->>field or alias:save->part->field, like the real one
       for (const [c, up] of q.ord.slice().reverse()) rows = rows.slice().sort((x, y) => (x[c] === y[c] ? 0 : (x[c] < y[c] ? -1 : 1) * (up ? 1 : -1))); // order and limit, like the real one
       if (q.lim) rows = rows.slice(0, q.lim);
       for (const c of cols) if (c !== '*' && !inSave(c) && !['id', 'owner', 'summary', 'public', 'updated_at', 'save', 'photo', 'season'].includes(c)) return { data: null, error: { code: '42703', message: 'column mountains.' + c + ' does not exist' } };
-      const data = rows.map((r) => Object.fromEntries(cols.map((c) => { const j = inSave(c); return j ? [j[0], r.save?.[j[2]] ?? null] : [c, r[c] ?? (c === 'photo' ? null : undefined)]; })));
+      const data = rows.map((r) => Object.fromEntries(cols.map((c) => { const j = inSave(c); return j ? [j[0], j.slice(2).reduce((o, k) => o?.[k], r.save) ?? null] : [c, r[c] ?? (c === 'photo' ? null : undefined)]; })));
       return { data: q.single ? data[0] || null : data, error: null };
     };
     const b = {
@@ -448,10 +448,10 @@ function query(table) {
           return { id: g.mountain_id, name: (m.summary || {}).name, note: g.note, look: g.look, mine: g.owner === me, voted: V.some((v) => v.season === args.pid && v.voter === me && v.mountain_id === g.mountain_id),
             votes: over ? n : null, place: over ? rank(n) : null, creator: over ? creator : null, summary: over ? m.summary : rest }; }), error: null };
       }
-      if (fn === 'board_peek') { // your standing on one board, as supabase/board.sql works it out
+      if (fn === 'busy_peek') { // your standing on one board, as supabase/board.sql works it out
         const bo = (mt) => (String(mt || '').startsWith('c:') ? 'custom' : mt || 'juniper');
-        const b = d.rows.filter((r) => r.public && r.id !== args.me && r.summary && r.summary.name && !r.summary.sandbox && bo(r.summary.mt) === args.mt)
-          .map((r) => ({ id: r.id, name: r.summary.name, best: r.summary.bestGuests || 0 }));
+        const b = d.rows.filter((r) => r.public && r.id !== args.me && r.summary && r.summary.name && !r.summary.sandbox && r.summary.busy != null && bo(r.summary.mt) === args.mt)
+          .map((r) => ({ id: r.id, name: r.summary.name, best: r.summary.busy }));
         const mineOk = d.rows.some((r) => r.id === args.me && (r.public || r.owner === me));
         d.peeks = (d.peeks || 0) + 1; put(d);
         return { data: { n: b.length, ahead: b.filter((r) => r.best > (args.best || 0)).length, top: b.sort((x, y) => y.best - x.best).slice(0, 3),
