@@ -37,7 +37,7 @@ function seasonCheck(d, ex, o, me) {
   return null;
 }
 function query(table) {
-    const q = { filters: [], ins: [], gts: [], op: 'select', cols: '*', ord: [], rng: null, lim: null };
+    const q = { filters: [], ins: [], gts: [], ors: [], op: 'select', cols: '*', ord: [], rng: null, lim: null };
     const run = () => {
       const d = db(), me = uid();
       // FAKE_OFFLINE: the connection is down, so every call fails as a real one would
@@ -143,7 +143,7 @@ function query(table) {
       if (table.startsWith('forum_')) {
         if (d.noForum) return { data: null, error: { code: '42P01', message: 'relation "public.' + table + '" does not exist' } };
         const F = d.forum || (d.forum = { threads: [], replies: [], votes: [], reports: [] });
-        const pick = (rows) => { for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c])); for (const [c, v] of q.gts) rows = rows.filter((r) => r[c] > v); return rows; };
+        const pick = (rows) => { for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c])); for (const [c, v] of q.gts) rows = rows.filter((r) => r[c] > v); for (const l of q.ors) rows = rows.filter((r) => l.some(([c, re]) => re.test(r[c] || ''))); return rows; };
         const shape = (rows) => {
           rows = rows.slice().sort((a, b) => { for (const [c, up] of q.ord) { const x = a[c], y = b[c]; if (x !== y) return (x < y ? -1 : 1) * (up ? 1 : -1); } return 0; });
           if (q.rng) rows = rows.slice(q.rng[0], q.rng[1] + 1); else if (q.lim) rows = rows.slice(0, q.lim);
@@ -330,7 +330,9 @@ function query(table) {
     };
     const b = {
       select(c, o) { q.cols = c; q.head = !!(o && o.head); return b; }, gt(c, v) { q.gts.push([c, v]); return b; }, eq(c, v) { q.filters.push([c, v]); return b; }, in(c, v) { q.ins.push([c, v]); return b; }, is(c, v) { q.filters.push([c, v]); return b; },
-      order(c, o) { q.ord.push([c, !(o && o.ascending === false)]); return b; }, limit(n) { q.lim = n; return b; }, range(a, z) { q.rng = [a, z]; return b; },
+      order(c, o) { q.ord.push([c, !(o && o.ascending === false)]); return b; }, limit(n) { q.lim = n; return b; },
+      or(s) { q.ors.push([...s.matchAll(/(\w+)\.ilike\."([^"]*)"/g)].map(([, c, p]) => [c, new RegExp('^' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '[^]*').replace(/_/g, '[^]') + '$', 'i')])); return b; }, // col.ilike."%word%",… (the forum's search)
+      range(a, z) { q.rng = [a, z]; return b; },
       maybeSingle() { q.single = true; return b; }, upsert(o) { q.op = 'upsert'; q.obj = o; return b; }, update(o) { q.op = 'update'; q.obj = o; return b; }, delete() { q.op = 'delete'; return b; },
       insert(o) { q.op = 'insert'; q.obj = o; return b; },
       then(res, rej) { return Promise.resolve(run()).then(res, rej); },
