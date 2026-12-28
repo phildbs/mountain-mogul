@@ -559,6 +559,7 @@ span.bc-like { cursor: default; } span.bc-like:hover { border-color: var(--line)
 .crmodal h4 { margin: 4px 0 0; font: 800 13px var(--ui); letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); }
 .crmodal .cmp-sec .bcards { margin-top: 8px; }
 .cr-ph { font-weight: 700; color: #6a3fb8; }
+.cr-was { margin: 10px 0; font-size: 14px; line-height: 1.45; }
 .cr-bio { margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(20, 36, 58, 0.05); font-size: 14px; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
 .cr-mtns { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
 .cr-mtn { display: grid; width: 100%; text-align: left; padding: 0 0 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font: inherit; color: var(--ink); cursor: pointer; overflow: hidden; }
@@ -2714,7 +2715,9 @@ const PICK_DEMO = new URLSearchParams(location.search).has('pickDemo');
 const CALL_DEMO = new URLSearchParams(location.search).get('lastCallDemo');
 // ?voteDemo=1 shows People's Choice voting as it will be after the cutoff, with the real photos (=guest: not signed in). Votes go nowhere; never saves.
 const VOTE_DEMO = new URLSearchParams(location.search).get('voteDemo');
-const NO_SAVE = REFERRAL_PREVIEW || PICK_DEMO || CALL_DEMO !== null || VOTE_DEMO !== null || !!SUMMER_DEMO || SCHOOL_DEMO || TRAM_DEMO || LIFT_DEMO || SNOW_DEMO || TUBE_DEMO || CROWD_DEMO || EDITOR || !!LOOK;
+// ?boardDemo=1 shows the fresh Busiest day board as it will be once the busiest resorts have been played again. Never saves.
+const BOARD_DEMO = new URLSearchParams(location.search).has('boardDemo');
+const NO_SAVE = REFERRAL_PREVIEW || BOARD_DEMO || PICK_DEMO || CALL_DEMO !== null || VOTE_DEMO !== null || !!SUMMER_DEMO || SCHOOL_DEMO || TRAM_DEMO || LIFT_DEMO || SNOW_DEMO || TUBE_DEMO || CROWD_DEMO || EDITOR || !!LOOK;
 // Phones show Trails, Lifts and Buildings in the bottom bar; the other lists sit behind More.
 const MORE_LISTS = ['more', 'parking', 'ops', 'prices', 'events', 'evenings', 'reputation', 'snow', 'money', 'plans', 'land'];
 const isPhone = () => matchMedia('(max-width: 640px)').matches;
@@ -5352,6 +5355,7 @@ function applySave(sv) {
   if (!state.seasonStats) state.seasonStats = newSeasonStats();
   else if (!state.seasonStats.ob) fixBestDay(state.seasonStats);
   if (state.records && !state.records.ob && !visiting) fixBestDayRecord(state.records);
+  if (state.records && state.records.busy == null && !visiting) freshBusy(state.records);
   if (state.summer && !state.sum && state.phase === 'closed') startSummer(); // a summer saved before summer days existed starts at its first day
   state.prices = { ...PRICE_DEFAULTS, ...(ok && sv.clock && sv.clock.prices ? sv.clock.prices : {}) };
   if (state.speed > 8) state.speed = 8;
@@ -35319,11 +35323,27 @@ const CLOUD = { sb: null, uid: null, email: '', guest: true, ready: false, canWr
   status: 'connecting', lastUp: 0, upTimer: 0, uploading: false, sentJson: '', error: '', offered: false, mine: null, boardAt: 0, authMsg: '' };
 let visiting = null; // { id, name, fromTitle } while someone else's resort is on screen
 
-function newRecords() { return { bestGuests: 0, bestDayProfit: null, bestSeasonProfit: null, totalVisitors: 0, seasons: 0, ob: 1 }; }
+function newRecords() { return { bestGuests: 0, busy: 0, bestDayProfit: null, bestSeasonProfit: null, totalVisitors: 0, seasons: 0, ob: 1 }; }
+/* The Busiest day board started fresh on Dec 28, 2026 (4.96, Zac, forum thread 59): its records came from night crowds bigger
+   than the day's, which 4.92.1 ended, so nobody could reach them. `busy` is the record since then, and what the board ranks.
+   `bestGuests` is still the resort's best ever, and `was` that record as it stood, for its card and its owner's page. */
+const FRESH_DAY = 'Dec 28';
+const fairGuests = (r) => { const n = (r.night && r.night.guests) || 0, day = r.guests - n; return day + Math.min(n, Math.round(day * NIGHT_MAX)); };
+// A resort from before starts from the days it remembers, with the night crowd no bigger than it can be now. One with no
+// lit trails never had those crowds, so it keeps its record.
+function freshBusy(rc) {
+  const h = (state.history || []).filter((r) => r.guests && !r.summer);
+  rc.busy = !world.trails.some((t) => t.lit) && !h.some((r) => r.night && r.night.guests) ? rc.bestGuests || 0 : Math.max(0, ...h.map(fairGuests));
+  if (rc.bestGuests > rc.busy) rc.was = rc.bestGuests;
+}
+// From a summary: the record to show (one not played since is as it was), and the one from before, if it was higher.
+const busyOf = (m) => m.busy ?? m.bestGuests ?? 0;
+const wasBusy = (m) => (m.busy == null ? m.bestGuests : m.was) || 0;
 function recordDay(r) {
   if (!r) return;
   const rc = state.records || (state.records = newRecords());
   rc.bestGuests = Math.max(rc.bestGuests, r.guests);
+  rc.busy = Math.max(rc.busy || 0, hrsOk() ? r.guests : fairGuests(r)); // a First Tracks entry still has the old night crowds
   if (r.guests) rc.bestDayProfit = rc.bestDayProfit == null ? dayOwnProfit(r) : Math.max(rc.bestDayProfit, dayOwnProfit(r));
   rc.totalVisitors += r.guests;
   // Fame's guests: a rolling average of open winter days, about the last two weeks. Closed days don't drag it down.
@@ -35361,7 +35381,9 @@ const isPublic = () => state.isPublic !== false;
 const listed = () => isPublic() && !state.devRun;
 
 const BOARDS = {
-  guests: { label: 'Busiest day', val: (m) => m.bestGuests || 0, fmt: (v) => `${v.toLocaleString('en-US')} guests` },
+  guests: { label: 'Busiest day', val: (m) => m.busy ?? -Infinity, fmt: (v) => `${v.toLocaleString('en-US')} guests`,
+    note: `This board started fresh on ${FRESH_DAY}, when night crowds got smaller and the old records went out of reach. Older records are on each player’s page.`,
+    empty: 'Resorts join this board the next time they’re played. Finish a day to put yours on it.' },
   day: { label: 'Best day', val: (m) => m.bestDayProfit ?? -Infinity, fmt: (v) => signedMoney(v) },
   season: { label: 'Best season', val: (m) => m.bestSeasonProfit ?? -Infinity, fmt: (v) => signedMoney(v) },
   visitors: { label: 'All-time guests', val: (m) => m.totalVisitors || 0, fmt: (v) => v.toLocaleString('en-US') },
@@ -35404,7 +35426,7 @@ function summaryDoc() {
     season: state.season || 1, ...(cmpOn() ? { cmp: cmpSummary() } : {}), when: state.bankrupt ? 'Foreclosed' : state.summer ? `Summer after ${szn()} ${state.season}${state.sum && SUMMER_ON ? ` · ${dateLabel(state.day)}` : ''}` : `${SZN()} ${state.season || 1} · ${dateLabel(state.day)}`,
     cash: state.sandbox ? null : Math.round(state.cash), rep: Math.round(state.reputation * 100) / 100, ...(state.sandbox ? { sandbox: true } : {}),
     trails: realTrails().length, lifts: world.lifts.length, buildings: realBlds().length,
-    bestGuests: rc.bestGuests, bestDayProfit: rc.bestDayProfit, bestSeasonProfit: rc.bestSeasonProfit, totalVisitors: rc.totalVisitors,
+    bestGuests: rc.bestGuests, busy: rc.busy, ...(rc.was ? { was: rc.was } : {}), bestDayProfit: rc.bestDayProfit, bestSeasonProfit: rc.bestSeasonProfit, totalVisitors: rc.totalVisitors,
     ...(recentGuests() != null ? { fame: Math.round(recentGuests() * state.reputation) } : {}),
   };
 }
@@ -35591,7 +35613,7 @@ async function loadPeek(force) {
   if (!force && CLOUD.peek && CLOUD.peek.id === id && CLOUD.peek.mt === mt && Date.now() - peekAt < 30000) return;
   peekAt = Date.now();
   const mine = onThisMountain() && (state.started || loadSave()) ? summaryDoc() : null;
-  const { data, error } = await CLOUD.sb.rpc('board_peek', { mt, me: id, best: Math.round((mine && mine.bestGuests) || 0) }).then((r) => r, (e) => ({ error: e }));
+  const { data, error } = await CLOUD.sb.rpc('busy_peek', { mt, me: id, best: Math.round((mine && mine.busy) || 0) }).then((r) => r, (e) => ({ error: e }));
   if (error || !data) { if (!CLOUD.boardLoaded) loadBoard(true); return; } // not set up on the server: the full board instead
   CLOUD.peek = { ...data, mt, id };
   if (!CLOUD.boardLoaded) (CLOUD.social || (CLOUD.social = new Map())).set(id, { likes: data.likes, visits: data.visits });
@@ -35605,8 +35627,8 @@ function boardStanding() {
   const p = CLOUD.peek;
   if (!p || p.mt !== mt || p.id !== slots.active) return { i: -1, n: 0, top: [] };
   const me = boardEntries(mt).find((m) => m.me && !m.sandbox);
-  const top = p.top.map((t) => ({ id: t.id, name: t.name, bestGuests: t.best })).concat(me ? [me] : []);
-  return { i: me ? p.ahead : -1, n: p.n + (me ? 1 : 0), top: top.sort((a, b) => (b.bestGuests || 0) - (a.bestGuests || 0)).slice(0, 3), me };
+  const top = p.top.map((t) => ({ id: t.id, name: t.name, busy: t.best })).concat(me ? [me] : []);
+  return { i: me ? p.ahead : -1, n: p.n + (me ? 1 : 0), top: top.sort((a, b) => busyOf(b) - busyOf(a)).slice(0, 3), me };
 }
 // Count who opens the leaderboard and Browse (once a day per player, for the stats page).
 const boardOpened = new Set();
@@ -35657,10 +35679,26 @@ async function loadBoard(force) {
   CLOUD.social = new Map(((social && social.data) || []).map((r) => [r.mountain_id, { likes: r.likes, visits: r.visits }]));
   const soc = (id) => CLOUD.social.get(id) || { likes: 0, visits: 0 };
   CLOUD.mountains = data.map((r) => ({ ...r.summary, id: r.id, owner: r.owner, updatedAt: Date.parse(r.updated_at), ...soc(r.id) })).filter((m) => m.name && !m.cmp); // season resorts have standings of their own
+  if (BOARD_DEMO) await demoBusy(CLOUD.mountains);
   CLOUD.boardLoaded = true;
   refreshCommunity();
   loadCmts();
   if (!state.started && !$('title').hidden) refreshTitle();
+}
+// ?boardDemo=1: the live boards, read signed out, so nothing here can be sent or saved.
+async function boardDemo() {
+  CLOUD.sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'mm.boardDemo' } });
+  CLOUD.ready = true; CLOUD.status = 'live'; CLOUD.board = 'guests'; CLOUD.boardMts = new Set(BOARD_MTS());
+  openCommunity('board');
+}
+// What each of the 20 busiest resorts on this list will start from, worked out from the days it remembers (a few at a time: those are big).
+async function demoBusy(list) {
+  const top = list.filter((m) => m.busy == null && !m.sandbox).sort((a, b) => (b.bestGuests || 0) - (a.bestGuests || 0)).slice(0, 20), ask = [];
+  for (let i = 0; i < top.length; i += 5) ask.push(CLOUD.sb.from('mountains').select('id, history:save->clock->history').in('id', top.slice(i, i + 5).map((m) => m.id)).then((r) => r.data || [], () => []));
+  for (const r of (await Promise.all(ask)).flat()) {
+    const m = top.find((x) => x.id === r.id), h = (Array.isArray(r.history) ? r.history : []).filter((d) => d.guests && !d.summer);
+    m.busy = Math.max(0, ...h.map(fairGuests)); if (m.bestGuests > m.busy) m.was = m.bestGuests;
+  }
 }
 // Plain-language reasons for the server problems a player can meet. These once told the player to run the database
 // setup, written for a new Supabase project; players saw them (2 this fortnight, Dec 17), so they speak to players now.
@@ -36349,7 +36387,7 @@ async function smResorts(id, row) {
   if (!box()) return;
   if (error) { box().innerHTML = '<p class="help">Couldn’t load its resorts. Try again in a moment.</p>'; return; }
   const list = (data || []).map((r) => ({ ...r.summary, id: r.id, owner: r.owner, updatedAt: Date.parse(r.updated_at), ...((CLOUD.social && CLOUD.social.get(r.id)) || {}) }))
-    .filter((m) => m.name).sort((a, b) => (b.bestGuests || 0) - (a.bestGuests || 0));
+    .filter((m) => m.name).sort((a, b) => busyOf(b) - busyOf(a));
   for (const m of list) if (!CLOUD.mountains.some((x) => x.id === m.id)) CLOUD.mountains.push(m); // so Visit knows its mountain
   const hidden = Math.max(0, ((row && row.resorts) || 0) - list.length);
   if ($('smCount')) $('smCount').textContent = `(${list.length})`;
@@ -37285,7 +37323,7 @@ function browseCard(m, extra, noVisit) {
   const who = creatorLink(m), go = CLOUD.ready && !noVisit;
   return `<li class="bcard"><button class="bc-pic" ${go ? `data-action="visit" data-v="${esc(m.id)}" aria-label="Visit ${esc(m.name)}"` : 'disabled aria-hidden="true" tabindex="-1"'}>${rpicHtml(m.id, m.mt)}</button><div class="bc-top"><b>${esc(m.name)}</b>${m.stars ? ` <span class="stars">★${m.stars}</span>` : ''}${m.guest ? ' <span class="gtag">Guest</span>' : ''}${pickTag(m.id)}</div>
     <div class="bc-sub">${M ? `<i class="diff-dot" style="background:${M.dot}"></i>${esc(M.name)}` : 'Custom mountain'}${m.hideWho ? '' : ` · ${who}`}</div>
-    <div class="bc-stats">${plural(m.lifts || 0, 'lift')} · ${plural(m.trails || 0, 'trail')} · best day ${(m.bestGuests || 0).toLocaleString('en-US')} guests${extra ? ` · ${extra}` : ''}</div>
+    <div class="bc-stats">${plural(m.lifts || 0, 'lift')} · ${plural(m.trails || 0, 'trail')} · best day ${busyOf(m).toLocaleString('en-US')} guests${extra ? ` · ${extra}` : ''}</div>
     ${m.noActs ? '' : cardActs('resort', m.id, m.owner || (m.me ? CLOUD.uid : ''), m.name)}
     ${CLOUD.ready && !noVisit ? `<button class="visitb" data-action="visit" data-v="${esc(m.id)}">Visit</button>` : ''}</li>`;
 }
@@ -37340,17 +37378,20 @@ function crHtml() {
   if (CR.st === 'private') return `<p class="help">${mine ? 'Your profile is private, so other players can’t open this page, and your resorts show “A player”. You can change that in <button class="linkb" data-cr="profile">Your profile</button>.' : 'This player keeps their profile private.'}</p>`;
   const rows = CR.rows, now = rows.filter((r) => r.season === SEASON_NOW && crSeason(r)), past = rows.filter((r) => r.season && r.season !== SEASON_NOW && crSeason(r)), rest = rows.filter((r) => !r.season);
   const shown = [...now, ...past, ...rest], sum = (k) => shown.reduce((a, r) => a + ((r.summary && r.summary[k]) || 0), 0);
-  const best = Math.max(0, ...shown.map((r) => (r.summary && r.summary.bestGuests) || 0)), likes = rest.reduce((a, r) => a + likesOf('resort', r.id), 0);
+  // best day: since the board's fresh start for resorts played since; the record from before gets a line of its own
+  const sums = shown.map((r) => r.summary || {}), since = sums.filter((m) => m.busy != null), best = Math.max(0, ...(since.length ? since : sums).map(busyOf));
+  const top = rest.map((r) => r.summary || {}).sort((a, b) => wasBusy(b) - wasBusy(a))[0], likes = rest.reduce((a, r) => a + likesOf('resort', r.id), 0);
+  const was = top && wasBusy(top) > best ? `<p class="cr-was">🏆 Record before ${FRESH_DAY}: <b>${wasBusy(top).toLocaleString('en-US')} guests</b> in a day at ${esc(top.name)}</p>` : '';
   const note = mine ? `<p class="help">This is your page as other players see it. Private resorts aren’t listed.${CR.bio ? '' : ' Add a few words about yourself under <button class="linkb" data-cr="profile">Your profile</button>.'}</p>` : '';
   const bio = CR.bio ? `<p class="cr-bio">${esc(CR.bio)}</p>${fBoss() && !mine ? '<button class="linkb" data-cr="clearBio">Take down this About me</button>' : ''}` : '';
   const mtns = CR.mtns.length ? `<h4>Mountains made (${CR.mtns.length})</h4><ul class="cr-mtns">${CR.mtns.map((m) => `<li><button type="button" class="cr-mtn" data-cr="mtn" data-v="${esc(m.id)}">${mbPicHtml(m.id)}<b>${esc(m.name)}</b><small>${fmtFt(Math.round((m.vertical || 0) / 10) * 10)} vertical · shared ${esc(dateLabelOf(Date.parse(m.created_at)))}</small></button></li>`).join('')}</ul>` : '';
   const S = SEASONS[SEASON_NOW];
   const season = now.length ? `<section class="cmp-sec"><h4><span class="sc-badge cmp">Season</span> ${esc(S.name)} · ${seasonPhase(S) === 'open' ? 'In progress' : seasonPhase(S) === 'voting' ? 'Closed' : 'Results'}</h4>
     <ul class="bcards">${now.map((r) => crCard(r, `<span class="cr-ph">${esc(crSeasonLine(r))}</span>`)).join('')}</ul></section>` : '';
-  const others = `<h4>${now.length || past.length ? 'Other resorts' : 'Resorts'} (${rest.length})</h4>${rest.length ? `<ul class="bcards">${rest.sort((a, b) => ((b.summary.bestGuests || 0) - (a.summary.bestGuests || 0))).map((r) => crCard(r)).join('')}</ul>` : '<p class="help">No public resorts yet.</p>'}`;
+  const others = `<h4>${now.length || past.length ? 'Other resorts' : 'Resorts'} (${rest.length})</h4>${rest.length ? `<ul class="bcards">${rest.sort((a, b) => busyOf(b.summary) - busyOf(a.summary)).map((r) => crCard(r)).join('')}</ul>` : '<p class="help">No public resorts yet.</p>'}`;
   const old = past.length ? `<h4>Past seasons</h4><ul class="bcards">${past.map((r) => crCard(r, `<span class="cr-ph">${esc(SEASONS[r.season].name)} · ${esc(crSeasonLine(r))}</span>`)).join('')}</ul>` : '';
   return `<dl class="cr-stats"><div><dt>Resorts</dt><dd>${shown.length}</dd></div><div><dt>Best day</dt><dd>${best.toLocaleString('en-US')}</dd></div><div><dt>Stars</dt><dd>★${sum('stars')}</dd></div><div><dt>Likes</dt><dd>❤${likes}</dd></div></dl>
-    ${bio}${note}${season}${others}${mtns}${old}${kotmRecordHtml(CR.id)}`;
+    ${was}${bio}${note}${season}${others}${mtns}${old}${kotmRecordHtml(CR.id)}`;
 }
 function crRender() {
   if ($('plBox').hidden) return;
@@ -37373,6 +37414,7 @@ async function crLoad() {
   if (p.error || ms.error) { CR.st = 'err'; crRender(); return; }
   if (!p.data || !p.data.name) { CR.st = 'private'; CR.rows = []; crRender(); return; }
   CR.name = p.data.name; CR.bio = p.data.bio || ''; CR.rows = (ms.data || []).filter((r) => r.summary && r.summary.name && (!r.season || crSeason(r)));
+  if (BOARD_DEMO) { const list = CR.rows.map((r) => Object.assign(r.summary, { id: r.id })); await demoBusy(list); if (tok !== CR.tok) return; }
   CR.mtns = sm.data || []; // (none if the table isn't there)
   CR.st = 'ok'; crRender();
   if (CR.mtns.length) mbPics(CR.mtns.map((m) => m.id));
@@ -37496,7 +37538,7 @@ function browseShelves() {
     // Past Resorts of the day, newest first (4.83: in place of Staff picks; a resort that has since gone private drops out)
     ['rotd', 'Resorts of the day', 'Earlier Resorts of the day, newest first.', others.filter((m) => CLOUD.rotdPast && CLOUD.rotdPast.has(m.id)).sort((a, b) => CLOUD.rotdPast.get(b.id).localeCompare(CLOUD.rotdPast.get(a.id))), (m) => `🌟 ${rotdDay(CLOUD.rotdPast.get(m.id))}`],
     ['recent', 'Recently active', 'Played in the last few hours and days.', [...others].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)), (m) => agoShort(m.updatedAt)],
-    ['rising', 'Rising stars', 'New resorts in their first season, busiest first.', others.filter((m) => (m.season || 1) <= 1 && (m.updatedAt || 0) > week && (m.bestGuests || 0) > 0).sort((a, b) => (b.bestGuests || 0) - (a.bestGuests || 0)), null],
+    ['rising', 'Rising stars', 'New resorts in their first season, busiest first.', others.filter((m) => (m.season || 1) <= 1 && (m.updatedAt || 0) > week && busyOf(m) > 0).sort((a, b) => busyOf(b) - busyOf(a)), null],
     ['liked', 'Most liked', 'The resorts players love most.', others.filter((m) => m.likes > 0).sort((a, b) => b.likes - a.likes), null],
     ['big', 'Biggest resorts', 'The most trails, lifts and buildings.', [...others].sort((a, b) => sizeOf(b) - sizeOf(a)), null],
   ].filter(([, , , list]) => list.length);
@@ -39240,6 +39282,13 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '4.96.0', date: 'Dec 28, 2026', title: 'A fresh Busiest day board',
+    sum: 'The Busiest day leaderboard has started again, because its old records could no longer be beaten. Your old record is still on your page.', items: [
+    'The Busiest day board starts fresh. Its top records came from night crowds bigger than the whole day’s, which ended earlier today, so nobody could reach them any more.',
+    'You don’t start from zero: your resort begins with its best day of the last 14 it was open, with the night crowd no bigger than it can be now. Resorts that never had night skiing keep their record.',
+    'Your record from before is still there: on your resort’s card on the title screen, and on your player page for others to see.',
+    'Resorts join the new board the next time they’re played. The other boards haven’t changed. Thanks to Zac on the forum.',
+  ] },
   { v: '4.95.0', date: 'Dec 28, 2026', title: 'Bigger days',
     sum: 'If your resort is often full, it can now welcome up to 8,000 guests a day. Pick 8,000 under Daily guest limit in Operations.', items: [
     'A full resort can grow again: pick 8,000 under Daily guest limit in Operations, and up to 8,000 guests can come in a day instead of 6,500. Each winter plan has its own setting, so you can use it for weekends only. Night skiers still come on top.',
@@ -41709,7 +41758,7 @@ function renderRotd() {
   const hit = `<button type="button" class="rd-hit" aria-label="${esc(ROTD.mine ? `Your resort ${m.name} is today’s Resort of the day` : `Resort of the day: visit ${m.name}`)}"></button>`;
   const html = `${hit}${rpicHtml(m.id, m.mt)}<span class="rd-txt"><small>Resort of the day</small><b>${esc(m.name)}</b><em>${[esc(M ? M.name : 'Custom mountain'), who].filter(Boolean).join(' · ')}</em>`
     + (ROTD.mine ? `<span>Every player sees it here today. ${money(ROTD_BONUS)} for you when you next play it.</span></span><span class="rd-go">🌟</span>`
-      : `<span>${plural(m.lifts || 0, 'lift')} · ${plural(m.trails || 0, 'trail')}${m.bestGuests ? ` · ${(m.bestGuests).toLocaleString('en-US')} guests on its best day` : ''}</span></span><span class="rd-go">Visit <i aria-hidden="true">›</i></span>`);
+      : `<span>${plural(m.lifts || 0, 'lift')} · ${plural(m.trails || 0, 'trail')}${busyOf(m) ? ` · ${busyOf(m).toLocaleString('en-US')} guests on its best day` : ''}</span></span><span class="rd-go">Visit <i aria-hidden="true">›</i></span>`);
   if (b.innerHTML !== html) b.innerHTML = html;
   rpicWatch(b);
 }
@@ -41768,7 +41817,7 @@ function communityCard() {
     : others ? `How <b>${others}</b> other ${others === 1 ? 'resort compares' : 'resorts compare'}` : 'Busiest days, best seasons and more';
   const rank = ranked ? `<div class="cc-rank" aria-label="You’re number ${i + 1} of ${st.n}"><b>#${i + 1}</b><span>of ${st.n}</span></div>` : '';
   const soc = so && (so.likes || so.visits) ? `<span class="soc">❤ ${so.likes} · ${so.visits} ${so.visits === 1 ? 'visit' : 'visits'}</span>` : '';
-  const row = (m, k) => `<li class="${m.me ? 'me' : ''}"><span class="md ${k < 3 ? 'm' + (k + 1) : 'mx'}">${k + 1}</span><b>${esc(m.name)}${m.me ? '<small>You</small>' : ''}</b><span>${(m.bestGuests || 0).toLocaleString('en-US')}</span></li>`;
+  const row = (m, k) => `<li class="${m.me ? 'me' : ''}"><span class="md ${k < 3 ? 'm' + (k + 1) : 'mx'}">${k + 1}</span><b>${esc(m.name)}${m.me ? '<small>You</small>' : ''}</b><span>${busyOf(m).toLocaleString('en-US')}</span></li>`;
   const you = i >= 3 && st.me ? `<li class="gap" aria-hidden="true">⋯</li>${row(st.me, i)}` : '';
   const peek = st.top.length > 1 ? `<ol class="cc-top">${st.top.map(row).join('')}${you}</ol>` : '';
   const head = `<div class="cc-head"><i class="cc-ic">${CUP_ICON}</i><div class="cc-text"><div class="eyebrow">Leaderboards</div><p>${line}</p>${soc}</div>${rank}`;
@@ -42514,7 +42563,7 @@ function slotCard(r, active) {
   const facts = [
     sum.cash != null && `<div><dt>Cash</dt><dd>${cashWord(sum.cash)}</dd></div>`,
     sum.lifts != null && `<div><dt>Lifts · trails</dt><dd>${sum.lifts} · ${sum.trails}</dd></div>`,
-    sum.bestGuests > 0 && `<div><dt>Best day</dt><dd>${(sum.bestGuests || 0).toLocaleString('en-US')} guests</dd></div>`,
+    sum.bestGuests > 0 && `<div><dt>Best day</dt><dd>${busyOf(sum).toLocaleString('en-US')} guests${sum.was > sum.busy ? `<small>${sum.was.toLocaleString('en-US')} before ${FRESH_DAY}</small>` : ''}</dd></div>`,
     sum.bestSeasonProfit != null && `<div><dt>Best season</dt><dd>${signedMoney(sum.bestSeasonProfit)}</dd></div>`,
   ].filter(Boolean).slice(0, 4).join('');
   const level = r.name !== M.name ? `${M.level} · ${M.name}` : `${M.level} mountain`;
@@ -43393,6 +43442,7 @@ function start(hot) {
   if (PICK_DEMO) pickDemo();
   if (CALL_DEMO !== null) lastCallDemo();
   if (VOTE_DEMO !== null) voteDemo();
+  if (BOARD_DEMO) boardDemo();
   if (SNOW_DEMO) {
     $('title').hidden = true; $('hud').hidden = false; state.started = true;
     state.resortName = 'Snowmaking preview'; state.welcomed = true;

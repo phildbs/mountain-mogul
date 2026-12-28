@@ -7,7 +7,7 @@ export default async function ({ browser, url }) {
   const h = 3600e3, now = Date.now();
   const rows = [['Old Giant', 3, 900, 9, 20, 200, 'maple'], ['Fresh Pow', 1, 300, 2, 3, 2, 'raven'], ['New Kid', 1, 120, 1, 1, 30, 'twin'], ['Quiet Hill', 2, 50, 1, 2, 24 * 20, 'lonepine'], ['Elk Pines', 4, 2400, 14, 31, 5, 'ridgeback']]
     .map(([name, season, g, lifts, trails, ago, mt], i) => ({ id: 'b' + i, owner: 'o' + i, public: true, updated_at: new Date(now - ago * h).toISOString(),
-      summary: { name, season, bestGuests: g, lifts, trails, buildings: 2, mt, guest: i === 1, creator: i === 0 ? 'Ana' : i === 4 ? 'Snowy' : '' } }));
+      summary: { name, season, bestGuests: g, busy: g, lifts, trails, buildings: 2, mt, guest: i === 1, creator: i === 0 ? 'Ana' : i === 4 ? 'Snowy' : '' } }));
   for (const [W, H, tag] of [[1280, 860, 'desk'], [390, 844, 'phone']]) {
     const g = await openGame(browser, url, { width: W, height: H, hasTouch: W < 500 });
     // each resort gets a real photo (the built-in mountains' pictures, as resort photos are)
