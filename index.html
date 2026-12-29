@@ -5120,10 +5120,14 @@ function readSlots() {
   } catch (e) { /* storage unavailable: play without saving */ }
   if (slots.active && !activeSlot()) slots.active = null;
 }
-// Mountains this account has: on this device or saved online.
+// Whose mountains these are. Until the sign-in finishes, a moment after loading, it's whoever was signed in here last: none
+// of an account's own mountains counted before that, so a sixth could be started, which then never saved online (Dec 28).
+const ME_KEY = 'mm.me';
+const myUid = () => { if (CLOUD.uid) return CLOUD.uid; try { return localStorage.getItem(ME_KEY); } catch (e) { return null; } };
+// Mountains this account has: on this device or saved online (BOOT.ids: the online ones, brought by mapRoom's page).
 function ownIds() {
-  const ids = new Set(slots.list.filter((s) => !s.owner || s.owner === CLOUD.uid).map((s) => s.id));
-  for (const m of CLOUD.own || []) ids.add(m.id);
+  const me = myUid(), ids = new Set(slots.list.filter((s) => !s.owner || s.owner === me).map((s) => s.id));
+  for (const id of CLOUD.own ? CLOUD.own.map((m) => m.id) : BOOT.ids || []) ids.add(id);
   return ids;
 }
 // Season resorts have a slot of their own, beside the five.
@@ -37250,13 +37254,28 @@ async function rateBox(S) {
 // Play: a new resort of your own on the mountain, as a sandbox (unlimited money, no goals) if `sandbox`.
 const SANDBOX_TICK = '<label class="ed-check sb-check"><input type="checkbox" data-sandbox> Sandbox: unlimited money, no goals</label>';
 const sandboxTicked = (root) => !!(root && root.querySelector('[data-sandbox]:checked'));
-function sharedPlay(doc, sandbox) {
-  if (usedSlots() >= MAX_MOUNTAINS) { toast(`You can keep ${MAX_MOUNTAINS} mountains. Delete one on the title screen to start another.`, true); return; }
+async function sharedPlay(doc, sandbox) {
+  const ids = await mapRoom(); if (!ids) return;
   const mt = keepMapDoc(mapDocOf(doc));
   if (!mt) { toast(STORAGE_FULL_MSG, true); return; }
   setSandboxNext(!!sandbox);
-  try { sessionStorage.setItem(BOOT_KEY, JSON.stringify({ then: 'newMap', mt })); } catch (e) { /* ignore */ }
+  try { sessionStorage.setItem(BOOT_KEY, JSON.stringify({ then: 'newMap', mt, ids })); } catch (e) { /* ignore */ }
   location.href = location.pathname;
+}
+// Room for one more mountain? The ids of the ones online if so, for the page that starts it; null, and says so, if not.
+// The mountain editor and Look around keep no list of mountains (NO_SAVE), so there it's read from this device and online.
+async function mapRoom() {
+  let ids = (CLOUD.own || []).filter((m) => !m.cmp).map((m) => m.id), used = usedSlots();
+  if (NO_SAVE) {
+    const me = myUid(), q = CLOUD.ready && CLOUD.uid && CLOUD.sb.from('mountains').select('id, season').eq('owner', CLOUD.uid).then((r) => r.data, () => null);
+    const online = (q && await Promise.race([q, new Promise((res) => setTimeout(res, 5000))])) || []; // offline: only this device's
+    ids = online.filter((m) => !m.season).map((m) => m.id);
+    const here = ((readJSON(SLOTS_KEY) || {}).list || []).filter((s) => !s.season && (!s.owner || s.owner === me));
+    used = new Set([...ids, ...here.map((s) => s.id)]).size;
+  }
+  if (used < MAX_MOUNTAINS) return ids;
+  toast(`You can keep ${MAX_MOUNTAINS} mountains. Delete one on the title screen to start another.`, true);
+  return null;
 }
 // Copy to edit: a new draft in your own editor.
 function sharedCopy(doc) {
@@ -37556,6 +37575,7 @@ function setSession(session) {
   const u = session && session.user;
   const changed = (u ? u.id : null) !== CLOUD.uid;
   CLOUD.uid = u ? u.id : null;
+  try { if (u) localStorage.setItem(ME_KEY, u.id); else localStorage.removeItem(ME_KEY); } catch (e) { /* storage blocked */ }
   const ids = (u && u.identities) || [];
   CLOUD.email = (u && u.email) || ids.map((i) => i.identity_data && i.identity_data.email).find(Boolean) || '';
   if (changed) { refState = { available: false, friends: [], claimed: 0, qualified: 0 }; refPhoto = ''; $('referralBox').hidden = true; }
@@ -39705,14 +39725,15 @@ function edCheck() {
   if (wet >= 0) { const k = ED.ponds[wet][0]; out.push({ ok: false, html: `${POND_NAMES[wet]} runs into the road or a stream${show({ x: keyX(k), z: keyZ(k) })}`, msg: `${POND_NAMES[wet]} runs into the road, a stream or past the property line. Clear ponds and paint it again away from them.` }); }
   return out;
 }
-function edPlay() {
+async function edPlay() {
   const bad = edCheck().find((c) => !c.ok);
   if (bad) { toast(bad.msg, true); return; }
   if (!edSave()) return;
+  const ids = await mapRoom(); if (!ids) return;
   const id = keepMapDoc(edDoc());
   if (!id) { toast('This browser’s storage is full, so this mountain can’t be played yet. Delete a mountain you no longer want.', true); return; }
   setSandboxNext(sandboxTicked($('edPanel')));
-  try { sessionStorage.setItem(BOOT_KEY, JSON.stringify({ then: 'newMap', mt: id })); } catch (e) { /* ignore */ }
+  try { sessionStorage.setItem(BOOT_KEY, JSON.stringify({ then: 'newMap', mt: id, ids })); } catch (e) { /* ignore */ }
   location.href = location.pathname;
 }
 // The numbers: how tall it is, and how its ground (inside the property line) splits by steepness.
@@ -40273,6 +40294,9 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.0.3', date: 'Dec 29, 2026', title: 'Five mountains means five', small: true, items: [
+    'Fixed: with all five of your mountains in use, you could still start a sixth by pressing Play in the mountain editor or while looking around a shared mountain, or by being quick on the title screen. It then only saved in your browser, not online. The game now asks you to delete one first.',
+    'If you already have a sixth mountain, it’s still in your browser. Delete one you no longer play, then open the sixth again and it saves online.'] },
   { v: '5.0.2', date: 'Dec 28, 2026', title: 'Mid-station switch fix', small: true, items: [
     'Fixed: a hidden error each time you turned on Mid-station for a lift with both stations already placed. Mid-stations work the same as before.'] },
   { v: '5.0.1', date: 'Dec 28, 2026', title: 'Access road fixes', small: true, items: [
