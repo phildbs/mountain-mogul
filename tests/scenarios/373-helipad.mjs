@@ -1,4 +1,4 @@
-// The helipad (5.1): a VIP flies in with three wishes, spends a real day on the mountain, pays for the wishes granted and
+// The helipad (5.2): a VIP flies in with three wishes, spends a real day on the mountain, pays for the wishes granted and
 // flies home; and with a clinic open, the badly hurt are flown out.
 import { openGame, SETUPS, eq, assert } from '../harness.mjs';
 const calm = `Object.assign(todayWx(), { type: 'sunny', wind: 8, windPm: 8, snow: 0, hi: 25, lo: 10 }); refreshSnowState(todayWx())`;
