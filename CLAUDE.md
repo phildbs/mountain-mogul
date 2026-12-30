@@ -36,6 +36,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   next VIP or any helicopter, follow the VIP, book a private lift, fly an injured guest out, jump to dusk, see the ice rink and place another; it never saves.
   For January Thaw's challenges, `?thawDemo=1` opens a starter resort on Goliath late in the first winter, the morning a lift's part breaks,
   with buttons to see that again, fly the part in, see the thaw forecast and play to the next morning; it never saves.
+  January Thaw itself, before it opens: `?seasonTry=january-thaw` (on Goliath), or add `&seasonMt=horseshoe` for Horseshoe Basin, the other
+  mountain in the season's map vote; its resort saves on that device only.
   For two-way lifts, `?twoDemo=1` opens a starter resort at 9:30 with a level two-way express quad along the base to a second lift, and
   buttons to follow a rider each way and place another; it never saves.
 - **Only merge to `main` when Phil says "Publish".** Then `git merge --ff-only <branch>` and push. Approval

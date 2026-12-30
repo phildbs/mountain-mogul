@@ -46,6 +46,17 @@ The challenges (Phil's ideas, Dec 29; built Dec 30). Same dates for everyone, fr
   rushing by road $95k. The Year 2 thaw, with guns: riding it out $804k, tickets $768k, stockpiling $741k (since made about $28k
   cheaper); without guns: $689k, $775k and $1,054k.
 
+Two mountains and a vote (Phil, Dec 30). Players vote on the map in the week before: Goliath, or **Horseshoe Basin** (built Dec 30),
+and the other one is Season 2's. Same winters, dates and challenges on either.
+- Horseshoe Basin: Large, 1,790 feet, a rim of lower peaks round a valley with a lake. A green runs round the whole west rim: 862
+  feet of it on the starting land, 1,404 from the summit (land to buy). Blues and blacks drop inside; the Anvil, the highest peak, is
+  a double black. A road to the lake's west shore has a site for a second lot.
+- Its scenery is its own (`buildScenery`): falls that freeze, thin in a thaw and run in summer, crags only on ground too steep to
+  build or ski on, and a wooded island. The lake is the snowmaking water, one pump to start, and can't be filled in.
+- Dates (Eastern): Phil has approved it by Sun Jan 3; voting Mon Jan 4 to Thu Jan 7, 6 PM; the season opens Fri Jan 8, 6 PM on the
+  winner. Not ready in time: no vote, Goliath, and Horseshoe Basin waits for Season 2.
+- Still to build: the vote (a card on the title with both pictures, guests too, one vote an account; one additive table).
+
 First Tracks feedback (forum, Dec 30): too short, a month asked for, not finished Year 2 (thread 74); guests should count in the points
 (73; Phil: "should be incorporated somehow"); losing money every day at the start (30). Numbers that day: 193 entries, 104 still
 at opening day or before, 31 finished Year 1, 13 Year 2, 5 all three; of the 122 who joined in the first five days, 4 finished.
