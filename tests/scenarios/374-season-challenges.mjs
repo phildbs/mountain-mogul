@@ -12,13 +12,13 @@ export default async function ({ browser, url }) {
   const [p, g] = await Promise.all([openGame(browser, url), openGame(browser, url, { query: '?seasonTry=january-thaw', mountain: 'goliath' })]);
   await g.ev(`joinSeason(SEASON_NOW)`).catch(() => {}); await g.reloaded();
   await g.ev(`(() => { for (const m of document.querySelectorAll('.modal-bg')) m.hidden = true; buildStarter(); state.cash = 2e7; })()`);
-  // The dates: one broken part in the second winter, before Christmas, and four days' notice of every thaw
-  eq(await g.ev(`SEASONS['january-thaw'].winters.map((W) => [W.part || 0, W.thaw.from - THAW_NOTE])`), [[0, 40], [18, 35], [0, 37]], 'the dates');
-  // Nothing on other days, in the first winter, or outside the season
-  await g.ev(at(1, 18)); eq(await g.ev('[partNow(), !!chNow().thaw]'), [null, false], 'the first winter has no broken part');
-  await g.ev(at(2, 17)); eq(await g.ev('partNow()'), null, 'not the day before');
+  // The dates: one broken part late in the first winter, just before Presidents' Day weekend, and four days' notice of every thaw
+  eq(await g.ev(`SEASONS['january-thaw'].winters.map((W) => [W.part || 0, W.thaw.from - THAW_NOTE])`), [[71, 40], [0, 35], [0, 37]], 'the dates');
+  // Nothing on other days, in another winter, or outside the season
+  await g.ev(at(2, 71)); eq(await g.ev('[partNow(), !!chNow().thaw]'), [null, false], 'the second winter has no broken part');
+  await g.ev(at(1, 70)); eq(await g.ev('partNow()'), null, 'not the day before');
   // The part: the only lift, slow until something is chosen
-  await g.ev(at(2, 18)); await ask(g);
+  await g.ev(at(1, 71)); await ask(g);
   const say = await g.ev(`$('crBody').innerText`);
   assert(/Run it slowly/i.test(say) && /Stop it and wait/i.test(say) && /Rush the part/i.test(say) && /only lift from the base/.test(say) && /With a helipad/.test(say), `the three choices (${say})`);
   await g.click('#chLater');
@@ -36,28 +36,28 @@ export default async function ({ browser, url }) {
   // It's mended when the part comes, and the bill is in the next report
   const bill = await g.ev('partBill(partNow())'), id = await g.ev('state.sch.part.id');
   assert(bill >= 15000 && bill === await g.ev('partShare(partNow(), PART.fix) + partShare(partNow(), PART.wear)'), `fitting, and one day’s wear (${bill})`);
-  await g.ev(`(() => { while (state.day < 25) nextDay(); })()`); eq(await g.ev('!!partNow()'), true, 'still waiting on the seventh day');
+  await g.ev(`(() => { while (state.day < 78) nextDay(); })()`); eq(await g.ev('!!partNow()'), true, 'still waiting on the seventh day');
   await g.ev('nextDay()'); eq(await g.ev(`[partNow(), state.chAcc, liftPlanMode(liftById(${id}))]`), [null, bill, 'full'], 'mended on the eighth');
   await g.ev(`${calm}; openDay()`); await g.ev(SETUPS.finishDay);
   eq(await g.ev('[state.lastReport.exp.repair, state.chAcc]'), [bill, 0], 'the bill is in the report');
   assert(await g.ev(`$('report').textContent.includes('Lift repairs and thaw work')`), 'on its own line');
   // Stopped: nobody rides, and no wear
-  await g.ev(at(2, 18)); await ask(g); await g.click('#crisis [data-ch=stop]');
+  await g.ev(at(1, 71)); await ask(g); await g.click('#crisis [data-ch=stop]');
   eq(await g.ev(`[liftPlanMode(${L}), state.sch.part.run]`), ['off', 'stop'], 'stopped');
   await g.ev(`startOps(state.day); partWear(); endOps()`); eq(await g.ev('state.sch.part.wear'), 0, 'no wear while it stands');
   // Rushed by road: three days
-  await g.ev(at(2, 18)); await ask(g); const c0 = await g.ev('state.cash'); await g.click('#crisis [data-ch=rush]');
+  await g.ev(at(1, 71)); await ask(g); const c0 = await g.ev('state.cash'); await g.click('#crisis [data-ch=rush]');
   eq(await g.ev(`[state.sch.part.due - state.day, ${c0} - state.cash === partShare(state.sch.part, PART.rushCost), state.chAcc === ${c0} - state.cash]`), [3, true, true], 'paid now, in three days');
-  await g.ev(`(() => { while (state.day < 21) nextDay(); })()`); eq(await g.ev('partNow()'), null, 'and mended');
+  await g.ev(`(() => { while (state.day < 74) nextDay(); })()`); eq(await g.ev('partNow()'), null, 'and mended');
   // Rushed with a helipad: a helicopter brings it, and it's fitted that night
   assert(await g.ev(put('helipad')) != null, 'helipad placed');
-  await g.ev(at(2, 18)); await ask(g); assert(/Flown straight in/.test(await g.ev(`$('crBody').innerText`)), 'the pad is offered'); await g.click('#crisis [data-ch=rush]');
+  await g.ev(at(1, 71)); await ask(g); assert(/Flown straight in/.test(await g.ev(`$('crBody').innerText`)), 'the pad is offered'); await g.click('#crisis [data-ch=rush]');
   await g.ev(`state.vip = { next: 999, met: {}, now: null }; ${calm}; openDay(); (() => { let n = 0; while (state.phase === 'open' && !heliFl().some((f) => f.job === 'part') && n++ < 9000) simStep(1.5); drawHelis(0.02); })()`);
   eq(await g.ev(`[heliFl()[0].m, heliDraw.get(heliFl()[0].id).userData.crate.visible]`), ['bison', true], 'on its way, with a crate under it');
   await g.ev(`(() => { let n = 0; while (state.phase === 'open' && !partNow().flew && n++ < 9000) simStep(1.5); })()`); eq(await g.ev('partNow().flew'), 1, 'landed');
-  await g.ev(SETUPS.finishDay); await g.ev('nextDay()'); eq(await g.ev('[partNow(), state.day]'), [null, 19], 'fitted overnight');
+  await g.ev(SETUPS.finishDay); await g.ev('nextDay()'); eq(await g.ev('[partNow(), state.day]'), [null, 72], 'fitted overnight');
   // Sold: nothing left to mend
-  await g.ev(at(2, 18)); await ask(g); eq(await g.ev(`(() => { const L = ${L}, t = L.type; L.type = 'triple'; const a = partNow(); L.type = t; return a; })()`), null, 'an upgrade brings a new drive');
+  await g.ev(at(1, 71)); await ask(g); eq(await g.ev(`(() => { const L = ${L}, t = L.type; L.type = 'triple'; const a = partNow(); L.type = t; return a; })()`), null, 'an upgrade brings a new drive');
   // The thaw: four days' notice, how many trails are at risk, and three choices
   await g.ev(at(2, 35, 16)); await ask(g); const f = await g.ev(`$('crBody').innerText`);
   assert(/10 warm days/.test(f) && /too thin to ski/.test(f) && /Stockpile snow/.test(f) && /Sell thaw tickets/.test(f) && /Ride it out/.test(f), `the forecast (${f})`);
@@ -72,7 +72,7 @@ export default async function ({ browser, url }) {
   eq(await p.ev(`(() => { chMorning(); const a = [state.sch, saveData().clock.sch === undefined]; state.cmp = { id: 'first-tracks', run: 1 }; state.season = 2; state.day = 18; chMorning(); return [...a, state.sch, thawKeep(), thawDeal(40)]; })()`), [null, true, null, 1, false], 'nothing outside this season');
   // The preview opens on the morning it breaks, and never saves
   const d = await openGame(browser, url, { query: '?thawDemo=1' }); await ask(d);
-  eq(await d.ev(`[NO_SAVE, MOUNTAIN.id, state.day, !!partNow()]`), [true, 'goliath', 18, true], 'the preview');
+  eq(await d.ev(`[NO_SAVE, MOUNTAIN.id, state.day, !!partNow()]`), [true, 'goliath', 71, true], 'the preview');
   await d.ev(`document.querySelector('#thawDemo [data-d=thaw]').click()`); await ask(d); assert(/A thaw is coming/i.test(await d.ev(`$('crBody').innerText`)), 'and the forecast');
   for (const x of [p, g, d]) eq(x.errors, [], 'no errors');
   return `bill ${bill}, piles ${cost}, melt ${left.map((x) => (50 - x).toFixed(2)).join(' / ')}`;

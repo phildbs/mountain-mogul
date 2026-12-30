@@ -17,7 +17,8 @@ Built on `claude/clever-shannon-jy58eh` (not published):
 Phil, Dec 30: **30 days to play, still three winters** (players said First Tracks' 15 days were too short). This replaces his Dec 28
 wish to fit it all within January with Season 2 on Feb 1. Opens Fri Jan 8 6 PM Eastern; saves count until Sun Feb 7 6 PM Eastern.
 Set by Claude, for Phil to confirm: voting until Fri Feb 12 6 PM Eastern (so Thursday and Friday, when far more people play than at
-weekends, are voting days), then results. Season 2's start needs a new date, after Feb 12.
+weekends, are voting days), then results. **Season 2 starts Monday, February 15** (Phil, Dec 30), so its mountain and theme are
+needed by the end of January.
 
 Still to do before it opens:
 1. Phone speed on Goliath (Phil). Balance was played by scripted players on Dec 28 (simple ones: First Tracks' real first winters
@@ -34,7 +35,8 @@ Still to do before it opens:
 4. CHANGES, guide.html, and the Jan 1 First Tracks results with a word about this one.
 
 The challenges (Phil's ideas, Dec 29; built Dec 30). Same dates for everyone, from `winters` in `SEASONS`; `state.sch` is saved.
-- **A broken part**, Year 2, Dec 19 (day 18): the busiest chairlift's bearing cracks, and the factory is across the world. Run it
+- **A broken part**, Year 1, Wed Feb 10 (day 71), moved from Year 2 on Dec 30 as only 13 of First Tracks' 193 entries finished a
+  second winter. By ship it arrives after Presidents' Day weekend, by road that Saturday, by air at once: the busiest chairlift's bearing cracks, and the factory is across the world. Run it
   slowly for eight days (wear adds to the bill), stop it, or rush the part: three days by road for anyone, or flown in by
   helicopter and fitted that night with a helipad. Rushing isn't for heliports only: a pad costs $380k, and few would have one.
 - **A thaw forecast**, four days before every January thaw, with how many trails are at risk: stockpile snow (melts a third
