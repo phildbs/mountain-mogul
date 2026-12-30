@@ -1,7 +1,10 @@
 # Hiking, cross-country skiing and snowshoeing: brainstorm (Dec 30, 2026)
 
-Nothing is built yet. Written by Claude after reading the forum, the Feedback box, the old roadmap votes and the bike trail, tubing,
+No rules are built yet; `paths-preview.html` shows how it could look. Written by Claude after reading the forum, the Feedback box, the old roadmap votes and the bike trail, tubing,
 summer and grooming code. Numbers marked *first guess* get tuned in a test resort before release.
+
+**Phil's answers (Dec 30):** yes to all five recommendations at the end: one path for both seasons, all of release 1 together, the track
+groomer comes with the Nordic center, hiking is free, and biathlon waits for release 2. The tubing fix (thread 78) went out in 5.7.0.
 
 ## The short version
 1. **One new thing to draw, a path, gives four activities.** A wide path is cross-country skiing in winter and an easy walk in
@@ -16,7 +19,7 @@ summer and grooming code. Numbers marked *first guess* get tuned in a test resor
 | Request | Where | Votes | Fits |
 |---|---|---|---|
 | Hiking trails, snowshoe trails, alpine touring | Thread 62 (marked Planned) | 4 | Release 1, touring in 3 |
-| Cross-country centre, track groomer, shooting range, biathlon race | Thread 72 | 4 | Releases 1 and 2 |
+| Cross-country center, track groomer, shooting range, biathlon race | Thread 72 | 4 | Releases 1 and 2 |
 | Cross-country trails both ways, as a loop, with snowmaking, nets and fences | Thread 70 | 2 | Release 1, snowmaking maybe later |
 | Junior racing and freestyle teams | Thread 65 (Planned) | 2 | Release 2 |
 | Sauna with a pool and an outdoor area | Thread 76 | 3 | Release 2, or on its own any time |
@@ -77,13 +80,13 @@ I tested the ground on the four starting mountains: how much of the property can
 - A narrow path with a stretch over 20% is simply a summer hike, and the card says so.
 - Paths start at a **trailhead**: base ground, or the top of a lift. From a lift top, hikers ride up and walk down.
 
-### The Nordic centre (new building)
+### The Nordic center (new building)
 - Sells trail passes, rents cross-country skis and snowshoes, and has a small stove-side café. All four themes.
 - It comes with **its own small track groomer**, paid for in its daily cost, so it never takes groomers from the ski trails. You
   see it out laying tracks before opening.
 - Real passes: [$20 at Jay Peak](https://jaypeakresort.com/node/17), [$45 at Woodstock](https://www.woodstockinn.com/do/things-to-do/cross-country-skiing),
   [$17 at Smugglers' Notch](https://smuggs.com/pages/winter/skiride/nordic-center.php). *First guess* here: $25, editable.
-- Without one, snowshoers and hikers can still use narrow paths for free. Cross-country needs the centre.
+- Without one, snowshoers and hikers can still use narrow paths for free. Cross-country needs the center.
 
 ### Things to put along a path
 - **Viewpoint** (deck and bench), **trail shelter** (a small hut with a fire) and today's picnic tables. Each makes a path more popular.
@@ -135,6 +138,6 @@ I tested the ground on the four starting mountains: how much of the property can
 1. **One path for both seasons** (recommended), or separate hiking, cross-country and snowshoe trails? Separate is closer to how players
    asked, but means drawing nearly the same line three times.
 2. **All of release 1 at once** (recommended), or cross-country and snowshoeing first with hiking a release later?
-3. **The track groomer comes with the Nordic centre** (recommended), or is bought and housed separately, as thread 72 asks?
+3. **The track groomer comes with the Nordic center** (recommended), or is bought and housed separately, as thread 72 asks?
 4. **Hiking free** (recommended), or a trail fee you can set?
 5. **Biathlon second** (recommended), or hold release 1 until it's in?

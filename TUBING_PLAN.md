@@ -23,6 +23,9 @@ of lanes that fit. In the game, `?tubeDemo=1` opens a starter resort with a busy
   release no longer has to wait for January 1.
 - **How many lanes fit** is worked out strip by strip from the real ground (`evalTubing`). A built hill keeps the digging limits its preview
   showed (`tub.wall`), because shaping it evens out the ground beside it.
+- **5.7 (Dec 30, forum thread 78):** 230 ft is the shortest and 40 ft the most earth (`TUBE_LEN`, `TUBE_DIG`); ground under 8% is built up into a mound
+  (`mound`); what stands beside a hill keeps its ground (`tubeBeside`), and a bank over `TUBE_BANK` right against it is refused. `findTubeFits`
+  looks for places that fit, a slice each frame, and shows up to 16 in green. The rules further down are the original plan.
 - **Costs:** a building's $600 crew is part of the "cost a day" below, so its own upkeep is $15 plus $150 a lane.
 - **Tubers** (`tuberDemand`): 72 on a fine Saturday for two lanes, about 1.7 times as many for twice the lanes, 40% of that midweek. In a
   14-day test at a starter resort with plenty of parking, a 4-lane hill made about $1,300 a day and an 8-lane one about $2,200. With the lot already
