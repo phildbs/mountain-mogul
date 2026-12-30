@@ -38,9 +38,9 @@ export default async function ({ browser, url }) {
   t = await g.ev(`$('crisis').textContent`); assert(!/Your prize/.test(t) && /The prize:/.test(t), 'the popup says what the prize was, not that it’s theirs');
   // badges on player pages: a place and a People's Choice place, and none without a place in either
   await g.ev(`$('crisis').hidden=true`); await db(`(d)=>{for(const k of ['u2','u7','u8'])(d.profiles=d.profiles||{})[k]={name:'Player '+k,public:true};}`);
-  const badges = async (id) => { await g.ev(`openCreator('${id}')`); await until(`CR.st==='ok' && !!SZN_REC['${id}']`); await g.wait(100); const r = await g.ev(`[...$('plBody').querySelectorAll('.cr-szn li')].map((l)=>l.className+' '+l.textContent.replace(/\\s+/g,' ').trim())`); await g.ev(`closeCreator()`); return r; };
-  eq(await badges('u2'), ['p1 Season beta: First Tracks1st place of 5 · 800 points'], 'first place');
-  eq(await badges('u7'), ['pn Season beta: First Tracks4th place of 5 · 300 points', 'p1 People’s Choice1st place · First Tracks · 1 vote'], 'fourth on points, first photo');
+  const badges = async (id) => { await g.ev(`openCreator('${id}')`); await until(`CR.st==='ok' && !!SZN_REC['${id}']`); await g.wait(100); const r = await g.ev(`[...$('plBody').querySelectorAll('.pf-badges li')].map((l)=>[l.querySelector('svg').getAttribute('class'),l.querySelector('span').textContent.replace(/\\s+/g,' ').trim()].join(' '))`); await g.ev(`closeCreator()`); return r; };
+  eq(await badges('u2'), ['pf-medal m1 Season beta: First Tracks1st place of 5 · 800 points'], 'first place');
+  eq(await badges('u7'), ['pf-medal m1 People’s Choice1st place · First Tracks · 1 vote', 'pf-medal Season beta: First Tracks4th place of 5 · 300 points'], 'first photo, then fourth on points: the best leads');
   await db(`(d)=>{d.rows=d.rows.filter((r)=>!(r.owner==='u7'&&r.season));}`); eq((await badges('u7')).length, 2, 'kept when the resort is deleted');
   // before the database has it: five, and nothing breaks
   await db(`(d)=>{d.noPrize=true;delete d.prizes;}`); await as('u2'); await g.page.reload(); await g.reloaded(); await until(`CLOUD.ready && Array.isArray(CLOUD.own)`); await g.wait(300);

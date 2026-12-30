@@ -20,7 +20,7 @@ export default async function ({ browser, url }) {
   await g.ev(`(() => { startGame(); select(null); saveNow(); CLOUD.lastUp = 0; return cloudSave(false); })()`); await g.wait(800);
   await g.ev(`openCommunity('profile')`); await g.wait(200);
   await g.ev(`(() => { $('cmCreator').value = '  Sam   T '; $('cmMeForm').requestSubmit(); })()`); await g.wait(600);
-  eq(await g.ev(`CLOUD.profile`), { name: 'Sam T', public: true }, 'saving the profile');
+  eq(await g.ev(`CLOUD.profile`), { name: 'Sam T', public: true, bio: '', banner: 'photo', patch: 'initial' }, 'saving the profile');
   const rows = () => g.ev(`JSON.parse(localStorage.getItem('FAKE_DB')).rows.filter((r) => r.owner === 'sam').map((r) => r.summary.creator)`);
   assert((await rows()).length >= 1 && (await rows()).every((c) => c === 'Sam T'), 'the name is on every one of their resorts');
   // About me: saved with the profile; the word filter can refuse it
