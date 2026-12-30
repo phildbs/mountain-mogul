@@ -14,10 +14,10 @@ Built on `claude/clever-shannon-jy58eh` (not published):
   harsh one with the wind and the ice.
 - Try it: `?seasonTry=january-thaw` (saved on that device only). `SEASON_NOW` is still `first-tracks`. Scenario 362.
 
-Phil, Dec 28: the season, its finish and its voting all fit within January, and **Season 2 starts February 1**.
-Set by Claude to fit that, for Phil to confirm: opens Fri Jan 8 6 PM Eastern; saves count until Wed Jan 27 7 PM Eastern (19
-days; First Tracks had 15); voting until Sat Jan 30 7 PM Eastern (so Thursday and Friday, when far more people play than at
-weekends, are voting days); results on Sunday Jan 31. Season 2 needs its mountain and theme settled by mid-January.
+Phil, Dec 30: **30 days to play, still three winters** (players said First Tracks' 15 days were too short). This replaces his Dec 28
+wish to fit it all within January with Season 2 on Feb 1. Opens Fri Jan 8 6 PM Eastern; saves count until Sun Feb 7 6 PM Eastern.
+Set by Claude, for Phil to confirm: voting until Fri Feb 12 6 PM Eastern (so Thursday and Friday, when far more people play than at
+weekends, are voting days), then results. Season 2's start needs a new date, after Feb 12.
 
 Still to do before it opens:
 1. Phone speed on Goliath (Phil). Balance was played by scripted players on Dec 28 (simple ones: First Tracks' real first winters
@@ -47,7 +47,7 @@ The challenges (Phil's ideas, Dec 29; built Dec 30). Same dates for everyone, fr
 First Tracks feedback (forum, Dec 30): too short, a month asked for, not finished Year 2 (thread 74); guests should count in the points
 (73; Phil: "should be incorporated somehow"); losing money every day at the start (30). Numbers that day: 193 entries, 104 still
 at opening day or before, 31 finished Year 1, 13 Year 2, 5 all three; of the 122 who joined in the first five days, 4 finished.
-Phil told players January Thaw will be longer: Jan 8 to 28 is 20 days, First Tracks was 15.
+Phil told players January Thaw will be longer: now 30 days, against 15.
 
 Why shorter first steps matter: on Dec 28, 100 of First Tracks' 186 entries were still on opening day, 31 had finished a winter, 2 all three.
 
