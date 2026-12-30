@@ -49,7 +49,7 @@ The challenges (Phil's ideas, Dec 29; built Dec 30). Same dates for everyone, fr
   cheaper); without guns: $689k, $775k and $1,054k.
 
 Two mountains and a vote (Phil, Dec 30). Players vote on the map in the week before: Goliath, or **Horseshoe Basin** (built Dec 30),
-and the other one is Season 2's. Same winters, dates and challenges on either.
+and the other may come back in a later season (not promised to players: Phil, Dec 30). Same winters, dates and challenges on either.
 - Horseshoe Basin: Large, 1,790 feet, a rim of lower peaks round a valley with a lake. A green runs round the whole west rim: 862
   feet of it on the starting land, 1,404 from the summit (land to buy). Blues and blacks drop inside; the Anvil, the highest peak, is
   a double black. One road, to the base: a second base by the lake takes a road of the player's own (Phil, Dec 30).
