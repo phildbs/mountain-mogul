@@ -63,7 +63,7 @@ I tested the ground on the four starting mountains: how much of the property can
 - **Hiking times come out right.** At the guests' walking speed the summit is about 50 minutes up on Maple Notch and 95 on Raven Peak.
 - **Crossing ski trails decides whether this works.** On the 26-lift test resort, ski trails cover 65% of the land. If a cross-country
   path can't cross them, one drawn from the base reaches 5% of the land. If it can, 15%. That's the same trap as the tubing hill
-  (thread 78), so **paths must be allowed to cross ski trails**, with a slow sign and a gate drawn at each crossing.
+  (thread 78), so **paths must be allowed to cross ski trails**, with a gate drawn at each side of a crossing. (Slow signs are decor players place themselves: Phil, Dec 30.)
 
 ## Release 1: Paths
 

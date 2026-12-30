@@ -44,6 +44,14 @@ export default async function ({ browser, url }) {
     const B = world.buildings.find((b) => b.id === __W), X = pathCrossings(pathTrack(B).S); return { X: X.length > 0 && !X.some((x) => x.along), names: /Crosses /.test(pathSheet(B)), y: ys().every((y, i) => Math.abs(y - y0[i]) < 1e-6) }; })()`);
   eq(cross, { X: true, names: true, y: true }, 'it may cross a ski trail, which keeps its snow and shape');
 
+  // no SLOW banners come with a crossing: they're decor, which can stand on a ski trail, faces up it and is skied around
+  const slow = await g.ev(`(() => { const t = world.trails[0], q = t.samples[70], u = t.samples[66], d = t.samples[74], L = distXZ(u, d); state.phase = 'closed'; pickBuilding('slow'); const tile = DECOR_SECS.some((s) => s[1].includes('slow')); draftTap({ x: q.x, z: q.z, y: q.y }); recomputeBldDraft(); const v = draft.info.problems, a = draft.rot * Math.PI / 2, up = (Math.sin(a) * (u.x - d.x) + Math.cos(a) * (u.z - d.z)) / L; buildDraft(); setTool('explore');
+    const B = world.buildings.find((b) => b.type === 'slow'), sg = slowSigns().get(t.id)[0], hw = trailHW(t); let near = 9, jump = 0;
+    for (let k = 0; k < 60; k++) { const g0 = { lane: k / 30 - 1, ta: 0.1, tf: 0.4, ph: k }; let last = null; for (let s = sg.s - 6; s <= sg.s + 6; s += 0.1) { g0.s = s; const off = aroundSlow([sg], g0, clamp(g0.lane + Math.sin(s * g0.tf + g0.ph) * g0.ta * 2.2, -0.8, 0.8) * hw, hw); if (Math.abs(s - sg.s) < 0.3) near = Math.min(near, Math.abs(off - sg.lat)); if (last != null) jump = Math.max(jump, Math.abs(off - last)); last = off; } }
+    const tr = evalTrail(t.pts, t.width).an.problems.some((p) => /Slow sign/.test(p)); removeBuilding(B); computeNetwork();
+    return { auto: typeof modelSlow === 'function' && !/SLOW/.test(pathVisual.toString()), tile, v, up: up > 0.95, near: near > 0.6, smooth: jump < 0.25, blocks: tr, gone: slowSigns() }; })()`);
+  eq(slow, { auto: true, tile: true, v: [], up: true, near: true, smooth: true, blocks: false, gone: null }, 'a Slow sign is decor to place on a ski trail');
+
   // joining: a branch into the woods is reached over the path it starts from, and cut off when that goes
   const joins = await g.ev(`(() => { const P = __P, A = P.lay([[-30, 50], [-50, 46], [-60, 34], [-62, 24]], 'pathw'), S = pathTrack(A).S, e = S[S.length - 1], end = pathSnap({ x: e.x + 0.8, z: e.z - 0.6 }, 2), on = distXZ(end, e) < 1;
     const C = P.lay([[end.x, end.z], [e.x - 4, e.z - 9], [e.x + 3, e.z - 18]], 'pathn'), N = pathNet().get(C.id); return { woods: !isBase(e), on, a: [N.joins.has(A), N.base, N.reach], back: pathNet().get(A.id).joins.has(C) }; })()`);
