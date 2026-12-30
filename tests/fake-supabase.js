@@ -14,6 +14,7 @@
   // Without it, First Tracks is open (from yesterday, for ten days). The game takes the same times (window.__seasonTimes).
   const seasonsOf = (d) => d.seasons || { 'first-tracks': { opens: new Date(Date.now() - 864e5).toISOString(), locks: new Date(Date.now() + 864e6).toISOString(), closes: new Date(Date.now() + 1037e6).toISOString() } };
   window.__seasonTimes = seasonsOf(db());
+  window.__seasonNow = db().seasonNow; // d.seasonNow: which season the title has (without it, the game's own)
 function seasonAt(d, id) {
   const S = seasonsOf(d)[id]; if (!S) return 'open';
   const t = Date.now(); return t < Date.parse(S.opens) ? 'soon' : t < Date.parse(S.locks) ? 'open' : t < Date.parse(S.closes) ? 'voting' : 'over';
@@ -41,7 +42,7 @@ function seasonCheck(d, ex, o, me) {
   if (at === 'soon') return 'season_closed';
   if (at !== 'open') return 'season_locked';
   const nc = (o.summary && o.summary.cmp) || null;
-  if (!nc || nc.id !== now || nc.rules !== 1) return 'season_rules';
+  if (!nc || nc.id !== now || nc.rules !== ({ 'january-thaw': 2 }[now] || 1)) return 'season_rules';
   if (o.save && !(typeof o.save.gv === 'string' && /^\d+(\.\d+)*$/.test(o.save.gv) && o.save.gv.split('.').map(Number).reduce((a, v, i) => a || (v !== [4, 54, 0][i] ? (v > ([4, 54, 0][i] || 0) ? 1 : -1) : 0), 0) >= 0)) return 'season_rules'; // older than 4.54.0
   if (!Array.isArray(nc.years) || nc.years.length > 3 || nc.years.some((v) => !Number.isInteger(v))) return 'season_rules';
   if (!ex) { if (d.rows.some((r) => r.owner === me && r.season === now && r.id !== o.id)) return 'season_entry'; o.season_at = new Date().toISOString(); return null; }
@@ -283,6 +284,7 @@ function query(table) {
         if (table === 'match_resorts' && !q.cols.split(',').includes('save')) rows = rows.map(({ save, ...r }) => r); // only the columns asked for, like the real one
         return { data: q.single ? rows[0] || null : rows, error: null };
       }
+      if (table === 'seasons') return { data: Object.entries(seasonsOf(d)).map(([id, S]) => ({ id, name: id === 'january-thaw' ? 'January Thaw' : 'First Tracks', opens_at: S.opens })), error: null };
       if (table === 'featured') {
         if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table featured' } };
         let rows = d.featured || [];
@@ -691,7 +693,7 @@ function query(table) {
             guests_total: s.totalVisitors, joined: r.season_at, scored: r.season_at, updated: r.updated_at || r.season_at, gv: r.save && r.save.gv, pc: (d.gallery || []).some((g) => g.mountain_id === r.id), votes: 0 }; });
         E.sort((a, b) => b.score - a.score);
         const count = (f) => E.filter(f).length, by = (k) => E.reduce((o, e) => ((o[k(e)] = (o[k(e)] || 0) + 1), o), {});
-        return { data: { season: { id: args.pid, name: 'First Tracks', years: 3, opens_at: new Date(Date.now() - 864e5).toISOString(), locks_at: new Date(Date.now() + 864e6).toISOString(), closes_at: new Date(Date.now() + 1e9).toISOString() },
+        return { data: { season: { id: args.pid, name: args.pid === 'january-thaw' ? 'January Thaw' : 'First Tracks', years: 3, opens_at: new Date(Date.now() - 864e5).toISOString(), locks_at: new Date(Date.now() + 864e6).toISOString(), closes_at: new Date(Date.now() + 1e9).toISOString() },
           totals: { entries: E.length, public: count((e) => e.public), guests: count((e) => e.guest), active_24h: E.length, joined_24h: E.length, restarted: count((e) => e.run > 1), winters: by((e) => e.winters), years: by((e) => e.y || 1),
             built: count((e) => e.lifts > 0), gallery: count((e) => e.pc), votes: 0, voters: 0 }, entries: E }, error: null };
       }

@@ -8,8 +8,8 @@ export default async function ({ browser, url }) {
   const votes = () => g.ev(`(JSON.parse(localStorage.getItem('FAKE_DB') || '{}').votes || []).filter((v) => v.idea === 's1-mountain').map((v) => [v.user_id === CLOUD.uid ? 'me' : v.user_id, v.vote])`);
   const text = (p = g) => p.ev(`$('mapVote').textContent.replace(/\\s+/g, ' ')`);
   await until(g, `CLOUD.ready && !!CLOUD.uid`);
-  // The real dates, and before it opens: nothing on the title
-  eq(await g.ev(`[mapVoteOn(Date.parse('2027-01-04T13:59:00Z')), mapVoteOn(Date.parse('2027-01-04T14:01:00Z')), mapVoteOn(Date.parse('2027-01-07T22:59:00Z')), mapVoteOn(Date.parse('2027-01-07T23:01:00Z')), mapVoteOn(Date.parse('2027-01-08T23:01:00Z'))]`), [null, 'open', 'open', 'closed', null], 'Mon Jan 4 9 AM to Thu Jan 7 6 PM Eastern, gone once the season opens');
+  // The real dates (open as soon as it's published), then a time before one opens: nothing on the title
+  eq(await g.ev(`[mapVoteOn(Date.parse('2026-12-31T00:00:00Z')), mapVoteOn(Date.parse('2027-01-07T22:59:00Z')), mapVoteOn(Date.parse('2027-01-07T23:01:00Z')), mapVoteOn(Date.parse('2027-01-08T23:01:00Z'))]`), ['open', 'open', 'closed', null], 'until Thu Jan 7 6 PM Eastern, gone once the season opens');
   await times(1, 48); eq(await g.ev(`$('mapVote').hidden`), true, 'not open yet: no card');
   // Open, with other players' votes in: a guest sees both mountains, and no totals before voting
   await g.ev(`(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{"rows":[],"users":{}}'); d.votes = [['a', 1], ['b', 1], ['c', -1]].map(([u, v]) => ({ idea: 's1-mountain', user_id: u, vote: v })); localStorage.setItem('FAKE_DB', JSON.stringify(d)); MV.at = 0; })()`);

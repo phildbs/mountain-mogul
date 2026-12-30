@@ -43,7 +43,7 @@ export default async function({browser,url}) {
   assert(Math.abs(skip.pend5-play.pend5)<=2,`the same costs waiting for Year 2's first open day (${skip.pend5} vs ${play.pend5})`);
   // D: standings cached while the season was open, then the lock passes: final order and official ranks at once
   const order=await a.ev(`(() => {const S=SEASONS['first-tracks'],keep={...S};S.locks=new Date(Date.now()+3600e3).toISOString();S.closes=new Date(Date.now()+7200e3).toISOString();
-    STAND.id='first-tracks';STAND.rows=standOrder([{id:'a',rank:1,score:20,live:null,y:2,years:[20]},{id:'b',rank:null,score:0,live:99,y:1,years:[]}],'first-tracks');
+    STAND.rows=standOrder([{id:'a',rank:1,score:20,live:null,y:2,years:[20]},{id:'b',rank:null,score:0,live:99,y:1,years:[]}],'first-tracks');
     const before=STAND.rows.map((r)=>r.id+r.pr);S.locks=new Date(Date.now()-60e3).toISOString();
     const after=STAND.rows.map((r)=>r.id+(r.pr??'-'));const word=placeWord(STAND.rows[0]);Object.assign(S,keep);return {before,after,word};})()`);
   eq(order.before,['b1','a2'],'open: places so far');

@@ -55,14 +55,14 @@ and the other one is Season 2's. Same winters, dates and challenges on either.
   a double black. One road, to the base: a second base by the lake takes a road of the player's own (Phil, Dec 30).
 - Its scenery is its own (`buildScenery`): falls that freeze, thin in a thaw and run in summer, and a wooded island. Loose crags on
   the cliffs were tried and dropped (Phil, Dec 30); the rock is painted in broken bands with snowy ledges (`ledges`). The lake is the snowmaking water, one pump to start, and can't be filled in.
-- Dates (Eastern): Phil has approved it by Sun Jan 3; voting Mon Jan 4 to Thu Jan 7, 6 PM; the season opens Fri Jan 8, 6 PM on the
+- Dates (Eastern): Phil has approved it by Sun Jan 3; voting from when 5.8.0 is published (Phil, Dec 30; it was Mon Jan 4) to Thu Jan 7, 6 PM; the season opens Fri Jan 8, 6 PM on the
   winner. Not ready in time: no vote, Goliath, and Horseshoe Basin waits for Season 2.
 - The vote (built Dec 30, `MAP_VOTE`, scenario 380): a card on the title, on top until you've voted, with both pictures and a look round
-  each in 3D (`?tour=`). It opens and closes by itself (Mon Jan 4 9 AM to Thu Jan 7 6 PM Eastern). **No SQL:** votes go in the retired
+  each in 3D (`?tour=`). It's open as soon as it's published, and closes by itself (Thu Jan 7 6 PM Eastern). **No SQL:** votes go in the retired
   roadmap's table, `roadmap_votes`, under the idea `s1-mountain` (1 Goliath, -1 Horseshoe Basin), one a player, guests too. The server
   doesn't close it, so count at the close:
   `select v.vote, coalesce(u.is_anonymous, false) guest, count(*) from roadmap_votes v join auth.users u on u.id = v.user_id where v.idea = 's1-mountain' and v.created_at < '2027-01-07 23:00+00' group by 1, 2;`
-  Then set `MAP_VOTE.won` and `SEASONS['january-thaw'].mt` to the winner, and `SEASON_NOW` for the opening. Needs Phil's "Publish" twice: before Jan 4, and Jan 7 or 8.
+  Then set `MAP_VOTE.won` and `SEASONS['january-thaw'].mt` to the winner, and `SEASON_NOW` for the opening. Needs Phil's "Publish" twice: now, and Jan 7 or 8.
 
 Difficulty check (Dec 30, simulated players, three winters, the same lift-finder on both; three games each, average total score):
 - New (no guns): Goliath 14,800, Horseshoe 18,400. Casual: 18,400 and 22,300. Typical: 32,600 and 36,400. Strong, one game, two winters
@@ -72,6 +72,13 @@ Difficulty check (Dec 30, simulated players, three winters, the same lift-finder
   Without guns the warm winter shut either mountain for about three weeks (one game: a day); with guns, three days at most.
 - Four typical games (Goliath 1 and 3, Horseshoe 2 and 3) are replays: in the two on Goliath the player had boxed in its first car park
   and never added one. The two on Horseshoe had scored higher before the replay (48,000 and 51,400; then 35,700 and 42,100).
+
+Opening day, checked end to end (Dec 30): a simulated player went from the title to the results on each mountain, three winters with reloads
+part-way (mid-day, in summer, at a winter report), and every save was replayed through the real season rules with January Thaw's row in place.
+Fixed on the way: each season has its own standings and gallery lists (`standOf`, `galOf`; `STAND` and `GAL` are the current one's), so a First Tracks
+resort keeps its own results; the title links to past results; the stats page follows the newest season. Scenario 381. In tests, `d.seasonNow` picks the season.
+To open: run `supabase/season-january-thaw.sql`, set `MAP_VOTE.won`, `SEASONS['january-thaw'].mt` and `SEASON_NOW`, add CHANGES, and bring the Seasons part of
+`guide.html` up to date (it still describes First Tracks). `prize` is unset: January Thaw has no prize unless Phil picks one.
 
 First Tracks feedback (forum, Dec 30): too short, a month asked for, not finished Year 2 (thread 74); guests should count in the points
 (73; Phil: "should be incorporated somehow"); losing money every day at the start (30). Numbers that day: 193 entries, 104 still
