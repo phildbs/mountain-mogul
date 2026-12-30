@@ -2,7 +2,7 @@
 // but never doubled; the totals show once you've voted; it opens and closes by itself; ?tour= looks round either mountain.
 import { openGame, eq, assert } from '../harness.mjs';
 export default async function ({ browser, url }) {
-  const [g, d, t] = await Promise.all([openGame(browser, url), openGame(browser, url, { query: '?mapVoteDemo=1' }), openGame(browser, url, { query: '?tour=horseshoe' })]);
+  const [g, d, t] = await Promise.all([openGame(browser, url, { width: 820, height: 1180 }), openGame(browser, url, { query: '?mapVoteDemo=1', width: 1280, height: 720 }), openGame(browser, url, { query: '?tour=horseshoe' })]);
   const until = (p, c) => p.page.waitForFunction((c) => window.__dbg(c), c, { timeout: 15000 });
   const times = (o, c) => g.ev(`(() => { MAP_VOTE.opens = new Date(Date.now() + ${o} * 3600e3).toISOString(); MAP_VOTE.closes = new Date(Date.now() + ${c} * 3600e3).toISOString(); SEASONS['january-thaw'].opens = new Date(Date.now() + ${c + 24} * 3600e3).toISOString(); renderMapVote(); })()`);
   const votes = () => g.ev(`(JSON.parse(localStorage.getItem('FAKE_DB') || '{}').votes || []).filter((v) => v.idea === 's1-mountain').map((v) => [v.user_id === CLOUD.uid ? 'me' : v.user_id, v.vote])`);
@@ -29,8 +29,13 @@ export default async function ({ browser, url }) {
   await g.ev(`castMapVote(-1)`); eq((await votes()).filter((v) => v[0] === 'me'), [['me', 1]], 'too late to change it');
   await g.ev(`MAP_VOTE.won = 'horseshoe'; renderMapVote()`); assert(/Horseshoe Basin won the vote/.test(await text()), 'the winner');
   // The preview sends nothing
-  await until(d, `!$('mapVote').hidden`); await d.click('[data-mv="1"]'); await until(d, `MV.mine === 1`); eq(await d.ev(`[NO_SAVE, !!CLOUD.sb, MV.up]`), [true, false, 213], 'the preview: nothing sent');
-  assert(await d.ev(`document.querySelector('.mv-pick img').getBoundingClientRect().height < 160`), 'the pictures keep their shape');
+  await until(d, `!$('mapVote').hidden`);
+  // (on all but a tall screen it's a slim row, and the card opens in a window)
+  assert(await d.ev(`$('mapVote').getBoundingClientRect().height < 80 && !$('mapVote').querySelector('[data-mv]') && $('mvBox').hidden`), 'a slim row on a computer');
+  for (const [w, h] of [[390, 664], [1280, 720]]) { await d.page.setViewportSize({ width: w, height: h }); await d.wait(200); assert(await d.ev(`(() => { const b = $('mapVote').querySelector('[data-mvopen]').getBoundingClientRect(); return $('mapVote').getBoundingClientRect().height < 80 && b.right <= innerWidth && b.bottom < innerHeight; })()`), `${w}: the row fits`); }
+  await d.click('#mapVote [data-mvopen]'); await d.click('#mvBody [data-mv="1"]'); await until(d, `MV.mine === 1`); eq(await d.ev(`[NO_SAVE, !!CLOUD.sb, MV.up]`), [true, false, 213], 'the preview: nothing sent');
+  assert(await d.ev(`document.querySelector('.mv-pick img').getBoundingClientRect().height < 200`), 'the pictures keep their shape');
+  await d.page.keyboard.press('Escape'); eq(await d.ev(`[$('mvBox').hidden, /Your vote: Goliath/.test($('mapVote').textContent)]`), [true, true], 'Escape closes it, and the row has your vote');
   // Looking round one: that mountain, nothing kept, and back to the vote
   eq(await t.ev(`[MOUNTAIN.id, NO_SAVE, $('title').hidden, !!$('trBack'), world.lifts.length]`), ['horseshoe', true, true, true, 0], 'a look round Horseshoe Basin');
   await t.ev(`$('trSeason').click()`); eq(await t.ev(`[state.summer, winterView]`), [true, false], 'in summer too');

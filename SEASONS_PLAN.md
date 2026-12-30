@@ -76,7 +76,8 @@ Difficulty check (Dec 30, simulated players, three winters, the same lift-finder
 Opening day, checked end to end (Dec 30): a simulated player went from the title to the results on each mountain, three winters with reloads
 part-way (mid-day, in summer, at a winter report), and every save was replayed through the real season rules with January Thaw's row in place.
 Fixed on the way: each season has its own standings and gallery lists (`standOf`, `galOf`; `STAND` and `GAL` are the current one's), so a First Tracks
-resort keeps its own results; the title links to past results; the stats page follows the newest season. Scenario 381. In tests, `d.seasonNow` picks the season.
+resort keeps its own results; the title links to past results; the stats page follows the newest season. Scenario 381. The vote card pushed Play off laptop and
+phone screens, so it's a slim row there that opens the card in a window (`mvShort`; the full card shows on screens over 1,120px tall). In tests, `d.seasonNow` picks the season.
 To open: run `supabase/season-january-thaw.sql`, set `MAP_VOTE.won`, `SEASONS['january-thaw'].mt` and `SEASON_NOW`, add CHANGES, and bring the Seasons part of
 `guide.html` up to date (it still describes First Tracks). `prize` is unset: January Thaw has no prize unless Phil picks one.
 
