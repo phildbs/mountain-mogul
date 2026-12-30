@@ -39,6 +39,13 @@ export default async function ({ browser, url }) {
     return { a, left, xc: (r.paths || {}).xc || 0, rev: r.rev.nordic || 0, lost: x.lost }; })()`);
   eq(rule, { a: [false, true, true, false], left: 0, xc: 0, rev: 0, lost: 0 }, 'steep paths wait for summer, and there is no cross-country without a center');
 
+  // First Tracks: not on the menus, not placed
+  const ft = await g.ev(`(() => { __D.night(); const keep = state.cmp, C = [{ x: -30, z: 50 }, { x: -50, z: 46 }, { x: -62, z: 50 }], has = (q) => !!$('sheet').querySelector(q);
+    const look = () => { const o = []; setTool('trail'); renderSheet(); o.push(has('[data-v=pathw]')); setTool('bld'); draft.btype = null; setBTab('leisure'); renderSheet(); o.push(has('[data-v=nordic]'), has('[data-v=rink]')); setBTab('decor'); renderSheet(); o.push(has('[data-v=viewpoint]'), has('[data-v=bench]'), evalPath(C, 'pathn').problems.some((p) => /this season/.test(p))); setTool('explore'); return o; };
+    state.cmp = { id: 'first-tracks', run: 1, y: 1, years: [] }; const a = [pathsOk(), ...look()]; state.cmp = keep; return [a, look()]; })()`);
+  // (once First Tracks is over everything is open again, so then both are the same)
+  eq(ft, [ft[0][0] ? [true, true, true, true, true, true, false] : [false, false, false, true, false, true, true], [true, true, true, true, true, false]], 'no paths in a First Tracks entry, and back outside it');
+
   // summer: hikers and walkers, free; hikers come even with every lift shut
   const sum = await g.ev(`(() => { __D.night(); enterSummer(); openDay(); const a = __D.run(), r = state.lastReport; __D.night(); for (const L of world.lifts) L.open = false; computeNetwork(); openDay(); const opened = state.phase === 'open', b = __D.run(), q = state.lastReport;
     return { ...a, rev: r.rev.nordic || 0, opened, most2: b.most, lost2: b.lost, guests2: q.guests }; })()`);

@@ -1,6 +1,6 @@
 # Hiking, cross-country skiing and snowshoeing: brainstorm (Dec 30, 2026)
 
-No rules are built yet; `paths-preview.html` shows how it could look. Written by Claude after reading the forum, the Feedback box, the old roadmap votes and the bike trail, tubing,
+Release 1 went out as 5.8.0 (Dec 30); `paths-preview.html` is the first look at it. Written by Claude after reading the forum, the Feedback box, the old roadmap votes and the bike trail, tubing,
 summer and grooming code. Numbers marked *first guess* get tuned in a test resort before release.
 
 **Phil's answers (Dec 30):** yes to all five recommendations at the end: one path for both seasons, all of release 1 together, the track
