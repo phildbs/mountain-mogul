@@ -50,9 +50,9 @@ Two mountains and a vote (Phil, Dec 30). Players vote on the map in the week bef
 and the other one is Season 2's. Same winters, dates and challenges on either.
 - Horseshoe Basin: Large, 1,790 feet, a rim of lower peaks round a valley with a lake. A green runs round the whole west rim: 862
   feet of it on the starting land, 1,404 from the summit (land to buy). Blues and blacks drop inside; the Anvil, the highest peak, is
-  a double black. A road to the lake's west shore has a site for a second lot.
-- Its scenery is its own (`buildScenery`): falls that freeze, thin in a thaw and run in summer, crags only on ground too steep to
-  build or ski on, and a wooded island. The lake is the snowmaking water, one pump to start, and can't be filled in.
+  a double black. One road, to the base: a second base by the lake takes a road of the player's own (Phil, Dec 30).
+- Its scenery is its own (`buildScenery`): falls that freeze, thin in a thaw and run in summer, and a wooded island. Loose crags on
+  the cliffs were tried and dropped (Phil, Dec 30); the rock is painted in broken bands with snowy ledges (`ledges`). The lake is the snowmaking water, one pump to start, and can't be filled in.
 - Dates (Eastern): Phil has approved it by Sun Jan 3; voting Mon Jan 4 to Thu Jan 7, 6 PM; the season opens Fri Jan 8, 6 PM on the
   winner. Not ready in time: no vote, Goliath, and Horseshoe Basin waits for Season 2.
 - Still to build: the vote (a card on the title with both pictures, guests too, one vote an account; one additive table).

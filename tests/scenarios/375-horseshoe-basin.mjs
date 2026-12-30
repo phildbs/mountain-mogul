@@ -6,6 +6,7 @@ export default async function ({ browser, url }) {
   eq(await p.ev(`[SEASONS['january-thaw'].mt, BOARD_MTS().includes('horseshoe'), !!mtScene]`), ['goliath', false, false], 'without the link, nothing changes');
   await g.ev(`joinSeason(SEASON_NOW)`).catch(() => {}); await g.reloaded();
   eq(await g.ev(`[MOUNTAIN.id, MAP_SIZE, PARCELS.length, state.cmp.id, starterOffered(), !!SEASONS['january-thaw'].winters[0].part]`), ['horseshoe', 1, 156, 'january-thaw', true, true], 'the season on Horseshoe Basin, on a Large map');
+  eq(await g.ev(`[!!MOUNTAIN.branch, mapBaseCount()]`), [false, 1], 'one road in: any others are for players to build');
   await g.ev(`(() => { for (const m of document.querySelectorAll('.modal-bg')) m.hidden = true; winterView = false; })()`);
   // The lake: on your land, on the stream, one pump to start, with a wooded island, and it can't be filled in
   eq(await g.ev(`(() => { const P = world.ponds[0], [x, y] = HOR.island, X = FU0 + x - HALF, Z = FV0 - y - HALF; select({ kind: 'pond', obj: P });
@@ -13,7 +14,7 @@ export default async function ({ browser, url }) {
   [1, 'Horseshoe Lake', 1, true, true, true, 0, true, true, false], 'the lake');
   const same = await g.ev(`(() => { select(null); const was = HT.slice(), d = saveData(false); applySave(JSON.parse(JSON.stringify(d))); return [HT.every((h, k) => Math.abs(h - was[k]) < 1e-3), world.ponds.length]; })()`);
   eq(same, [true, 1], 'the same ground and lake from a save');
-  // The falls stand on a cliff, frozen in the cold, thinner in a thaw and running in summer; the crags only on ground too steep to use
+  // The falls stand on a cliff, frozen in the cold, thinner in a thaw and running in summer
   const falls = await g.ev(`(() => { const [x, y] = HOR.falls, at = (k) => heightAt(FU0 + x - 0.28 * k - HALF, FV0 - y + 0.96 * k - HALF) / VEX, w = todayWx(), hi = w.hi, day = state.day, look = () => mtScene.ice.map((m) => m.visible); const out = [at(-2) - at(5) > 8];
     state.day = 40; w.hi = 20; styleScenery(); out.push(look()); w.hi = 42; styleScenery(); out.push(look()); state.summer = true; styleScenery(); out.push(look()); state.summer = false; w.hi = hi; state.day = day; styleScenery(); return out; })()`);
   eq(falls, [true, [true, true], [true, false], [false, false]], 'the falls freeze, thin and run');
