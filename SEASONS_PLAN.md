@@ -64,6 +64,15 @@ and the other one is Season 2's. Same winters, dates and challenges on either.
   `select v.vote, coalesce(u.is_anonymous, false) guest, count(*) from roadmap_votes v join auth.users u on u.id = v.user_id where v.idea = 's1-mountain' and v.created_at < '2027-01-07 23:00+00' group by 1, 2;`
   Then set `MAP_VOTE.won` and `SEASONS['january-thaw'].mt` to the winner, and `SEASON_NOW` for the opening. Needs Phil's "Publish" twice: before Jan 4, and Jan 7 or 8.
 
+Difficulty check (Dec 30, simulated players, three winters, the same lift-finder on both; three games each, average total score):
+- New (no guns): Goliath 14,800, Horseshoe 18,400. Casual: 18,400 and 22,300. Typical: 32,600 and 36,400. Strong, one game, two winters
+  only: 25,100 and 31,100. Horseshoe won 7 of 9 match-ups, so "Harder" and "Friendlier" stand, but it's a lean of 10 to 25%, and one game to
+  the next varies more than that (typical on Goliath: 21,400 to 43,700).
+- Cash, prices and winters match, so it's the ground: 54% of Goliath's runs come out black or double, 41% of Horseshoe's. Nobody went broke.
+  Without guns the warm winter shut either mountain for about three weeks (one game: a day); with guns, three days at most.
+- Four typical games (Goliath 1 and 3, Horseshoe 2 and 3) are replays: in the two on Goliath the player had boxed in its first car park
+  and never added one. The two on Horseshoe had scored higher before the replay (48,000 and 51,400; then 35,700 and 42,100).
+
 First Tracks feedback (forum, Dec 30): too short, a month asked for, not finished Year 2 (thread 74); guests should count in the points
 (73; Phil: "should be incorporated somehow"); losing money every day at the start (30). Numbers that day: 193 entries, 104 still
 at opening day or before, 31 finished Year 1, 13 Year 2, 5 all three; of the 122 who joined in the first five days, 4 finished.
