@@ -28,11 +28,21 @@ Still to do before it opens:
      cost $1.7M. Halving that winter's snow made both poorer and the guns worth less, so it stays as it is.
    - Guns bought early in the good winter earn nothing yet: lifts and parking first, guns before Year 2, came out ahead.
    - Goliath's summit with the blue: about $1.9M of land and a $0.8M to $1.5M lift, a goal for Year 2.
-2. Challenges with a choice (a worn-out lift, a thaw forecast), the same dates for everyone. Their effect is on profit and
-   happiness, since the scoring stays.
+2. ~~Challenges with a choice~~ Built Dec 30 (see below); Phil to try `?thawDemo=1`.
 3. The season row in the database: `supabase/season-january-thaw.sql` (not run). Then switch `SEASON_NOW`, keeping First Tracks'
    results and gallery reachable (the title shows one season at a time).
 4. CHANGES, guide.html, and the Jan 1 First Tracks results with a word about this one.
+
+The challenges (Phil's ideas, Dec 29; built Dec 30). Same dates for everyone, from `winters` in `SEASONS`; `state.sch` is saved.
+- **A broken part**, Year 2, Dec 19 (day 18): the busiest chairlift's bearing cracks, and the factory is across the world. Run it
+  slowly for eight days (wear adds to the bill), stop it, or rush the part: three days by road for anyone, or flown in by
+  helicopter and fitted that night with a helipad. Rushing isn't for heliports only: a pad costs $380k, and few would have one.
+- **A thaw forecast**, four days before every January thaw, with how many trails are at risk: stockpile snow (melts a third
+  slower), sell thaw tickets (20% off, and guests mind the slush less), or ride it out.
+- Nothing waits for an answer: until one is picked the lift runs slowly, and a thaw is ridden out.
+- Measured on one 14-trail, 4-lift resort, one run each, so within about $50k. The part, over 11 days: slowly cost about $95k, stopping $150k,
+  rushing by road $95k. The Year 2 thaw, with guns: riding it out $804k, tickets $768k, stockpiling $741k (since made about $28k
+  cheaper); without guns: $689k, $775k and $1,054k.
 
 Why shorter first steps matter: on Dec 28, 100 of First Tracks' 186 entries were still on opening day, 31 had finished a winter, 2 all three.
 
