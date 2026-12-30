@@ -1307,10 +1307,10 @@ body.editor #mEdges, body.editor #mTips, body.editor #mHint, body.editor #mSim, 
 .hero h2 { font-family: var(--display); font-weight: 800; font-size: clamp(36px, 4.6vw, 52px); line-height: 0.92; margin: 0; text-transform: uppercase; letter-spacing: 0.01em; overflow-wrap: anywhere; }
 .hero p { margin: 0; font-size: 13.5px; color: var(--ink-2); line-height: 1.4; }
 .hero .hero-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
-.hero .sc-badge { justify-self: start; }
+.hero .sc-badge { justify-self: start; font-size: 12px; white-space: normal; }
 .hero .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
 .hero .btn.play { padding: 13px 36px; font-size: 18px; }
-.hero .btn.mine { padding: 12px 18px; font-size: 15px; }
+.hero .btn.mine, .hero .btn[data-slot=keep] { padding: 12px 18px; font-size: 15px; }
 .hero .btn.mine i { font-style: normal; display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 4px; padding: 0 5px; border-radius: 999px; background: rgba(20, 36, 58, 0.1); font-size: 12px; }
 .modal.mtsmodal { width: min(520px, 100%); }
 .mtsmodal .shelf { width: 100%; }
@@ -29937,6 +29937,7 @@ const SEASONS = { 'first-tracks': { name: 'First Tracks', mt: 'birch', seed: 202
 for (const [k, t] of Object.entries(window.__seasonTimes || {})) if (SEASONS[k]) Object.assign(SEASONS[k], t); // the tests' stand-in database sets its own times
 const SEASON_NOW = 'first-tracks';
 const SEASON_TRY = /[?&]seasonTry\b/.test(location.search); // previews: the season is open now, and its resort saves on this device only
+const SEASON_SHUT = /[?&]seasonTry=shut\b/.test(location.search); // or it has just closed, with a starter resort played on since (shutTry)
 const cmpDef = () => (state.cmp && SEASONS[state.cmp.id]) || null;
 const SALT = { wx: 1, demand: 2, summer: 3, sumDemand: 4, offer: 5 };
 function seasonRoll(d, salt) {
@@ -29946,7 +29947,7 @@ function seasonRoll(d, salt) {
 const cmpOn = () => !!cmpDef();
 const SZN = () => (cmpOn() ? 'Year' : 'Season'), szn = () => (cmpOn() ? 'year' : 'season'); // a season entry counts its winters as years
 function seasonPhase(S, now = Date.now()) {
-  if (SEASON_TRY) return 'open';
+  if (SEASON_TRY) return SEASON_SHUT ? 'voting' : 'open';
   if (VOTE_DEMO !== null) return 'voting';
   if (RESULTS_DEMO !== null) return 'over';
   return now < Date.parse(S.opens) ? 'soon' : now < Date.parse(S.locks) ? 'open' : now < Date.parse(S.closes) ? 'voting' : 'over';
@@ -38686,6 +38687,7 @@ async function initCloud() {
 }
 function offerCloudSave() {
   maybeSeasonPick(); setTimeout(maybeLastCall, 2600);
+  if (keptUp && state.started && !visiting) { keptUp = false; cloudSaveNow(); } // a season resort just copied to your mountains
   if (CLOUD.offered || visiting || practice || !onlineIsAhead(activeSlot())) return;
   CLOUD.offered = true;
   toast('This mountain has a newer save in your account. Go back to the title screen to load it.');
@@ -41423,6 +41425,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.6.2', date: 'Dec 30, 2026', title: 'Keep building after a season', small: true, items: [
+    'Once a season closes, your season resort has a Keep building button on the title screen. One press copies it to your mountains, newest progress included, and the copy saves online like any other resort. Your season entry stays as it was.',
+    'If you’ve played your season resort since the cutoff, its card now says “Season closed · new progress only on this device”, so it no longer looks like saving is broken.',
+  ] },
   { v: '5.6.1', date: 'Dec 30, 2026', title: 'Night skiing fix', small: true, items: [
     'Night skiing no longer stays off when your lit trails end at the bottom of a base lift that has no lit trails of its own. Skiers there are back at the base, so those trails now count.',
   ] },
@@ -43711,7 +43717,7 @@ function slotRows() {
   const rows = new Map();
   for (const s of slots.list) {
     rows.set(s.id, { id: s.id, mt: slotMt(s), name: s.name || 'Juniper Ridge', when: s.when, here: true, sum: s.sum, savedAt: s.savedAt, season: s.season || null,
-      foreign: !!(s.owner && CLOUD.uid && s.owner !== CLOUD.uid), newer: onlineIsNewer(s), photo: s.photo, behind: pendingFor(s) > BEHIND_WARN, full: !!s.full && s.owner === CLOUD.uid });
+      foreign: !!(s.owner && CLOUD.uid && s.owner !== CLOUD.uid), newer: onlineIsNewer(s), photo: s.photo, behind: seasonShut(s) ? SEASON_TRY || pendingFor(s) > 0 : pendingFor(s) > BEHIND_WARN, full: !!s.full && s.owner === CLOUD.uid });
   }
   for (const m of CLOUD.own || []) {
     const row = rows.get(m.id);
@@ -44707,15 +44713,52 @@ function copyRow(ph) {
     <button class="btn secondary" data-action="cmpCopy" ${state.phase === 'open' ? 'disabled title="Once the day is over"' : ''}>Copy to your mountains</button>`;
 }
 function copySeason() {
-  const sl = activeSlot(), S = cmpDef();
-  if (!S || !sl || !sl.season || visiting || state.phase === 'open' || ['open', 'soon'].includes(seasonPhase(S))) return;
-  if (usedSlots() >= maxMtns()) { toast(`All ${maxMtns()} of your slots are in use. Delete a mountain on the title screen to make room, then copy it.`, true); return; }
-  saveNow();
-  const sv = saveData(false), id = newId();
-  delete sv.clock.cmp;
-  slots.list.push({ id, owner: CLOUD.uid || null, mountain: slotMt(sl), name: state.resortName, when: '', savedAt: Date.now(), photo: sl.photo, photoAt: sl.photoAt });
-  writeSlots(); select(null);
-  if (useSlot(id, sv, 'start')) { startGame(); CLOUD.lastUp = 0; cloudSave(false); toast(`${state.resortName} is now one of your mountains. Build on: this copy isn’t in the season.`); }
+  const sl = activeSlot();
+  if (cmpDef() && sl && sl.season && !visiting && state.phase !== 'open') keepBuilding(sl.id);
+}
+// The same from its card on the title screen, in one tap (5.6.2): the newest copy there is, a day in progress included.
+const behindWord = (r) => (seasonShut(r) ? 'Season closed · new progress only on this device' : 'Newest progress only on this device');
+const keptCopy = (r) => seasonShut(r) && slotRows().some((o) => !o.season && !o.foreign && o.mt === r.mt); // copied already, on any device
+const keepBtn = (r) => (seasonShut(r) && !r.foreign && !keptCopy(r) ? `<button class="btn secondary" data-slot="keep" data-id="${r.id}" title="Copies it to your mountains to carry on, saved online. Your season entry stays as it was.">Keep building</button>` : '');
+const keptWord = () => `${state.resortName} is now one of your mountains. Build on: this copy isn’t in the season.`;
+let keepBusy = false, keptUp = false;
+async function keepBuilding(id) {
+  if (keepBusy) return;
+  keepBusy = true;
+  try {
+    if (!state.started && CLOUD.ready && CLOUD.uid) await refreshMine(); // the list may be hours old
+    const r = slotRows().find((x) => x.id === id), s = slotById(id);
+    if (!r || r.foreign || !seasonShut(r)) return;
+    if (usedSlots() >= maxMtns()) { toast(`All ${maxMtns()} of your slots are in use. Delete a mountain ${state.started ? 'on the title screen' : 'you no longer play'} to make room, then copy it.`, true); if (!state.started) openMine(); return; }
+    let sv = null;
+    if (state.started && id === slots.active) { saveNow(); sv = saveData(false); }
+    else try { sv = s && !onlineIsNewer(s) ? readStored(slotKey(id)) : await fetchSave(id); } catch (e) { sv = null; }
+    if (!sv || !sv.clock) { toast(s && !onlineIsNewer(s) ? 'There’s nothing to copy yet.' : 'Couldn’t load that resort. Check your connection and try again.', true); return; }
+    delete sv.clock.cmp;
+    const nid = newId(), name = sv.clock.resortName || r.name;
+    slots.list.push({ id: nid, owner: CLOUD.uid || null, mountain: r.mt, name, when: '', savedAt: Date.now(), photo: r.photo, photoAt: s && s.photoAt, kept: true });
+    writeSlots(); select(null); closeMine();
+    if (useSlot(nid, sv, 'start')) { startGame(); keptStart(); CLOUD.lastUp = 0; cloudSave(false); }
+  } finally { keepBusy = false; }
+}
+// The copy's first start, here or after the reload onto its mountain, where it goes online once the sign-in is back (offerCloudSave).
+function keptStart() {
+  const s = activeSlot();
+  if (!s || !s.kept) return;
+  delete s.kept; writeSlots(); keptUp = true;
+  toast(keptWord());
+}
+// ?seasonTry=shut: a season resort to try it with, kept in this browser only.
+function shutTry() {
+  const S = SEASONS[SEASON_NOW], s = slots.list.find((x) => x.season === SEASON_NOW);
+  if (!s) {
+    const id = newId();
+    slots.list.push({ id, owner: null, mountain: S.mt, name: 'Season preview', when: '', savedAt: Date.now(), season: SEASON_NOW, run: 1 });
+    slots.active = id; writeSlots(); reloadInto('title');
+  } else if (slots.active === s.id && onThisMountain() && !world.lifts.length) { // (the reload above saves it empty)
+    state.resortName = s.name; $('resortName').textContent = s.name;
+    buildStarter(true); select(null); saveNow(); refreshTitle();
+  }
 }
 // The first time a season resort opens (on any device): what the season is, in a few lines. Seen once per entry.
 function cmpHello() {
@@ -44871,7 +44914,7 @@ function slotCard(r, active) {
   }
   const dup = r.foreign && ownCopyOf(r);
   const guest = guestBackup(slot);
-  const badge = guest ? 'Guest resort · on this device' : dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.online ? 'Saved online' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${maxMtns()} mountains already online` : r.behind ? 'Newest progress only on this device' : CLOUD.ready && !CLOUD.guest ? 'Saved online' : 'On this device';
+  const badge = guest ? 'Guest resort · on this device' : dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.online ? 'Saved online' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${maxMtns()} mountains already online` : r.behind ? behindWord(r) : CLOUD.ready && !CLOUD.guest ? 'Saved online' : 'On this device';
   const facts = [
     sum.cash != null && `<div><dt>Cash</dt><dd>${cashWord(sum.cash)}</dd></div>`,
     sum.lifts != null && `<div><dt>Lifts · trails</dt><dd>${sum.lifts} · ${sum.trails}</dd></div>`,
@@ -44891,9 +44934,9 @@ function slotCard(r, active) {
       <h2>${esc(r.name)}${sizeTag(M.size)}</h2>
       <p class="sc-when">${esc(r.when || sum.when || 'Not started yet')}${r.savedAt ? ` · <span>played ${ago(r.savedAt)}</span>` : ''}</p>${r.foreign ? '' : socialLine(r.id)}
       ${facts ? `<dl class="sc-facts">${facts}</dl>` : ''}
-      <div class="actions">${play}${(live ? state.sandbox : sum.sandbox) ? '<span class="goal-link static">Sandbox · unlimited money</span>' : `${live ? '<button class="link goal-link" data-slot="goals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`}</div>
+      <div class="actions">${play}${keepBtn(r)}${(live ? state.sandbox : sum.sandbox) ? '<span class="goal-link static">Sandbox · unlimited money</span>' : `${live ? '<button class="link goal-link" data-slot="goals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`}</div>
       ${guest ? `<div class="guest-options">${guestActions(slot)}</div>` : ''}
-      <div class="sc-foot"><span class="sc-badge${r.behind || r.full ? ' warn' : ''}">${esc(badge)}</span>${r.season && SEASONS[r.season] ? `<span class="sc-badge cmp">${esc(SEASONS[r.season].name)}</span>` : ''}${isMapId(r.mt) ? '<span class="sc-badge">Hand-shaped</span>' : isCustomId(r.mt) && parseRecipe(r.mt.slice(2)) ? `<span class="sc-badge">Code ${esc(prettyCode(parseRecipe(r.mt.slice(2))))}</span>` : ''}${slotMore === r.id ? `<button class="link" data-slot="more" data-id="${r.id}">Cancel</button>` : `<button class="link more" data-slot="more" data-id="${r.id}" aria-label="More options for ${esc(r.name)}" title="More">⋯</button>`}</div>
+      <div class="sc-foot"><span class="sc-badge${(r.behind && !keptCopy(r)) || r.full ? ' warn' : ''}">${esc(badge)}</span>${r.season && SEASONS[r.season] ? `<span class="sc-badge cmp">${esc(SEASONS[r.season].name)}</span>` : ''}${isMapId(r.mt) ? '<span class="sc-badge">Hand-shaped</span>' : isCustomId(r.mt) && parseRecipe(r.mt.slice(2)) ? `<span class="sc-badge">Code ${esc(prettyCode(parseRecipe(r.mt.slice(2))))}</span>` : ''}${slotMore === r.id ? `<button class="link" data-slot="more" data-id="${r.id}">Cancel</button>` : `<button class="link more" data-slot="more" data-id="${r.id}" aria-label="More options for ${esc(r.name)}" title="More">⋯</button>`}</div>
       ${slotMore === r.id ? `<div class="sc-opts">${r.foreign ? '' : `<button class="link" data-slot="fileSave" data-id="${r.id}">Save to a file</button>${r.season ? '' : `<button class="link" data-slot="fileAsk" data-id="${r.id}">Load a file here</button>`}`}<button class="link danger-link" data-slot="del" data-id="${r.id}">Delete this mountain</button></div>` : ''}
     </div></article>`;
 }
@@ -44921,7 +44964,7 @@ function heroCard(r, n) {
   const max = (GOALS[isCustomId(r.mt) ? 'custom' : r.mt] || []).length || 5;
   const level = r.name !== M.name ? `${M.level} · ${M.name}` : `${M.level} mountain`;
   const dup = r.foreign && ownCopyOf(r);
-  const warn = guestBackup(slotById(r.id)) ? 'Guest resort · on this device' : dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${maxMtns()} mountains already online` : r.behind ? 'Newest progress only on this device' : '';
+  const warn = guestBackup(slotById(r.id)) ? 'Guest resort · on this device' : dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${maxMtns()} mountains already online` : r.behind ? behindWord(r) : '';
   const play = live ? `<button class="btn play" id="startBtn">${has ? 'Play' : 'Start building'}</button>` : `<button class="btn play" data-slot="play" data-id="${r.id}">Play</button>`;
   const goals = (live ? state.sandbox : sum.sandbox) ? '<span class="goal-link static">Sandbox · unlimited money</span>'
     : `${live ? '<button class="link goal-link" id="mGoals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`;
@@ -44929,9 +44972,9 @@ function heroCard(r, n) {
     <div class="eyebrow"><i class="diff-dot" style="background:${M.dot}"></i><span ${live ? 'id="mLevel"' : ''}>${esc(level)}</span></div>
     <h2 ${live ? 'id="mName"' : ''}>${esc(r.name)}${sizeTag(M.size)}</h2>
     <p class="sc-when">${esc(r.when || sum.when || 'Not started yet')}${r.savedAt ? ` · <span>played ${ago(r.savedAt)}</span>` : ''}</p>${r.foreign ? '' : socialLine(r.id)}
-    ${warn ? `<span class="sc-badge${r.behind || r.full ? ' warn' : ''}">${esc(warn)}</span>` : ''}
+    ${warn ? `<span class="sc-badge${(r.behind && !keptCopy(r)) || r.full ? ' warn' : ''}">${esc(warn)}</span>` : ''}
     <div class="hero-row">${goals}${live && has ? lookPicker() : ''}</div>
-    <div class="actions">${play}<button class="btn secondary mine" data-slot="mine">Your mountains${n > 1 ? ` <i>${n}</i>` : ''}</button></div>
+    <div class="actions">${play}${keepBtn(r)}<button class="btn secondary mine" data-slot="mine">Your mountains${n > 1 ? ` <i>${n}</i>` : ''}</button></div>
   </article>`;
 }
 // Mountains but none chosen (the one you played was deleted): pick one.
@@ -45246,7 +45289,7 @@ async function titleClick(e) {
   if (act === 'pmOpen') return openSharedMountain(id, (PICKS.rows || []).find((r) => r.id === id)); // over the list, which stays open
   if (act === 'pmPlay') return pickPlay(b);
   if (act === 'newRoll') { newName = resortNameIdea(newName); for (const el of document.querySelectorAll('.newname-in')) el.value = newName; return; }
-  if (!['more', 'del', 'delNo', 'delYes', 'new', 'pickNo', 'look', 'adopt', 'fileSave', 'fileAsk', 'fileNo', 'fileLoad', 'fileNew'].includes(act)) closeMine(); // off to play, or another window
+  if (!['more', 'del', 'delNo', 'delYes', 'new', 'pickNo', 'look', 'adopt', 'keep', 'fileSave', 'fileAsk', 'fileNo', 'fileLoad', 'fileNew'].includes(act)) closeMine(); // off to play, or another window
   if (act === 'fileSave') return saveToFile(id);
   if (act === 'fileLoad' || act === 'fileNew') return pickResortFile(act === 'fileNew' ? 'new' : id); // straight from the tap: browsers only open the picker then
   if (act === 'cont') { if (!slots.active) setSandboxNext(false); return startFromTitle(); }
@@ -45272,6 +45315,7 @@ async function titleClick(e) {
   else if (act === 'delNo') slotAsk = null;
   else if (act === 'delYes') { slotAsk = null; await deleteMountain(id); return; }
   else if (act === 'adopt') return adoptMountain(id);
+  else if (act === 'keep') return keepBuilding(id);
   else if (act === 'play') return playSlot(id);
   renderSlots();
 }
@@ -45699,7 +45743,7 @@ function start(hot) {
     { let f = null; try { f = sessionStorage.getItem('mm.fileLoaded'); sessionStorage.removeItem('mm.fileLoaded'); } catch (e) { /* ignore */ }
       if (f) setTimeout(() => toast(`${f} is loaded from your file. Press Play to carry on.`), 600); }
     if (BOOT.then === 'start' && activeSlot()) {
-      startGame();
+      startGame(); keptStart();
       let pulled = null; try { pulled = sessionStorage.getItem(SAVE_KEY + '.pulled'); sessionStorage.removeItem(SAVE_KEY + '.pulled'); } catch (e) { /* ignore */ }
       if (pulled) setTimeout(() => toast(`You played further on another device, so that save is loaded here${pulled !== '1' ? ` (${pulled})` : ''}.`), 900);
     }
@@ -45752,6 +45796,7 @@ function start(hot) {
     buildStarter(true); select(null);
     schoolDemo();
   }
+  if (SEASON_SHUT) shutTry();
   if (PICK_DEMO) pickDemo();
   if (CALL_DEMO !== null) lastCallDemo();
   if (VOTE_DEMO !== null) voteDemo();
