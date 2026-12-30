@@ -7,8 +7,10 @@ First Tracks** (profit × happiness, three winters); the name **January Thaw**, 
 from the summit and a smaller summit for the greens**. First Tracks was the season beta's name only.
 
 Built on `claude/clever-shannon-jy58eh` (not published):
-- **Goliath** (`MOUNTAINS.goliath`, `GOL`): the game's first own Large map (`BIG_MTS`), about 2,170 ft. David, the small summit, and
+- **Goliath** (`MOUNTAINS.goliath`, `GOL`): the game's first own Large map (`BIG_MTS`), about 2,500 ft to the crest and 2,090 to the shoulder where the long blue starts. David, the small summit, and
   its green are on the starting land, and so is a tarn on the stream, a snowmaking pond with one pump (Phil, Dec 28); Goliath's summit and the west peak are to buy. Season-only, like Birch Hollow.
+  Its crest (`GOL.crest`, Phil, Dec 30) stands above a ring of drifting cloud (`clouds`, `driftClouds`), which clears while you build or zoom in, and glows at sunrise and dusk.
+  Tried and dropped the same day: a glacier (Phil didn't like the look), and a sharp horn ("not so pointy").
 - **`SEASONS['january-thaw']`**: `rules: 2`, `tag` (the badge), and `winters`: each year's own weather (`wxOf`) and a thaw on
   set January dates (`thawDay`). In order: a good one to build in and get snowmaking ready (Phil, Dec 28), then the warm one, then the
   harsh one with the wind and the ice.

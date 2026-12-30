@@ -29,6 +29,10 @@ export default async function ({ browser, url }) {
   eq([runs.green[0], runs.green[2]], [0, true], `David’s green, on your own land (${JSON.stringify(runs)})`);
   eq([runs.blue[0], runs.blue[2]], [1, false], `Goliath’s blue, on land to buy (${JSON.stringify(runs)})`);
   assert(runs.vert > 2000, `over 2,000 feet (${runs.vert})`);
+  // The crest above that shoulder: higher, ringed by cloud that clears while you build or zoom in, glowing at dusk, and a lift can reach the shoulder
+  const sky = await g.ev(`(() => { const top = (x, y) => heightAt(FU0 + x - HALF, FV0 - y - HALF) / VEX, C = mtScene.clouds, was = [state.tool, cam.viewH, state.cash], run = () => { for (let k = 0; k < 40; k++) driftClouds(0.05); return +C.k.toFixed(2); }, out = [top(...GOL.crest.a) - top(...GOL.sum) > 10];
+    cam.viewH = 220; state.tool = 'explore'; out.push(run()); state.tool = 'trail'; out.push(run()); state.tool = 'explore'; cam.viewH = 60; out.push(run()); cam.viewH = 220; out.push(run()); lookNow = 'dusk'; out.push(glowNow()); lookNow = 'night'; out.push(glowNow()); lookNow = null; [state.tool, cam.viewH] = was; return out; })()`);
+  eq(sky, [true, 1, 0, 0, 1, 1, 0], 'the crest, its clouds and its glow');
   // The winters: the same by date whatever else draws random numbers, each its own, with a thaw every January
   const winters = (stir) => `(() => { state.cmp = { id: 'january-thaw', run: 1, years: [] }; const out = []; for (const y of [1, 2, 3, 4]) { state.season = y; const wx = { pat: 'cloudy', left: 1, n: 0, days: [], mild: false }, a = []; for (let d = -16; d < 121; d++) { ${stir ? 'Math.random();' : ''} a.push(genDay(d, wx)); } out.push(a); } return out; })()`;
   const A = await g.ev(winters(false)), B = await h.ev(winters(true));
