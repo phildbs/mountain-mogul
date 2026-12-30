@@ -44,6 +44,11 @@ The challenges (Phil's ideas, Dec 29; built Dec 30). Same dates for everyone, fr
   rushing by road $95k. The Year 2 thaw, with guns: riding it out $804k, tickets $768k, stockpiling $741k (since made about $28k
   cheaper); without guns: $689k, $775k and $1,054k.
 
+First Tracks feedback (forum, Dec 30): too short, a month asked for, not finished Year 2 (thread 74); guests should count in the points
+(73; Phil: "should be incorporated somehow"); losing money every day at the start (30). Numbers that day: 193 entries, 104 still
+at opening day or before, 31 finished Year 1, 13 Year 2, 5 all three; of the 122 who joined in the first five days, 4 finished.
+Phil told players January Thaw will be longer: Jan 8 to 28 is 20 days, First Tracks was 15.
+
 Why shorter first steps matter: on Dec 28, 100 of First Tracks' 186 entries were still on opening day, 31 had finished a winter, 2 all three.
 
 ## The beta: First Tracks
