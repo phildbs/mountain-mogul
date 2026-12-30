@@ -22,7 +22,7 @@ export default async function ({ browser, url }) {
   const bad = await g.ev(`(() => { const L = world.lifts[0], t = realTrails()[0], s = t.samples[Math.floor(t.samples.length * 0.8)], p = (a, b) => (evalTubing(a, b, 4).problems[0] || ''), flat = { x: L.a.x + 10, z: L.a.z + 8 };
     const lod = world.buildings[0];
     return { flat: p({ x: flat.x + 12, z: flat.z }, flat), trail: evalTubing({ x: s.x, z: s.z - 6 }, { x: s.x, z: s.z + 7 }, 4).fit.left, hut: evalTubing({ x: lod.x, z: lod.z - 7 }, { x: lod.x, z: lod.z + 5 }, 4).fit.left, off: evalTubing({ x: 400, z: 0 }, { x: 412, z: 0 }, 4).fit.left }; })()`);
-  assert(/Too gentle/.test(bad.flat), `flat ground: ${bad.flat}`); assert(/property/.test(bad.off), `off the property: ${bad.off}`);
+  eq(bad.flat, '', 'flat ground is built up (scenario 378)'); assert(/property/.test(bad.off), `off the property: ${bad.off}`);
   assert(/crosses here|in the way/.test(bad.trail), `on a trail: ${bad.trail}`); assert(/in the way|crosses/.test(bad.hut), `on the lodge: ${bad.hut}`);
   // placed with two taps, either end first; the sheet and the ground say how many fit
   const D = await g.ev(`(() => { state.cash = 5e6; const h = findHills(8, (v) => v.max >= 3 && v.max <= 7)[0]; setTool('bld'); draft.btype = 'tubing'; renderSheet();

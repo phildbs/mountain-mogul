@@ -1,4 +1,4 @@
-// Keep building (5.6.2): after a season's cutoff its resort's card says so, and one tap copies it to your mountains with
+// Keep building (5.7.1): after a season's cutoff its resort's card says so, and one tap copies it to your mountains with
 // everything since, a day in progress included; it saves online, from this mountain or another, and full slots say so.
 import { openGame, eq, assert } from '../harness.mjs';
 export default async function ({ browser, url }) {
