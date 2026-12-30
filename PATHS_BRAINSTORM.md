@@ -76,11 +76,11 @@ I tested the ground on the four starting mountains: how much of the property can
 |---|---|---|
 | Winter | Cross-country skiing: two set tracks and a skating lane | Snowshoeing on packed snow |
 | Summer | Easy walks | Hiking |
-| Steepest | 12% | 20% in winter, 35% in summer |
+| Steepest | 12% | 25% in winter, 35% in summer |
 | Ground | Leveled a little, trees cut | Follows the ground, hardly any trees cut |
 | *First guess* cost | About twice a bike trail | About the same as a bike trail |
 
-- A narrow path with a stretch over 20% is simply a summer hike, and the card says so.
+- A narrow path with a stretch over 25% is simply a summer hike, and the card says so.
 - Paths start at a **trailhead**: base ground, or the top of a lift. From a lift top, hikers ride up and walk down.
 
 ### The Nordic center (new building)
@@ -134,7 +134,7 @@ I tested the ground on the four starting mountains: how much of the property can
 1. **A preview page first,** as with the rink and tubing: both path widths in winter and summer, a ski trail crossing, the four Nordic
    centers, the track groomer and the people. Phil judges the look before any rules are written.
 2. Drawing, joining, loops, crossings, moving, selling, undo and saves. Tried on real big resorts, not only empty mountains. **Built on the branch, Dec 30** (`?pathDemo=1`), with footbridges over the creek and a button that finds a gentler way.
-3. Winter guests, passes, rentals, the day report. Then summer hikers.
+3. Winter guests, passes, rentals, the day report. Then summer hikers. **Built on the branch, Dec 30**: the Nordic center ($140,000) and its groomer, viewpoints, trail shelters, cross-country skiers, snowshoers, hikers and walkers. Snowshoes go up to 25% (not 20%: too few narrow loops fit). Over 21 days on the demo resort (2.4 miles) trail passes and rentals took about $3,500 a day, 45 to 55 path guests midweek and 110 to 160 on a weekend.
 4. A demo link (`?pathDemo=1`), balance, guide, changelog, and the full GitHub run.
 
 ## Questions for Phil

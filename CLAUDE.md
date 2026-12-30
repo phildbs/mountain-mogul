@@ -36,8 +36,9 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   next VIP or any helicopter, follow the VIP, book a private lift, fly an injured guest out, jump to dusk, see the ice rink and place another; it never saves.
   For two-way lifts, `?twoDemo=1` opens a starter resort at 9:30 with a level two-way express quad along the base to a second lift, and
   buttons to follow a rider each way and place another; it never saves.
-  For path changes (hiking, cross-country skiing, snowshoeing), `?pathDemo=1` opens a starter resort with a loop over the creek, a path
-  across the ski trail and one from the lift's top, and buttons for winter and summer, to draw one and to load a 26-lift resort; it never saves.
+  For path changes (hiking, cross-country skiing, snowshoeing), `?pathDemo=1` opens a starter resort on a Saturday with four paths,
+  a Nordic center, viewpoints and a shelter, and buttons for winter and summer, to follow a skier, snowshoer, hiker or the track groomer,
+  finish the day for its report, build more and load a 26-lift resort; it never saves.
   For player page and Your profile changes, `?profileDemo=1` opens Your profile as MossQuake (public data only, with a sample season
   badge until the real ones are out): pick a look, Save (this tab only) and See my page; it never saves.
 - **Only merge to `main` when Phil says "Publish".** Then `git merge --ff-only <branch>` and push. Approval

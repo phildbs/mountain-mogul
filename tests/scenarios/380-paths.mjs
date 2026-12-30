@@ -1,6 +1,6 @@
 // Paths (Dec 30): wide and narrow ways for cross-country skis, snowshoes and hikers, drawn point by point under Trails.
 // They climb and drop, close into loops, join each other, go over ski trails and (on footbridges) the creek, and need a
-// way in: base ground, a lift's top or another path. Only drawing, changing, selling and saving them so far.
+// way in: base ground, a lift's top or another path. Who uses them is in 381.
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 const HELP = `window.__P = { ev: (pts, type, self) => evalPath(pts.map(([x, z]) => ({ x, z })), type, self), has: (v, re) => v.problems.some((p) => re.test(p)),
   lay: (pts, type) => { let C = pts.map(([x, z]) => ({ x, z })), v = evalPath(C, type); if (v.problems.length) { const r = gentlerPath(C, type); if (r) v = r.v; } if (v.problems.length) throw new Error('path: ' + v.problems); const b = commitBuilding(v, type, v.x, v.z, 0); state.cash -= v.cost; computeNetwork(); syncLabels(); return b; },
