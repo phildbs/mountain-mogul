@@ -95,12 +95,12 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`(() => { const P = { cells: new Array(100).fill(0) }; return pumpsFor(P) * PUMP_GUNS >= pondGunsOf(P); })()`), true, 'free pumps cover all a pond ran before');
 
   // a First Tracks entry: the old snowmaking, to the dollar, until the season is over
-  const ft = await g.ev(`(() => { const S = SEASONS['first-tracks'], keep = S.closes; state.snw = null; state.cmp = { id: 'first-tracks', run: 1, years: [] };
-    S.closes = '2099-01-01T00:00:00Z'; ensureSnw(true); const during = state.snw;
+  const ft = await g.ev(`(() => { const S = SEASONS['first-tracks'], keep = [S.closes, S.locks]; state.snw = null; state.cmp = { id: 'first-tracks', run: 1, years: [] };
+    S.closes = S.locks = '2099-01-01T00:00:00Z'; ensureSnw(true); const during = state.snw;
     for (const t of realTrails()) { t.sm = { on: true, mode: 'always', target: 30 }; t.machine = 0; } const r = runSnowmaking({ hi: 30, lo: 15, type: 'sunny' }), m = realTrails().map((t) => t.machine);
     for (const t of realTrails()) t.machine = 0; const o = runSnowmakingOld(15), m2 = realTrails().map((t) => t.machine);
     const card = (() => { select({ kind: 'manage', obj: 'snow' }); return /Tonight’s snowmaking/i.test($('sheet').innerText); })();
-    S.closes = '2020-01-01T00:00:00Z'; S.locks = '2019-01-01T00:00:00Z'; ensureSnw(true); const after = !!state.snw; S.closes = keep; state.cmp = null;
+    S.closes = '2020-01-01T00:00:00Z'; S.locks = '2019-01-01T00:00:00Z'; ensureSnw(true); const after = !!state.snw; [S.closes, S.locks] = keep; state.cmp = null;
     return { during, same: JSON.stringify([r, m]) === JSON.stringify([o, m2]), made: m[0], card, after }; })()`);
   eq([ft.during, ft.same, ft.card, ft.after], [null, true, false, true], 'First Tracks keeps the old snowmaking until it closes');
   assert(ft.made > 0, 'and it makes snow');

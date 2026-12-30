@@ -39,12 +39,14 @@ export default async function ({ browser, url }) {
     return { a, left, xc: (r.paths || {}).xc || 0, rev: r.rev.nordic || 0, lost: x.lost }; })()`);
   eq(rule, { a: [false, true, true, false], left: 0, xc: 0, rev: 0, lost: 0 }, 'steep paths wait for summer, and there is no cross-country without a center');
 
-  // First Tracks: not on the menus, not placed
+  // First Tracks: not on the menus and not placed until its scores lock
   const ft = await g.ev(`(() => { __D.night(); const keep = state.cmp, C = [{ x: -30, z: 50 }, { x: -50, z: 46 }, { x: -62, z: 50 }], has = (q) => !!$('sheet').querySelector(q);
     const look = () => { const o = []; setTool('trail'); renderSheet(); o.push(has('[data-v=pathw]')); setTool('bld'); draft.btype = null; setBTab('leisure'); renderSheet(); o.push(has('[data-v=nordic]'), has('[data-v=rink]')); setBTab('decor'); renderSheet(); o.push(has('[data-v=viewpoint]'), has('[data-v=bench]'), evalPath(C, 'pathn').problems.some((p) => /this season/.test(p))); setTool('explore'); return o; };
-    state.cmp = { id: 'first-tracks', run: 1, y: 1, years: [] }; const a = [pathsOk(), ...look()]; state.cmp = keep; return [a, look()]; })()`);
-  // (once First Tracks is over everything is open again, so then both are the same)
-  eq(ft, [ft[0][0] ? [true, true, true, true, true, true, false] : [false, false, false, true, false, true, true], [true, true, true, true, true, false]], 'no paths in a First Tracks entry, and back outside it');
+    const S = SEASONS['first-tracks'], k0 = [S.locks, S.closes], far = '2099-01-01T00:00:00Z', past = '2020-01-01T00:00:00Z'; state.cmp = { id: 'first-tracks', run: 1, y: 1, years: [] };
+    S.locks = S.closes = far; const during = look(); S.locks = past; const voting = [...look(), tubeOk(), heliOk(), hrsOk(), bigOk(), snwSeason()]; visiting = { id: 'x', name: 'X' }; const visit = [pathsOk(), tubeOk(), heliOk(), hrsOk(), bigOk(), snwSeason()]; visiting = null;
+    S.closes = past; const over = look(); [S.locks, S.closes] = k0; state.cmp = keep; return { during, voting, visit, over, not: look() }; })()`);
+  const all = [true, true, true, true, true, false];
+  eq(ft, { during: [false, false, true, false, true, true], voting: [...all, true, true, true, true, true], visit: [false, false, false, false, false, false], over: all, not: all }, 'no paths in an open season; everything once scores lock, but a visited entry plays as it was entered until the votes are in');
 
   // summer: hikers and walkers, free; hikers come even with every lift shut
   const sum = await g.ev(`(() => { __D.night(); enterSummer(); openDay(); const a = __D.run(), r = state.lastReport; __D.night(); for (const L of world.lifts) L.open = false; computeNetwork(); openDay(); const opened = state.phase === 'open', b = __D.run(), q = state.lastReport;
