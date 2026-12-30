@@ -25,6 +25,9 @@ function slotsOf(d, me) {
     const own = d.rows.filter((r) => r.season === id && r.public), pts = (r) => (Array.isArray(r.summary?.cmp?.years) ? r.summary.cmp.years : []);
     const top = own.filter((r) => pts(r).length).sort((a, b) => pts(b).reduce((x, y) => x + y, 0) - pts(a).reduce((x, y) => x + y, 0) || String(a.season_at).localeCompare(String(b.season_at))).slice(0, 3);
     const n = (r) => (d.votes || []).filter((v) => v.season === id && v.mountain_id === r.id).length, pics = own.filter((r) => (d.gallery || []).some((g) => g.mountain_id === r.id));
+    const placed = own.filter((r) => pts(r).length).sort((a, b) => pts(b).reduce((x, y) => x + y, 0) - pts(a).reduce((x, y) => x + y, 0) || String(a.season_at).localeCompare(String(b.season_at)));
+    d.places = [...placed.map((r, i) => ({ user: r.owner, season: id, name: 'First Tracks', list: 'points', place: i + 1, of: placed.length, score: pts(r).reduce((x, y) => x + y, 0) })),
+      ...pics.map((r) => ({ user: r.owner, season: id, name: 'First Tracks', list: 'votes', place: pics.filter((o) => n(o) > n(r)).length + 1, of: pics.length, score: n(r) })).filter((p) => p.score && p.place <= 3)];
     d.prizes = [...new Set([...top, ...pics.filter((r) => n(r) && pics.filter((o) => n(o) > n(r)).length < 3)].map((r) => r.owner))];
   }
   return 5 + ((d.prizes || []).includes(me) ? 1 : 0);
@@ -436,6 +439,7 @@ function query(table) {
         e.sort((a, b) => (b.n > 0) - (a.n > 0) || b.score - a.score || (a.n > 0 ? String(a.at).localeCompare(String(b.at)) : 0) || (b.live ?? -1e15) - (a.live ?? -1e15) || String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
         return { data: e.map(({ n, ...r }, i) => ({ rank: n > 0 ? i + 1 : null, ...r })), error: null };
       }
+      if (fn === 'season_badges') { if (d.noPrize) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }; slotsOf(d, me); put(d); return { data: (d.places || []).filter((p) => p.user === args.pid).map(({ user, ...p }) => p), error: null }; }
       if (fn === 'my_mountain_slots') { if (d.noPrize) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }; const n = slotsOf(d, me); put(d); return { data: n, error: null }; }
       if (fn === 'season_vote') { // three votes each, signed-in players only, not your own, while voting
         const at = seasonAt(d, args.pid), V = d.votes || (d.votes = []);
