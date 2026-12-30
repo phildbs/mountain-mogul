@@ -57,7 +57,12 @@ and the other one is Season 2's. Same winters, dates and challenges on either.
   the cliffs were tried and dropped (Phil, Dec 30); the rock is painted in broken bands with snowy ledges (`ledges`). The lake is the snowmaking water, one pump to start, and can't be filled in.
 - Dates (Eastern): Phil has approved it by Sun Jan 3; voting Mon Jan 4 to Thu Jan 7, 6 PM; the season opens Fri Jan 8, 6 PM on the
   winner. Not ready in time: no vote, Goliath, and Horseshoe Basin waits for Season 2.
-- Still to build: the vote (a card on the title with both pictures, guests too, one vote an account; one additive table).
+- The vote (built Dec 30, `MAP_VOTE`, scenario 376): a card on the title, on top until you've voted, with both pictures and a look round
+  each in 3D (`?tour=`). It opens and closes by itself (Mon Jan 4 9 AM to Thu Jan 7 6 PM Eastern). **No SQL:** votes go in the retired
+  roadmap's table, `roadmap_votes`, under the idea `s1-mountain` (1 Goliath, -1 Horseshoe Basin), one a player, guests too. The server
+  doesn't close it, so count at the close:
+  `select v.vote, coalesce(u.is_anonymous, false) guest, count(*) from roadmap_votes v join auth.users u on u.id = v.user_id where v.idea = 's1-mountain' and v.created_at < '2027-01-07 23:00+00' group by 1, 2;`
+  Then set `MAP_VOTE.won` and `SEASONS['january-thaw'].mt` to the winner, and `SEASON_NOW` for the opening. Needs Phil's "Publish" twice: before Jan 4, and Jan 7 or 8.
 
 First Tracks feedback (forum, Dec 30): too short, a month asked for, not finished Year 2 (thread 74); guests should count in the points
 (73; Phil: "should be incorporated somehow"); losing money every day at the start (30). Numbers that day: 193 entries, 104 still

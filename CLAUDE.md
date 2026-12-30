@@ -38,6 +38,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   with buttons to see that again, fly the part in, see the thaw forecast and play to the next morning; it never saves.
   January Thaw itself, before it opens: `?seasonTry=january-thaw` (on Goliath), or add `&seasonMt=horseshoe` for Horseshoe Basin, the other
   mountain in the season's map vote; its resort saves on that device only.
+  For the vote on Season 1's mountain, `?mapVoteDemo=1` shows its card on the title with made-up totals (`=closed`: once it's over), and
+  `?tour=goliath` or `?tour=horseshoe` looks round a mountain on its own; votes go nowhere and nothing saves.
   For two-way lifts, `?twoDemo=1` opens a starter resort at 9:30 with a level two-way express quad along the base to a second lift, and
   buttons to follow a rider each way and place another; it never saves.
 - **Only merge to `main` when Phil says "Publish".** Then `git merge --ff-only <branch>` and push. Approval
