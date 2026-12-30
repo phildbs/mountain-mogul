@@ -6,6 +6,7 @@
   const sess = () => JSON.parse(localStorage.getItem('FAKE_SESSION') || 'null');
   const setSess = (s) => s ? localStorage.setItem('FAKE_SESSION', JSON.stringify(s)) : localStorage.removeItem('FAKE_SESSION');
   let listeners = [];
+  const tidy = (t) => String(t || '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 200); // forum_tidy
   const mkUser = (id, anon, email) => { const d = db(); d.users[id] = { anon }; put(d); return { id, is_anonymous: anon, email: email || '', identities: anon ? [] : [{ provider: 'google', identity_data: { email } }] }; };
   const uid = () => (sess() || {}).user?.id;
   window.__fakeSwitch = (id, email) => { const s = { user: mkUser(id, false, email) }; setSess(s); listeners.forEach((f) => f('SIGNED_IN', s)); };
@@ -96,7 +97,8 @@ function query(table) {
       // profiles: public ones (and your own) readable; written only through set_profile
       if (table === 'profiles') {
         if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table profiles' } };
-        let rows = Object.entries(d.profiles || {}).map(([id, p]) => ({ id, ...p })).filter((p) => p.public || p.id === me);
+        if (d.noLooks && /banner|patch/.test(q.cols)) return { data: null, error: { code: '42703', message: 'column profiles.banner does not exist' } };
+        let rows = Object.entries(d.profiles || {}).map(([id, p]) => ({ id, bio: '', banner: 'photo', patch: 'initial', ...p })).filter((p) => p.public || p.id === me);
         for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v);
         for (const [c, v] of q.ins || []) rows = rows.filter((r) => v.includes(r[c]));
         return { data: q.single ? rows[0] || null : rows, error: null };
@@ -339,7 +341,7 @@ function query(table) {
       const inSave = (c) => /^\w+:save(->\w+)*->>?\w+$/.test(c) && c.split(/:|->>?/); // alias:save->>field or alias:save->part->field, like the real one
       for (const [c, up] of q.ord.slice().reverse()) rows = rows.slice().sort((x, y) => (x[c] === y[c] ? 0 : (x[c] < y[c] ? -1 : 1) * (up ? 1 : -1))); // order and limit, like the real one
       if (q.lim) rows = rows.slice(0, q.lim);
-      for (const c of cols) if (c !== '*' && !inSave(c) && !['id', 'owner', 'summary', 'public', 'updated_at', 'save', 'photo', 'season'].includes(c)) return { data: null, error: { code: '42703', message: 'column mountains.' + c + ' does not exist' } };
+      for (const c of cols) if (c !== '*' && !inSave(c) && !['id', 'owner', 'summary', 'public', 'updated_at', 'save', 'photo', 'season', ...(d.noLooks ? [] : ['featured'])].includes(c)) return { data: null, error: { code: '42703', message: 'column mountains.' + c + ' does not exist' } };
       const data = rows.map((r) => Object.fromEntries(cols.map((c) => { const j = inSave(c); return j ? [j[0], j.slice(2).reduce((o, k) => o?.[k], r.save) ?? null] : [c, r[c] ?? (c === 'photo' ? null : undefined)]; })));
       return { data: q.single ? data[0] || null : data, error: null };
     };
@@ -933,17 +935,26 @@ function query(table) {
         if (fn === 'clear_profile_bio') { if (!(d.users[me] || {}).boss) return { data: null, error: { code: '42501', message: 'not_allowed' } }; if ((d.profiles || {})[args.pid]) d.profiles[args.pid].bio = ''; put(d); return { data: null, error: null }; }
         if (!me || (d.users[me] || {}).anon) return { data: null, error: { code: '42501', message: 'sign_in_needed' } };
         const p = (d.profiles || {})[me]; if (!p) return { data: null, error: { code: '22023', message: 'name_needed' } };
-        const b = String(args.pbio || '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 200);
+        const b = tidy(args.pbio);
         if (/\bshit\b/i.test(b)) return { data: null, error: { code: '22023', message: 'not_friendly' } };
         p.bio = b; put(d); return { data: b, error: null };
       }
-      if (fn !== 'set_profile') return { data: null, error: { message: 'no function ' + fn } };
+      if (fn === 'save_profile' && d.noLooks) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.save_profile' } };
+      if (fn !== 'set_profile' && fn !== 'save_profile') return { data: null, error: { message: 'no function ' + fn } };
       if (!me || (d.users[me] || {}).anon) return { data: null, error: { code: '42501', message: 'sign_in_needed' } };
       const n = String(args.pname || '').replace(/\s+/g, ' ').trim().slice(0, 24);
       if (!n) return { data: null, error: { code: '22023', message: 'name_needed' } };
       if (Object.entries(d.profiles || {}).some(([id, p]) => id !== me && p.name.trim().toLowerCase() === n.toLowerCase())) return { data: null, error: { code: '23505', message: 'name_taken' } }; // supabase/profile-names.sql
-      (d.profiles || (d.profiles = {}))[me] = { name: n, public: !!args.ppublic };
+      const bio = tidy(args.pbio); // save_profile (supabase/profile-looks.sql): refused whole, or saved whole
+      if (fn === 'save_profile') {
+        if (/\bshit\b/i.test(bio)) return { data: null, error: { code: '22023', message: 'not_friendly' } };
+        if (!['photo', 'day', 'dusk', 'night'].includes(args.pbanner) || !['initial', 'pines', 'peaks', 'lift'].includes(args.ppatch)) return { data: null, error: { code: '22023', message: 'bad_look' } };
+        if (args.pfeatured && !d.rows.some((r) => r.id === args.pfeatured && r.owner === me && r.public && !r.season)) return { data: null, error: { code: '22023', message: 'feature_gone' } };
+        for (const r of d.rows) if (r.owner === me && !r.season) r.featured = r.id === args.pfeatured;
+      }
+      const look = fn === 'save_profile' ? { bio, banner: args.pbanner, patch: args.ppatch } : {};
+      (d.profiles || (d.profiles = {}))[me] = { ...d.profiles[me], name: n, public: !!args.ppublic, ...look };
       for (const r of d.rows) if (r.owner === me) r.summary = { ...r.summary, creator: args.ppublic ? n : '' };
-      put(d); return { data: { name: n, public: !!args.ppublic }, error: null };
+      put(d); return { data: { name: n, public: !!args.ppublic, ...look, ...(fn === 'save_profile' ? { featured: args.pfeatured || null } : {}) }, error: null };
   }
 })();

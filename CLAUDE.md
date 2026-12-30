@@ -42,6 +42,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   `?tour=goliath` or `?tour=horseshoe` looks round a mountain on its own; votes go nowhere and nothing saves.
   For two-way lifts, `?twoDemo=1` opens a starter resort at 9:30 with a level two-way express quad along the base to a second lift, and
   buttons to follow a rider each way and place another; it never saves.
+  For player page and Your profile changes, `?profileDemo=1` opens Your profile as MossQuake (public data only, with a sample season
+  badge until the real ones are out): pick a look, Save (this tab only) and See my page; it never saves.
 - **Only merge to `main` when Phil says "Publish".** Then `git merge --ff-only <branch>` and push. Approval
   for one change doesn't cover the next.
 - **Most players are on desktop; Phil tests on his phone.** Design for a mouse and keyboard first, and make sure it also
