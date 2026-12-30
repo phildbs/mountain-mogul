@@ -6,6 +6,9 @@ summer and grooming code. Numbers marked *first guess* get tuned in a test resor
 **Phil's answers (Dec 30):** yes to all five recommendations at the end: one path for both seasons, all of release 1 together, the track
 groomer comes with the Nordic center, hiking is free, and biathlon waits for release 2. The tubing fix (thread 78) went out in 5.7.0.
 
+**Preview:** `paths-preview.html` shows both paths in winter and summer, the four Nordic centers, a ski trail crossing, the viewpoint, the
+shelter, the track groomer at work and the people. It also has a footbridge over a creek, which wasn't in the plan below.
+
 ## The short version
 1. **One new thing to draw, a path, gives four activities.** A wide path is cross-country skiing in winter and an easy walk in
    summer. A narrow path is snowshoeing in winter and hiking in summer. Draw it once and it works all year.
@@ -129,7 +132,7 @@ I tested the ground on the four starting mountains: how much of the property can
 
 ## Order of work for release 1
 1. **A preview page first,** as with the rink and tubing: both path widths in winter and summer, a ski trail crossing, the four Nordic
-   centres, the track groomer and the people. Phil judges the look before any rules are written.
+   centers, the track groomer and the people. Phil judges the look before any rules are written.
 2. Drawing, joining, loops, crossings, moving, selling, undo and saves. Tried on real big resorts, not only empty mountains.
 3. Winter guests, passes, rentals, the day report. Then summer hikers.
 4. A demo link (`?pathDemo=1`), balance, guide, changelog, and the full GitHub run.
