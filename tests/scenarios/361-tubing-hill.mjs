@@ -100,8 +100,8 @@ export default async function ({ browser, url }) {
   // summer: shut, and its made snow gone
   eq(await g.ev(`(() => { const B = world.buildings.find((B) => B.tub); state.summer = true; const a = [offSeason(B), tubeHills()]; styleSnowVisuals(); const v = tubeTop(B).visible; state.summer = false; styleSnowVisuals(); return [...a, v, tubeTop(B).visible]; })()`), [true, false, false, true], 'shut for the summer');
   // First Tracks: not on the menu, not placed, not planned
-  const Z = await g.ev(`(() => { const keep = state.cmp, h = findHills(4)[0]; state.cmp = { id: 'first-tracks', run: 1, y: 1, years: [] }; const on = tubeOk(); setTool('bld'); draft.btype = null; setBTab('leisure'); renderSheet(); const menu = !!$('sheet').querySelector('[data-action=pickB][data-v=tubing]'), rink = !!$('sheet').querySelector('[data-action=pickB][data-v=rink]'), p = evalTubing(h.top, h.foot, 4).problems;
-    state.cmp = keep; renderSheet(); return { on, menu, rink, p, back: !!$('sheet').querySelector('[data-action=pickB][data-v=tubing]') }; })()`);
+  const Z = await g.ev(`(() => { const keep = state.cmp, h = findHills(4)[0]; const SS = SEASONS['first-tracks'], k0 = [SS.locks, SS.closes]; SS.locks = SS.closes = '2099-01-01T00:00:00Z'; state.cmp = { id: 'first-tracks', run: 1, y: 1, years: [] }; const on = tubeOk(); setTool('bld'); draft.btype = null; setBTab('leisure'); renderSheet(); const menu = !!$('sheet').querySelector('[data-action=pickB][data-v=tubing]'), rink = !!$('sheet').querySelector('[data-action=pickB][data-v=rink]'), p = evalTubing(h.top, h.foot, 4).problems;
+    state.cmp = keep; [SS.locks, SS.closes] = k0; renderSheet(); return { on, menu, rink, p, back: !!$('sheet').querySelector('[data-action=pickB][data-v=tubing]') }; })()`);
   eq([Z.on, Z.menu, Z.rink, Z.back], [false, false, true, true], 'no tubing in a First Tracks entry, and back outside it'); assert(/this season/.test(Z.p.join()), Z.p.join());
   eq(g.errors, [], 'no page errors');
   await g.page.close();

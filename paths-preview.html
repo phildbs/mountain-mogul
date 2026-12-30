@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Paths preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=Figtree:wght@400;500;600;700&display=swap">
+<style>
+:root { --ink: #14243a; --ink-2: #51627a; --line: rgba(20,36,58,.12); --panel: rgba(247,250,254,.92); }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #c9d6e2; font: 14px Figtree, system-ui, sans-serif; color: var(--ink); touch-action: none; }
+canvas { display: block; }
+.panel { position: absolute; z-index: 2; left: 10px; right: 10px; max-width: 380px; box-sizing: border-box; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; box-shadow: 0 4px 18px #14243a22; }
+#ui { top: calc(10px + env(safe-area-inset-top, 0px)); }
+#note { bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+@media (min-width: 900px) { #note { left: 14px; max-width: 460px; } }
+h1, h2 { font: 800 24px 'Big Shoulders Display', 'Arial Narrow', sans-serif; text-transform: uppercase; margin: 0; flex: 1; }
+h2 { font-size: 20px; }
+.top { display: flex; align-items: center; gap: 8px; }
+#fold { border: 0; background: none; font-size: 20px; min-width: 40px; min-height: 36px; cursor: pointer; color: var(--ink-2); }
+#ui.folded .body { display: none; }
+.lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-2); margin: 10px 0 5px; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chips button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 8px 12px; font: 600 12.5px Figtree, sans-serif; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.chips button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+#looks { flex-wrap: nowrap; overflow-x: auto; touch-action: pan-x; margin: 0 -12px 8px; padding: 0 12px; scrollbar-width: none; }
+#looks::-webkit-scrollbar { display: none; }
+@media (min-width: 900px) { #looks { flex-wrap: wrap; } }
+.help { margin: 6px 0 0; font-size: 13px; line-height: 1.42; color: var(--ink-2); }
+#err { position: absolute; z-index: 5; bottom: 10px; left: 10px; right: 10px; background: #fee; color: #900; padding: 10px; border-radius: 10px; display: none; white-space: pre-wrap; }
+</style>
+</head><body>
+<div id="ui" class="panel">
+  <div class="top"><h1>Paths</h1><div class="chips" id="seasons"></div><button id="fold" aria-label="Fold the panel">–</button></div>
+  <div class="body">
+    <div class="lbl">Style of the buildings</div><div class="chips" id="themes"></div>
+    <div class="lbl">Light</div><div class="chips" id="lights"></div>
+    <p class="help">Planned, not in the game yet. Drag to turn, pinch or scroll to zoom, two fingers or right-drag to move.</p>
+  </div>
+</div>
+<div id="note" class="panel">
+  <div class="chips" id="looks" role="group" aria-label="Look at"></div>
+  <h2 id="noteHead"></h2><p class="help" id="noteText"></p>
+</div>
+<div id="err"></div>
+<script src="vendor/three.min.js"></script>
+<script type="text/plain" id="models">
+/* ---------- PATHS: models ----------
+   Written against the game's own parts (Kit, bx, hall, BM, BIG_SHELL), so they can move into index.html as they are. */
+const PATH_OAR = 0xf08a24, PATH_TEAL = 0x2a8a8c, XC_COLS = [0xd94f2a, 0x2a8a8c, 0xe0a21b, 0x8a4fd1, 0xf2f2f2, 0x24272e];
+const STOVE_FIRE = new THREE.MeshBasicMaterial({ color: 0xff9436 }); STOVE_FIRE.userData.noShadow = true; // lit day and night
+const ovalGeo = (w, l, h = 0.014) => new THREE.CylinderGeometry(0.5, 0.5, h, 12).scale(w, 1, l);
+// A signpost board with words: the board, its post, and which way it faces.
+function pathSign(k, x, y, z, text, col, w = 0.6, ry = 0) {
+  k.push(x, y, z, ry);
+  k.add(bx(0.045, 0.62, 0.045), BM.dark, 0, 0.31, -0.03);
+  sign(k, 'rink', 0, 0.56, 0, w, text, col);
+  k.pop();
+}
+// A rack of cross-country skis: longer and thinner than downhill ones.
+function xcRack(k, x, z, n, ry = 0, full = true) {
+  k.push(x, 0, z, ry);
+  k.add(bx(n * 0.075 + 0.1, 0.04, 0.05), BM.dark, 0, 0.36, 0);
+  for (const s of [-1, 1]) k.add(bx(0.04, 0.38, 0.04), BM.dark, s * (n * 0.0375 + 0.05), 0.19, 0);
+  if (full) for (let i = 0; i < n; i++) k.add(bx(0.022, 0.62, 0.012), accentMat(XC_COLS[(i * 5 + n) % XC_COLS.length]), -n * 0.0375 + i * 0.075 + 0.0375, 0.31, 0.045, -0.16);
+  k.pop();
+}
+// The Nordic center: passes and rentals in the hall, a small café with a stove beside it, and a lean-to for its track
+// groomer. In summer the skis are put away and hikers use the café.
+function modelNordic(theme = 'classic', summer = false, home = true) {
+  const k = new Kit(), S = BIG_SHELL[theme], retro = theme === 'retro', trim = S.trim(), teal = accentMat(PATH_TEAL);
+  S.hall(k, { x: -0.45, w: 2.7, d: 1.5, h: 0.72, rise: 0.56, z: -0.5, chimney: 0, paint: 0x719082 });
+  S.hall(k, { x: 1.75, w: 1.45, d: 1.7, h: 0.72, rise: 0.66, z: -0.45, chimney: 1, paint: 0xd4a842, gableFront: true });
+  const f = 0.26;
+  door(k, -0.45, f, 0.46, 0.32, BM.dark);
+  // the pass and rental hatch
+  k.add(bx(0.66, 0.32, 0.05), BM.dark, -1.25, 0.42, f + 0.02); k.add(bx(0.58, 0.26, 0.06), BM.glow, -1.25, 0.42, f + 0.025);
+  k.add(bx(0.76, 0.05, 0.2), trim, -1.25, 0.26, f + 0.12); k.add(bx(0.86, 0.05, 0.42), teal, -1.25, 0.64, f + 0.17, 0.35);
+  sign(k, 'rink', -0.45, theme === 'modern' ? 1.12 : theme === 'scandi' ? 1.06 : 0.93, f + (theme === 'classic' ? 0.26 : retro ? 0.3 : 0.06), 1.25, 'NORDIC CENTER', PATH_TEAL);
+  // snowshoes hung on the wall, right of the door
+  for (let i = 0; i < 3; i++) for (const s of [-1, 1]) k.add(ovalGeo(0.075, 0.2, 0.02).rotateX(Math.PI / 2), accentMat([PATH_OAR, 0xd94f2a, 0xe0a21b][i]), 0.1 + i * 0.27 + s * 0.045, 0.42, f + 0.05);
+  k.add(bx(0.8, 0.03, 0.03), BM.dark, 0.37, 0.54, f + 0.05);
+  S.deck(k, 0.15, 0.68, 4.7, 0.86);
+  door(k, 1.75, 0.45, 0.46, 0.3, BM.wood);
+  for (const [x, z] of [[1.35, 1.7], [2.3, 1.75]]) picnic(k, x, z, 0.1);
+  k.push(-0.95, 0.1, 0.9); k.add(bx(0.62, 0.04, 0.15), BM.wood, 0, 0.13, 0); for (const s of [-1, 1]) k.add(bx(0.04, 0.12, 0.13), BM.dark, s * 0.25, 0.06, 0); k.seat(-0.15, 0.14, 0, 0); k.seat(0.15, 0.14, 0, 0); k.pop(); // a bench to put boots on
+  xcRack(k, -1.55, 1.42, 9, 0, !summer); xcRack(k, -0.6, 1.42, 9, 0, !summer);
+  // the path map: a loop and a walk up to a viewpoint
+  k.push(0.45, 0, 1.45);
+  for (const s of [-1, 1]) k.add(bx(0.05, 0.66, 0.05), BM.dark, s * 0.31, 0.33, 0);
+  k.add(bx(0.6, 0.4, 0.04), BM.white, 0, 0.44, 0.02); k.add(bx(0.72, 0.05, 0.16), trim, 0, 0.69, 0.02);
+  k.add(new THREE.TorusGeometry(0.1, 0.011, 5, 18).scale(1.35, 0.85, 1), teal, 0.08, 0.4, 0.045);
+  for (const [x, y, r] of [[-0.11, 0.47, 0.6], [-0.17, 0.53, -0.7], [-0.13, 0.575, 0.5]]) k.add(bx(0.1, 0.014, 0.01), accentMat(PATH_OAR), x, y, 0.045, 0, 0, r);
+  k.pop();
+  // the lean-to, with the track groomer in it when it's home
+  k.push(-2.55, 0, -0.4);
+  for (const x of [-0.5, 0.5]) for (const z of [-0.75, 0.75]) k.add(bx(0.06, z > 0 ? 0.8 : 0.66, 0.06), trim, x, (z > 0 ? 0.8 : 0.66) / 2, z);
+  k.add(bx(1.0, 0.6, 0.05), trim, 0, 0.3, -0.76);
+  k.add(bx(1.2, 0.06, 1.75), theme === 'classic' ? BM.roof : accentMat(0x394449), 0, 0.76, 0, -0.09); k.add(bx(1.14, 0.05, 1.68), BM.snow, 0, 0.81, 0, -0.09);
+  if (home) { k.push(0, 0, -0.02); modelTrackGroomer(k); k.pop(); }
+  k.pop();
+  for (let i = 0; i < 3; i++) { const x = 2.75, z = -0.3 + i * 0.6; k.add(bx(0.03, 1.15, 0.03), BM.white, x, 0.57, z); k.add(bx(0.02, 0.42, 0.17), accentMat([PATH_TEAL, PATH_OAR, 0xf2f2f2][i]), x, 0.92, z + 0.1); } // feather flags
+  return k;
+}
+// The track groomer: narrower than the ones on the ski trails. Its tiller lays the skating lane and the two pans
+// behind press a pair of grooves for classic skis down each side (+z is the front).
+function modelTrackGroomer(k = new Kit()) {
+  const body = accentMat(PATH_TEAL), steel = accentMat(0xb7bdc5), rub = accentMat(0x2a2d33);
+  for (const s of [-1, 1]) {
+    k.add(bx(0.1, 0.1, 0.52), rub, s * 0.15, 0.06, 0.05);
+    for (const z of [0.31, -0.21]) k.add(new THREE.CylinderGeometry(0.05, 0.05, 0.1, 10).rotateZ(Math.PI / 2), rub, s * 0.15, 0.06, z);
+    for (let i = 0; i < 6; i++) k.add(bx(0.105, 0.01, 0.022), steel, s * 0.15, 0.115, -0.18 + i * 0.09);
+  }
+  k.add(bx(0.23, 0.08, 0.56), body, 0, 0.14, 0.05); k.add(bx(0.27, 0.08, 0.17), body, 0, 0.21, 0.24);
+  k.add(bx(0.29, 0.19, 0.27), body, 0, 0.27, 0.01);
+  k.add(bx(0.24, 0.11, 0.012), BM.glass, 0, 0.3, 0.148); k.add(bx(0.24, 0.1, 0.012), BM.glass, 0, 0.3, -0.128);
+  for (const s of [-1, 1]) k.add(bx(0.012, 0.11, 0.2), BM.glass, s * 0.147, 0.3, 0.01);
+  k.add(bx(0.31, 0.03, 0.29), BM.white, 0, 0.38, 0.01);
+  for (const x of [-0.09, 0, 0.09]) k.add(bx(0.05, 0.022, 0.012), BM.glow, x, 0.405, 0.12);
+  k.add(new THREE.CylinderGeometry(0.02, 0.02, 0.035, 8), accentMat(0xf2a516), 0, 0.41, -0.08);
+  for (const s of [-1, 1]) k.add(bx(0.05, 0.03, 0.012), BM.glow, s * 0.09, 0.215, 0.328);
+  k.add(bx(0.5, 0.1, 0.03), steel, 0, 0.08, 0.42, -0.15); // the blade
+  for (const s of [-1, 1]) k.add(bx(0.025, 0.025, 0.12), steel, s * 0.11, 0.1, 0.36);
+  k.add(bx(0.07, 0.035, 0.12), rub, 0, 0.12, -0.29); k.add(bx(0.56, 0.08, 0.11), body, 0, 0.07, -0.38); k.add(bx(0.56, 0.012, 0.14), rub, 0, 0.01, -0.49);
+  k.add(bx(0.96, 0.03, 0.035), steel, 0, 0.13, -0.42); // the arms out to the track pans
+  for (const s of [-1, 1]) {
+    k.add(bx(0.03, 0.09, 0.03), steel, s * 0.42, 0.09, -0.46);
+    k.add(bx(0.15, 0.03, 0.24), accentMat(PATH_OAR), s * 0.42, 0.04, -0.52);
+    for (const t of [-1, 1]) k.add(bx(0.026, 0.035, 0.22), rub, s * 0.42 + t * 0.035, 0.015, -0.52);
+  }
+  return k;
+}
+// A viewpoint: a railed deck out over the slope with a bench and a viewer. `drop` is how far the ground falls away in front.
+function modelViewpoint(theme = 'classic', drop = 1) {
+  const k = new Kit(), t = BIG_SHELL[theme].trim();
+  k.add(bx(1.7, 0.08, 1.3), BM.plank, 0, 0.1, 0.1);
+  for (const x of [-0.75, 0.75]) for (const z of [-0.45, 0.68]) { const h = z > 0 ? drop + 0.1 : 0.4; k.add(bx(0.08, h, 0.08), BM.dark, x, 0.08 - h / 2, z); }
+  for (const s of [-1, 1]) k.add(new THREE.CylinderGeometry(0.03, 0.03, 1.4, 6).rotateZ(s * 0.95), BM.dark, s * 0.2, -0.28, 0.66); // braces
+  const rail = (x, z, w, d) => { for (const y of [0.25, 0.4]) k.add(bx(w, 0.035, d), t, x, y, z); };
+  rail(0, 0.72, 1.7, 0.04); rail(-0.83, 0.12, 0.04, 1.22); rail(0.83, 0.12, 0.04, 1.22);
+  for (const x of [-0.83, -0.28, 0.28, 0.83]) k.add(bx(0.05, 0.34, 0.05), t, x, 0.28, 0.72);
+  for (const s of [-1, 1]) k.add(bx(0.05, 0.34, 0.05), t, s * 0.83, 0.28, -0.48);
+  k.add(bx(0.66, 0.035, 0.16), BM.wood, -0.35, 0.27, 0.05); k.add(bx(0.66, 0.12, 0.03), BM.wood, -0.35, 0.37, -0.04); for (const s of [-1, 1]) k.add(bx(0.04, 0.14, 0.14), BM.dark, -0.35 + s * 0.26, 0.2, 0.05);
+  k.seat(-0.5, 0.28, 0.05, 0); k.seat(-0.2, 0.28, 0.05, 0);
+  k.add(new THREE.CylinderGeometry(0.02, 0.03, 0.28, 6), BM.steel, 0.5, 0.28, 0.5); k.add(new THREE.CylinderGeometry(0.045, 0.045, 0.16, 8).rotateX(Math.PI / 2), accentMat(PATH_TEAL), 0.5, 0.46, 0.52); // the viewer
+  pathSign(k, 1.12, 0, -0.45, 'VIEWPOINT', PATH_TEAL, 0.62);
+  return k;
+}
+// A trail shelter: three walls, a snowy roof and a stove, open at the front.
+const SHELTER_WALL = { classic: () => BM.log, modern: () => accentMat(0x8a5f3c), scandi: () => accentMat(0xa74438), retro: () => accentMat(RETRO.orange) };
+function modelShelter(theme = 'classic') {
+  const k = new Kit(), t = BIG_SHELL[theme].trim(), wall = SHELTER_WALL[theme](), roof = theme === 'classic' ? BM.roof : accentMat(0x394449), w = 1.7, d = 1.05, h = 0.62;
+  k.add(bx(w + 0.1, 0.06, d + 0.35), BM.plank, 0, 0.03, 0.1);
+  k.add(bx(w, h, 0.06), wall, 0, h / 2, -d / 2); for (const s of [-1, 1]) { k.add(bx(0.06, h, d), wall, s * w / 2, h / 2, 0); k.add(bx(0.07, h, 0.07), t, s * w / 2, h / 2, d / 2 + 0.18); }
+  if (theme === 'modern') { k.add(bx(w + 0.4, 0.07, d + 0.65), roof, 0, h + 0.12, 0.08, -0.12); k.add(bx(w + 0.34, 0.05, d + 0.58), BM.snow, 0, h + 0.18, 0.08, -0.12); }
+  else {
+    const rise = theme === 'scandi' ? 0.62 : theme === 'retro' ? 0.8 : 0.42, D = d + 0.5, a = Math.atan2(rise, D / 2), len = D / 2 / Math.cos(a) + 0.1;
+    k.add(gablePrism(D - 0.12, rise - 0.03, w), wall, 0, h, 0.08);
+    for (const s of [-1, 1]) { k.add(bx(w + 0.3, 0.06, len), roof, 0, h + rise / 2 + 0.02, 0.08 + s * D / 4, s * a); k.add(bx(w + 0.24, 0.055, len - 0.08), BM.snow, 0, h + rise / 2 + 0.075, 0.08 + s * D / 4, s * a); }
+    k.add(bx(w + 0.24, 0.05, 0.12), BM.snow, 0, h + rise + 0.07, 0.08);
+  }
+  k.add(bx(1.0, 0.04, 0.2), BM.wood, -0.25, 0.2, -0.32); for (const x of [-0.65, 0.15]) k.add(bx(0.04, 0.16, 0.18), BM.dark, x, 0.12, -0.32);
+  k.seat(-0.55, 0.21, -0.3, 0); k.seat(-0.2, 0.21, -0.3, 0);
+  k.add(bx(0.2, 0.26, 0.2), BM.dark, 0.55, 0.2, -0.28); k.add(bx(0.12, 0.11, 0.02), STOVE_FIRE, 0.55, 0.2, -0.17); k.add(new THREE.CylinderGeometry(0.035, 0.035, 1.35, 8), BM.dark, 0.55, 0.95, -0.34); // the stove and its pipe
+  for (let r = 0; r < 3; r++) for (let i = 0; i < 4 - r; i++) k.add(new THREE.CylinderGeometry(0.045, 0.045, 0.3, 7).rotateX(Math.PI / 2), BM.wood, w / 2 + 0.14 + i * 0.09 + r * 0.045, 0.05 + r * 0.08, 0.05); // firewood
+  pathSign(k, -w / 2 - 0.62, 0, 0.85, 'SHELTER', PATH_OAR, 0.52);
+  return k;
+}
+// A footbridge over a creek, `len` long, along z.
+function modelFootbridge(len = 1.6, w = 0.6, theme = 'classic') {
+  const k = new Kit(), t = BIG_SHELL[theme].trim();
+  for (const s of [-1, 1]) k.add(bx(0.07, 0.09, len), BM.dark, s * (w / 2 - 0.05), -0.02, 0);
+  for (let z = -len / 2 + 0.06; z < len / 2; z += 0.115) k.add(bx(w, 0.035, 0.095), BM.plank, 0, 0.04, z);
+  for (const s of [-1, 1]) { k.add(bx(0.04, 0.04, len), t, s * w / 2, 0.36, 0); for (const z of [-0.5, 0, 0.5]) k.add(bx(0.045, 0.36, 0.045), t, s * w / 2, 0.18, z * (len - 0.08)); }
+  return k;
+}
+// Where a path crosses a ski trail. Beside the path: a swing gate and a sign telling walkers to look up the hill.
+function modelPathGate(k = new Kit(), open = 1) {
+  for (const s of [-1, 1]) k.add(bx(0.06, 0.5, 0.06), BM.wood, s * 0.74, 0.25, 0);
+  k.push(-0.74, 0, 0, open * 1.25); k.add(bx(0.68, 0.04, 0.03), accentMat(PATH_OAR), 0.34, 0.38, 0); k.add(bx(0.68, 0.04, 0.03), accentMat(PATH_OAR), 0.34, 0.2, 0); k.add(bx(0.03, 0.22, 0.03), accentMat(PATH_OAR), 0.66, 0.29, 0); k.pop();
+  pathSign(k, 1.02, 0, 0, 'LOOK FOR SKIERS', PATH_TEAL, 0.72);
+  return k;
+}
+// On the ski trail, above the crossing: a SLOW banner on bamboo poles.
+function modelSlow(k = new Kit()) {
+  for (const s of [-1, 1]) k.add(new THREE.CylinderGeometry(0.018, 0.018, 0.62, 6), accentMat(0xd9c48a), s * 0.44, 0.31, 0);
+  sign(k, 'rink', 0, 0.4, 0, 0.84, 'SLOW', PATH_OAR); k.push(0, 0, -0.02, Math.PI); sign(k, 'rink', 0, 0.4, 0, 0.84, 'SLOW', PATH_OAR); k.pop(); // both sides, like a banner
+  return k;
+}
+// How hard a path is: the same discs and squares as the ski trails, on a wooden post.
+function modelPathPost(r, k = new Kit()) {
+  k.add(bx(0.07, 0.56, 0.07), BM.wood, 0, 0.28, 0); k.add(bx(0.2, 0.2, 0.03), BM.white, 0, 0.48, 0.045);
+  if (r) k.add(bx(0.12, 0.12, 0.02), accentMat(0x2565d4), 0, 0.48, 0.065); else k.add(new THREE.CylinderGeometry(0.066, 0.066, 0.02, 16).rotateX(Math.PI / 2), accentMat(0x2c9a55), 0, 0.48, 0.065);
+  return k;
+}
+// What people carry. Drawn as copies, one mesh each, like the guests.
+const PATH_GEO = {
+  pole: mergeColored([[new THREE.BoxGeometry(0.013, 0.27, 0.013).translate(0, -0.125, 0), [0.25, 0.27, 0.32]], [new THREE.BoxGeometry(0.02, 0.05, 0.02), [0.1, 0.1, 0.12]], [new THREE.CylinderGeometry(0.018, 0.018, 0.006, 8).translate(0, -0.235, 0), [0.1, 0.1, 0.12]]]),
+  xc: mergeColored([[new THREE.BoxGeometry(0.024, 0.012, 0.5).translate(0, 0.012, 0.02), W1], [new THREE.BoxGeometry(0.024, 0.01, 0.06).rotateX(-0.5).translate(0, 0.025, 0.29), W1], [new THREE.BoxGeometry(0.035, 0.035, 0.09).translate(0, 0.035, 0), [0.14, 0.14, 0.17]]]),
+  shoe: mergeColored([[ovalGeo(0.08, 0.22).translate(0, 0.014, 0.01), W1], [new THREE.BoxGeometry(0.024, 0.012, 0.09).translate(0, 0.014, -0.14), W1], [new THREE.BoxGeometry(0.04, 0.04, 0.09).translate(0, 0.04, 0.01), [0.14, 0.14, 0.17]]]),
+  boot: mergeColored([[new THREE.BoxGeometry(0.042, 0.055, 0.095).translate(0, 0.03, 0.01), [0.36, 0.24, 0.15]]]),
+  pack: mergeColored([[new THREE.BoxGeometry(0.095, 0.135, 0.065).translate(0, 0.295, -0.072), W1], [new THREE.CylinderGeometry(0.022, 0.022, 0.11, 8).rotateZ(Math.PI / 2).translate(0, 0.38, -0.072), [0.85, 0.8, 0.65]], [new THREE.BoxGeometry(0.06, 0.05, 0.02).translate(0, 0.27, -0.11), [0.3, 0.3, 0.34]]]),
+  hat: mergeColored([[new THREE.CylinderGeometry(0.078, 0.078, 0.01, 12).translate(0, 0.415, 0), W1], [new THREE.CylinderGeometry(0.042, 0.048, 0.045, 10).translate(0, 0.438, 0), W1]]),
+};
+</script>
+<script>
+// A preview of the planned paths: cross-country skiing, snowshoeing, walking and hiking. The buildings' parts and the people come
+// from index.html, as in tubing-preview.html; the new models are above. The mountain here is made up.
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+const $ = (id) => document.getElementById(id);
+const fail = (e) => { $('err').style.display = 'block'; $('err').textContent = 'Could not load the preview: ' + (e && e.message || e); console.error(e); };
+
+fetch('index.html').then((r) => r.text()).then((src) => {
+  const a = src.indexOf('const BTYPES = {'), b0 = src.indexOf('function setBTheme('), b = src.indexOf('\n', b0);
+  if (a < 0 || b0 < 0) throw new Error('index.html has changed shape: BTYPES or setBTheme is missing');
+  const grab = (n) => {
+    let i = src.indexOf(`\nfunction ${n}(`);
+    if (i >= 0) return src.slice(i, src.indexOf('\n}\n', i) + 3);
+    i = src.search(new RegExp(`\\n(const|let) ${n} = `));
+    if (i >= 0) return src.slice(i, src.indexOf(';\n', i) + 2);
+    throw new Error(`index.html has no ${n}`);
+  };
+  const extra = ['clamp', 'lerp', 'sstep', 'WOOD', 'CARPET_BELT', 'CARPET_TUNNEL', 'CABLE_MAT', 'HUT_GEO', 'ROOF_GEO', 'carpetVisual', 'mergeColored', 'W1', 'FIG_GEO', 'JACKETS', 'PANTS', 'HELMETS'].map(grab);
+  const STEEL = new THREE.MeshLambertMaterial({ color: 0x6b7380 }), mine = $('models').textContent;
+  for (let tries = 0; ; tries++) {
+    try {
+      return start(new Function('THREE', 'renderer', 'STEEL', 'DEV', 'SUMMER_ON', 'GROOM_ON', extra.join('') + src.slice(a, b) + mine
+        + '\nreturn { THEMES, BM, FIG_GEO, PATH_GEO, JACKETS, PANTS, HELMETS, XC_COLS, clamp, lerp, sstep, Kit, modelNordic, modelTrackGroomer, modelViewpoint, modelShelter, modelFootbridge, modelPathGate, modelSlow, modelPathPost, pathSign };')(THREE, renderer, STEEL, false, true, true));
+    } catch (e) {
+      const m = e instanceof ReferenceError && /^(\w+) is not defined/.exec(e.message);
+      if (!m || tries > 20) throw e;
+      extra.push(grab(m[1]));
+    }
+  }
+}).catch(fail);
+
+function start(G) {
+  const { THEMES, BM, FIG_GEO, PATH_GEO, JACKETS, PANTS, HELMETS, XC_COLS, clamp, lerp, sstep, Kit } = G;
+  const q = new URLSearchParams(location.search), WIN_ON = 0xffcf7a, WIN_DAY = 0x93b3cc;
+  let season = q.get('season') === 'summer' ? 'summer' : 'winter', theme = THEMES[q.get('t')] ? q.get('t') : 'classic', dusk = q.get('eve') === '1', look = q.get('look') || 'all', time = 0;
+  const winter = () => season === 'winter', V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+  const rnd = (() => { let s = 17; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })(), pick = (a) => a[Math.floor(rnd() * a.length)];
+
+  const scene = new THREE.Scene(), hemi = new THREE.HemisphereLight(0xffffff, 0x7d8ca0, 0.7), sun = new THREE.DirectionalLight(0xfff3e2, 0.8);
+  sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0004; sun.position.set(-24, 34, 14); sun.target.position.set(-1, 1, -6);
+  Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, far: 120 }); scene.add(hemi, sun, sun.target);
+  const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 600), view = { yaw: 0, pitch: 0.6, dist: 40, target: V3(0, 0, 0) };
+
+  /* ---------- Where everything goes ---------- */
+  const NORDIC = { x: -7.4, z: 5.9, yaw: 0.12 }, LODGE = { x: 13.2, z: 10.6 }, SHELTER = { x: 2.1, z: -9.9, yaw: 0.75 }, VIEW = { x: -20.3, z: -20.9, yaw: 0.32 };
+  const line = (pts, closed) => { // evenly spaced points along a smooth line, a tenth of a unit apart
+    const c = new THREE.CatmullRomCurve3(pts.map(([x, z]) => V3(x, 0, z)), closed, 'centripetal'); c.arcLengthDivisions = 1200;
+    const L = c.getLength(), n = Math.round(L / 0.1), S = c.getSpacedPoints(n); if (closed) S.pop();
+    return { S, L, n: S.length, closed };
+  };
+  const WIDE = { ...line([[-3, 9.9], [3, 8.4], [8.5, 4.4], [14, 1.2], [17.6, -4], [16, -9.6], [10.6, -11.6], [5.2, -10.6], [2.2, -5.8], [-2, -2.8], [-7, -3.6], [-11.6, -2], [-14.2, 2.6], [-13.4, 7.4], [-9, 10.1]], true), hw: 0.62 };
+  const NARROW = { ...line([[-7, -3.6], [-7.8, -6.6], [-11.6, -9], [-16.3, -10.4], [-20.2, -11.4], [-22.8, -13.6], [-19.4, -15.6], [-18.6, -17], [-22.4, -18.2], [-23.2, -20.2], [-21.4, -21.6], [-20.45, -21.35]], false), hw: 0.24 };
+  const SKI = { ...line([[13, -36], [8.6, -25], [11.4, -17], [10.4, -11], [8.2, -3], [8.6, 4.4], [10.4, 9.2]], false), hw: 2.1 };
+  const CREEK = { ...line([[-13, -34], [-14.6, -22], [-16.2, -10.4], [-17.6, -2], [-18.2, 6], [-21, 20], [-22, 30]], false), hw: 0.42 };
+  const near = (P, x, z) => { let bd = 1e9, bi = 0; for (let i = 0; i < P.n; i += 3) { const s = P.S[i], d = (s.x - x) ** 2 + (s.z - z) ** 2; if (d < bd) { bd = d; bi = i; } } for (let i = Math.max(0, bi - 3); i <= Math.min(P.n - 1, bi + 3); i++) { const s = P.S[i], d = (s.x - x) ** 2 + (s.z - z) ** 2; if (d < bd) { bd = d; bi = i; } } return { d: Math.sqrt(bd), i: bi }; };
+
+  /* ---------- The ground: a hill, then the paths cut level across it and the creek cut in ---------- */
+  const X0 = -44, X1 = 40, Z0 = -46, Z1 = 32, D = 0.25, NX = (X1 - X0) / D + 1, NZ = (Z1 - Z0) / D + 1, H = new Float32Array(NX * NZ);
+  const bump = (x, z, cx, cz, r, h) => h * Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (r * r));
+  function wild(x, z) {
+    let y = 9.5 * sstep(5, -38, z) + bump(x, z, -22, -23, 7, 2.6) + bump(x, z, 24, -16, 9, 3) + bump(x, z, 1, -20, 8, 1.2);
+    y += (Math.sin(x * 0.42 + z * 0.3) + Math.sin(x * 0.21 - z * 0.37 + 1)) * 0.16 * sstep(3, -5, z);
+    y += sstep(20, 40, x) * 2 + sstep(-26, -44, x) * 2;
+    return y;
+  }
+  const flatAt = [[NORDIC.x, NORDIC.z, 3.4], [LODGE.x, LODGE.z, 3], [SHELTER.x, SHELTER.z, 1.1]];
+  function shaped(x, z) { let y = wild(x, z); for (const [fx, fz, r] of flatAt) { const d = Math.hypot(x - fx, z - fz), w = 1 - sstep(r * 0.75, r * 1.35, d); if (w > 0) y = lerp(y, wild(fx, fz), w); } return y; }
+  for (const P of [WIDE, NARROW]) { // each path's own height: the ground's, evened out along it
+    const raw = P.S.map((s) => shaped(s.x, s.z)), w = P === WIDE ? 16 : 8;
+    P.S.forEach((s, i) => { let t = 0, c = 0; for (let o = -w; o <= w; o++) { const j = P.closed ? (i + o + P.n) % P.n : clamp(i + o, 0, P.n - 1); t += raw[j]; c++; } s.y = t / c; });
+  }
+  for (const s of SKI.S) s.y = shaped(s.x, s.z);
+  CREEK.S.forEach((s, i) => { let t = 0; for (let o = -10; o <= 10; o++) { const p = CREEK.S[clamp(i + o, 0, CREEK.n - 1)]; t += shaped(p.x, p.z); } s.y = t / 21; });
+  let BRIDGE = null; { let b = 1e9; NARROW.S.forEach((s, i) => { const d = near(CREEK, s.x, s.z).d; if (d < b) { b = d; BRIDGE = i; } }); }
+  const bridgeS = NARROW.S[BRIDGE], deckY = Math.max(NARROW.S[BRIDGE - 9].y, NARROW.S[BRIDGE + 9].y) + 0.02;
+  for (let i = BRIDGE - 22; i <= BRIDGE + 22; i++) NARROW.S[i].y = lerp(NARROW.S[i].y, deckY, 1 - sstep(9, 22, Math.abs(i - BRIDGE)));
+  const DIST = { wide: new Float32Array(NX * NZ), narrow: new Float32Array(NX * NZ), ski: new Float32Array(NX * NZ), creek: new Float32Array(NX * NZ) };
+  for (let j = 0, k = 0; j < NZ; j++) for (let i = 0; i < NX; i++, k++) {
+    const x = X0 + i * D, z = Z0 + j * D; let y = shaped(x, z);
+    const w = near(WIDE, x, z), n = near(NARROW, x, z), s = near(SKI, x, z), c = near(CREEK, x, z);
+    DIST.wide[k] = w.d; DIST.narrow[k] = n.d; DIST.ski[k] = s.d; DIST.creek[k] = c.d;
+    if (n.d < 1.1) y = lerp(NARROW.S[n.i].y, y, sstep(NARROW.hw + 0.12, 1.1, n.d));
+    if (w.d < 2) y = lerp(WIDE.S[w.i].y, y, sstep(WIDE.hw + 0.18, 2, w.d));
+    if (c.d < 1.2) y = lerp(CREEK.S[c.i].y - 0.5, y, sstep(0.4, 1.2, c.d));
+    H[k] = y;
+  }
+  const field = (A, x, z) => { const u = clamp((x - X0) / D, 0, NX - 1.001), v = clamp((z - Z0) / D, 0, NZ - 1.001), i = u | 0, j = v | 0, a = u - i, b = v - j, k = j * NX + i; return lerp(lerp(A[k], A[k + 1], a), lerp(A[k + NX], A[k + NX + 1], a), b); };
+  const groundY = (x, z) => field(H, x, z);
+
+  const land = new THREE.BufferGeometry(), landCol = new Float32Array(NX * NZ * 3);
+  { const p = new Float32Array(NX * NZ * 3), ix = new Uint32Array((NX - 1) * (NZ - 1) * 6); let o = 0;
+    for (let j = 0, k = 0; j < NZ; j++) for (let i = 0; i < NX; i++, k++) { p[k * 3] = X0 + i * D; p[k * 3 + 1] = H[k]; p[k * 3 + 2] = Z0 + j * D; if (i < NX - 1 && j < NZ - 1) { ix[o++] = k; ix[o++] = k + NX; ix[o++] = k + 1; ix[o++] = k + 1; ix[o++] = k + NX; ix[o++] = k + NX + 1; } }
+    land.setAttribute('position', new THREE.BufferAttribute(p, 3)); land.setAttribute('color', new THREE.BufferAttribute(landCol, 3)); land.setIndex(new THREE.BufferAttribute(ix, 1)); land.computeVertexNormals();
+    const m = new THREE.Mesh(land, new THREE.MeshLambertMaterial({ vertexColors: true })); m.receiveShadow = true; scene.add(m); }
+  function paintLand() { // snow, or the game's summer greens with a mown strip where the ski trail is
+    const W = winter();
+    for (let k = 0; k < NX * NZ; k++) {
+      const x = X0 + (k % NX) * D, z = Z0 + Math.floor(k / NX) * D, n = (Math.sin(x * 0.7 + z * 1.1) * Math.sin(x * 0.31 - z * 0.53)) * 0.5 + 0.5;
+      let c;
+      if (W) { c = [0.93, 0.95, 0.985]; if (DIST.ski[k] < SKI.hw) c = [0.95, 0.965, 0.99]; }
+      else {
+        const a = [0.35, 0.49, 0.23], b = [0.27, 0.43, 0.18]; c = a.map((v, i) => lerp(b[i], v, n));
+        const t = 1 - sstep(SKI.hw - 0.3, SKI.hw + 0.3, DIST.ski[k]); c = c.map((v, i) => lerp(v, [0.5, 0.6, 0.31][i], t * 0.8));
+        const bank = 1 - sstep(0.4, 1, DIST.creek[k]); c = c.map((v, i) => lerp(v, [0.43, 0.4, 0.3][i], bank));
+      }
+      landCol.set(c, k * 3);
+    }
+    land.attributes.color.needsUpdate = true;
+  }
+
+  /* ---------- Path surfaces: painted strips that lie on the ground ---------- */
+  function strip(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t; }
+  const soften = (g, w, h, px) => { g.globalCompositeOperation = 'destination-in'; const l = g.createLinearGradient(0, 0, w, 0); l.addColorStop(0, 'transparent'); l.addColorStop(px / w, '#000'); l.addColorStop(1 - px / w, '#000'); l.addColorStop(1, 'transparent'); g.fillStyle = l; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over'; };
+  const speck = (g, w, h, n, cols, r) => { for (let i = 0; i < n; i++) { g.fillStyle = pick(cols); const s = r * (0.5 + rnd()); g.fillRect(rnd() * w, rnd() * h, s, s); } };
+  const TEX = {
+    // 512 across is 1.24 units: a pair of grooves each side, corduroy between
+    tracks: strip(512, 128, (g, w, h) => {
+      g.fillStyle = '#e9eff8'; g.fillRect(0, 0, w, h);
+      for (let x = 130; x < 384; x += 11) { g.fillStyle = '#cbd7e8'; g.fillRect(x, 0, 4.5, h); g.fillStyle = '#fbfdff'; g.fillRect(x + 5, 0, 3, h); }
+      for (const s of [-1, 1]) for (const t of [-1, 1]) { const x = w / 2 + (s * 0.42 + t * 0.036) / 1.24 * w; g.fillStyle = '#8fa5c4'; g.fillRect(x - 5, 0, 10, h); g.fillStyle = '#ffffff'; g.fillRect(x + 5, 0, 3, h); }
+      soften(g, w, h, 18); }),
+    fresh: strip(256, 128, (g, w, h) => { g.fillStyle = '#e6ecf6'; g.fillRect(0, 0, w, h); speck(g, w, h, 160, ['#dbe4f1', '#f4f8fd'], 6); soften(g, w, h, 30); }),
+    trod: strip(128, 128, (g, w, h) => { // snowshoe prints, going both ways
+      g.fillStyle = '#d3deed'; g.fillRect(0, 0, w, h); speck(g, w, h, 90, ['#c5d3e6', '#e9f0f9'], 6);
+      for (let i = 0; i < 6; i++) { g.fillStyle = '#a9bbd6'; g.beginPath(); g.ellipse(w * (i % 2 ? 0.66 : 0.34) + (i % 3) * 3 - 3, (i + 0.5) * h / 6, 9, 13, 0, 0, 7); g.fill(); g.fillStyle = '#c9d6e8'; g.beginPath(); g.ellipse(w * (i % 2 ? 0.66 : 0.34) + (i % 3) * 3 - 3, (i + 0.5) * h / 6 + 2, 6, 9, 0, 0, 7); g.fill(); }
+      soften(g, w, h, 20); }),
+    gravel: strip(256, 256, (g, w, h) => { g.fillStyle = '#c0ab84'; g.fillRect(0, 0, w, h); speck(g, w, h, 900, ['#ab966f', '#d2bf9b', '#b7a27b', '#998563'], 5); g.fillStyle = 'rgba(150,130,95,.35)'; for (const x of [0.3, 0.7]) g.fillRect(w * x - 16, 0, 32, h); soften(g, w, h, 34); }),
+    dirt: strip(128, 256, (g, w, h) => { g.fillStyle = '#8b6a45'; g.fillRect(0, 0, w, h); speck(g, w, h, 420, ['#7a5a38', '#a07f58', '#947350', '#b3a48c'], 6); soften(g, w, h, 30); }),
+    cord: strip(256, 64, (g, w, h) => { g.fillStyle = '#f0f4fb'; g.fillRect(0, 0, w, h); for (let x = 0; x < w; x += 5) { g.fillStyle = '#dbe4f0'; g.fillRect(x, 0, 2, h); } soften(g, w, h, 8); }),
+    // where skiers cross: rolled snow with a dashed edge of blue dye, as racers use
+    cross: strip(256, 128, (g, w, h) => { g.fillStyle = 'rgba(226,234,245,.85)'; g.fillRect(0, 0, w, h); g.fillStyle = '#4f86c9'; for (const x of [10, w - 20]) for (let y = 0; y < h; y += 64) g.fillRect(x, y + 8, 10, 36); }),
+  };
+  const mat = (map, o = {}) => new THREE.MeshLambertMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...o });
+  // `keep(i)` leaves stretches out (the ski trail's own snow, the bridge). `rows` remembers how much is drawn up to each point.
+  function ribbon(P, hw, material, { keep = null, up = 0.02, order = 1, vlen = 1.2, from = 0, to = P.n } = {}) {
+    const C = 8, pos = [], uv = [], ix = [], rows = [], N = to - from, end = P.closed && N === P.n ? N + 1 : N;
+    for (let r = 0; r < end; r++) {
+      const i = (from + r) % P.n, s = P.S[i], a = P.S[P.closed ? (i + P.n - 1) % P.n : Math.max(0, i - 1)], b = P.S[P.closed ? (i + 1) % P.n : Math.min(P.n - 1, i + 1)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = -(b.z - a.z) / l, nz = (b.x - a.x) / l;
+      for (let c = 0; c <= C; c++) { const o = (c / C * 2 - 1) * hw, x = s.x + nx * o, z = s.z + nz * o; pos.push(x, groundY(x, z) + up, z); uv.push(c / C, r * 0.1 / vlen); }
+      if (r && (!keep || (keep(i) && keep((from + r - 1) % P.n)))) for (let c = 0; c < C; c++) { const k = r * (C + 1) + c, p = k - C - 1; ix.push(p, p + 1, k, k, p + 1, k + 1); }
+      rows.push(ix.length);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
+    const n = g.attributes.normal; for (let i = 0; i < n.count; i++) if (n.getY(i) < 0) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i));
+    material.side = THREE.DoubleSide; const m = new THREE.Mesh(g, material); m.renderOrder = order; m.receiveShadow = true; m.userData.rows = rows; return m;
+  }
+  const onSki = WIDE.S.map((s) => near(SKI, s.x, s.z).d < SKI.hw - 0.1), zones = []; // the stretches of the loop that cross the ski trail
+  for (let i = 0; i < WIDE.n; i++) if (onSki[i] && !onSki[(i + WIDE.n - 1) % WIDE.n]) { let j = i; while (onSki[(j + 1) % WIDE.n]) j++; const m = WIDE.S[Math.round((i + j) / 2) % WIDE.n]; zones.push({ a: i * 0.1, b: j * 0.1, ski: near(SKI, m.x, m.z).i * 0.1, m }); }
+  const offBridge = (i) => Math.abs(i - BRIDGE) > 10, stem = near(WIDE, -7, -3.6).i, startsAt = NARROW.S.findIndex((s) => near(WIDE, s.x, s.z).d > WIDE.hw - 0.12);
+  const surf = { winter: new THREE.Group(), summer: new THREE.Group() }; let laid;
+  { const W = surf.winter, S = surf.summer;
+    W.add(ribbon(SKI, SKI.hw, mat(TEX.cord), { order: 1, up: 0.015 }), ribbon(NARROW, 0.31, mat(TEX.trod), { keep: offBridge, order: 2, vlen: 1, from: startsAt }), ribbon(WIDE, WIDE.hw, mat(TEX.fresh), { keep: (i) => !onSki[i], order: 2 }));
+    laid = ribbon(WIDE, WIDE.hw, mat(TEX.tracks), { keep: (i) => !onSki[i], order: 3, up: 0.026 }); W.add(laid);
+    W.add(ribbon(WIDE, WIDE.hw, mat(TEX.cross), { keep: (i) => onSki[i], order: 4, up: 0.03 }));
+    S.add(ribbon(NARROW, 0.26, mat(TEX.dirt), { keep: offBridge, order: 2, from: startsAt }), ribbon(WIDE, 0.56, mat(TEX.gravel), { order: 3 }));
+    scene.add(W, S); }
+  // the creek
+  { for (const s of CREEK.S) s.y -= 0.27;
+    const pos = [], ix = []; CREEK.S.forEach((s, i) => { const b = CREEK.S[Math.min(CREEK.n - 1, i + 1)], a = CREEK.S[Math.max(0, i - 1)], l = Math.hypot(b.x - a.x, b.z - a.z), nx = -(b.z - a.z) / l * 0.5, nz = (b.x - a.x) / l * 0.5; pos.push(s.x - nx, s.y, s.z - nz, s.x + nx, s.y, s.z + nz); if (i) { const o = i * 2; ix.push(o - 2, o - 1, o, o, o - 1, o + 1); } });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(ix); g.computeVertexNormals(); scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x5b8fb0, side: THREE.DoubleSide }))); }
+
+  /* ---------- Trees ---------- */
+  const spots = []; while (spots.length < 1150) {
+    const x = lerp(X0 + 1, X1 - 1, rnd()), z = lerp(Z0 + 1, 15, rnd()), k = Math.round((z - Z0) / D) * NX + Math.round((x - X0) / D);
+    if (DIST.wide[k] < 1.25 || DIST.narrow[k] < 0.75 || DIST.ski[k] < SKI.hw + 0.6 || DIST.creek[k] < 0.9) continue;
+    if (z > 1 && Math.abs(x) < 25 && rnd() < 0.93) continue;
+    if (Math.hypot(x - NORDIC.x, z - NORDIC.z) < 4.6 || Math.hypot(x - LODGE.x, z - LODGE.z) < 4 || Math.hypot(x - SHELTER.x, z - SHELTER.z) < 1.7) continue;
+    const vx = x - VIEW.x, vz = z - VIEW.z; if (vz > -1.4 && vz < 7 && Math.abs(vx - vz * 0.35) < 1.5 + vz * 0.12) continue; // the view is the point
+    if (x > 0 && x < 5 && z > -9 && z < -6.5) continue;
+    spots.push([x, z, 0.65 + rnd() * 0.6, rnd()]);
+  }
+  const trees = [[new THREE.ConeGeometry(0.44, 1.2, 7).translate(0, 0.9, 0), 0x2f5a47], [new THREE.ConeGeometry(0.33, 0.95, 7).translate(0, 1.5, 0), 0x3b6b55], [new THREE.ConeGeometry(0.2, 0.46, 7).translate(0, 1.88, 0), 0], [new THREE.CylinderGeometry(0.06, 0.08, 0.4, 5).translate(0, 0.15, 0), 0x5b4636]].map(([g, col]) => {
+    const m = new THREE.InstancedMesh(g, new THREE.MeshLambertMaterial({ color: col }), spots.length), d = new THREE.Object3D(); m.castShadow = true; m.frustumCulled = false;
+    spots.forEach(([x, z, s, r], i) => { d.position.set(x, groundY(x, z), z); d.rotation.y = r * 6; d.scale.setScalar(s); d.updateMatrix(); m.setMatrixAt(i, d.matrix); }); scene.add(m); return m; });
+
+  /* ---------- Buildings and signs ---------- */
+  let things = null, seats = [], groomer = null; const gates = new THREE.Group();
+  const place3 = (P, i, off) => { const s = P.S[(i + P.n) % P.n], b = P.S[(i + 3 + P.n) % P.n], l = Math.hypot(b.x - s.x, b.z - s.z), nx = -(b.z - s.z) / l, nz = (b.x - s.x) / l, x = s.x + nx * off, z = s.z + nz * off; return { x, z, y: groundY(x, z), yaw: Math.atan2(b.x - s.x, b.z - s.z) }; };
+  function put(k, x, y, z, yaw = 0) { const g = k.build ? k.build() : k; g.position.set(x, y, z); g.rotation.y = yaw; things.add(g); for (const s of k.seats || []) { const v = V3(s.x, s.y, s.z).applyAxisAngle(V3(0, 1, 0), yaw); seats.push({ x: x + v.x, y: y + v.y, z: z + v.z, yaw: s.yaw + yaw }); } return g; }
+  function buildThings() {
+    if (things) { scene.remove(things); things.traverse((o) => o.geometry && o.geometry.dispose()); }
+    things = new THREE.Group(); seats = []; const W = winter(), out = look === 'groomer' && W;
+    put(G.modelNordic(theme, !W, !out), NORDIC.x, groundY(NORDIC.x, NORDIC.z), NORDIC.z, NORDIC.yaw);
+    { const g = THEMES[theme].models.lodge(0).build(); g.position.set(LODGE.x, groundY(LODGE.x, LODGE.z), LODGE.z); g.rotation.y = -0.35; things.add(g); }
+    put(G.modelShelter(theme), SHELTER.x, groundY(SHELTER.x, SHELTER.z), SHELTER.z, SHELTER.yaw);
+    { const fx = VIEW.x + Math.sin(VIEW.yaw) * 0.7, fz = VIEW.z + Math.cos(VIEW.yaw) * 0.7, y = NARROW.S[NARROW.n - 1].y; put(G.modelViewpoint(theme, Math.max(0.3, y - groundY(fx, fz) + 0.3)), VIEW.x, y, VIEW.z, VIEW.yaw); }
+    { const a = NARROW.S[BRIDGE - 8], b = NARROW.S[BRIDGE + 8]; put(G.modelFootbridge(2.3, 0.66, theme), bridgeS.x, deckY, bridgeS.z, Math.atan2(b.x - a.x, b.z - a.z)); }
+    // how hard each path is, where it starts
+    { const p = place3(WIDE, 8, 1.0); put(G.modelPathPost(0), p.x, p.y, p.z, 0.2); const n = NARROW.S[startsAt + 5]; put(G.modelPathPost(1), n.x + 0.6, groundY(n.x + 0.6, n.z), n.z, 0.1); }
+    { const k = new Kit(); G.pathSign(k, 0, 0, 0, 'VIEWPOINT ↑', 0x2a8a8c, 0.66); const n = NARROW.S[startsAt + 5]; put(k, n.x - 0.75, groundY(n.x - 0.75, n.z), n.z, 0.1); }
+    if (W) for (const Z of zones) { // each way in to a crossing has a gate, and the ski trail a pair of SLOW banners above it
+      const A = place3(WIDE, Math.round(Z.a * 10) - 7, 0), B = place3(WIDE, Math.round(Z.b * 10) + 7, 0); put(G.modelPathGate(), A.x, A.y, A.z, A.yaw + Math.PI); put(G.modelPathGate(), B.x, B.y, B.z, B.yaw);
+      for (const s of [-1, 1]) { const p = place3(SKI, Math.max(0, Math.round((Z.ski - 2.6) * 10)), s * 1.35); put(G.modelSlow(), p.x, p.y, p.z, p.yaw + Math.PI); }
+    }
+    groomer = null; if (out) groomer = put(G.modelTrackGroomer(), 0, 0, 0);
+    things.traverse((o) => { if (o.isMesh && o.material !== BM.glow && !o.material.transparent) o.castShadow = true; });
+    scene.add(things);
+  }
+
+  /* ---------- People ----------
+     Everyone goes round a cycle of their own (a lap of the loop one way, or up the narrow path and back) and never passes the
+     one in front. Before a crossing they wait for a gap in the skiers. */
+  const MAX = 130, inst = (geo) => { const m = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }), MAX); m.setColorAt(0, new THREE.Color(1, 1, 1)); m.frustumCulled = false; m.castShadow = true; scene.add(m); return m; };
+  const M = { jacket: inst(FIG_GEO.jacket), pants: inst(FIG_GEO.pants), head: inst(FIG_GEO.head), skis: inst(FIG_GEO.skis) }; for (const k in PATH_GEO) { M[k] = inst(PATH_GEO[k]); if ('pole xc shoe boot'.includes(k)) M[k + 'R'] = inst(PATH_GEO[k]); }
+  const count = {}, _m = new THREE.Matrix4(), _b = new THREE.Matrix4(), _p = V3(0, 0, 0), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = V3(1, 1, 1), _c = new THREE.Color();
+  const local = (x, y, z, rx = 0, ry = 0, rz = 0) => _m.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s.set(1, 1, 1)).premultiply(_b);
+  const draw = (k, m, col = 0xffffff) => { const i = count[k] = (count[k] || 0) + 1; M[k].setMatrixAt(i - 1, m); M[k].setColorAt(i - 1, _c.setHex(col)); };
+  let crews = [], riders = [];
+  const person = (kind) => ({ kind, jc: pick(JACKETS), pc: pick(PANTS), hc: pick(HELMETS), sc: pick(XC_COLS), bc: pick([0xd94f2a, 0x2a6fd9, 0x2f9e6a, 0xe0a21b, 0x24272e]), tc: pick([0xd9c48a, 0xf2f2f2, 0x6b7a4a, 0xc23f6e]), ph: rnd() * 6 });
+  function crew(P, kind, dir, lane, n, v, gap) { const out = !P.closed, L = out ? P.L * 2 : P.L; const men = []; for (let i = 0; i < n; i++) men.push({ ...person(kind), s: (i + rnd() * 0.55) * L / n, v: v * (0.88 + rnd() * 0.24), wait: 0 }); men.sort((a, b) => a.s - b.s); crews.push({ P, dir, lane, L, out, men, gap }); }
+  function cast() { // who's about today
+    crews = []; riders = [];
+    if (winter()) {
+      crew(WIDE, 'classic', 1, 0.42, 11, 0.62, 0.75); crew(WIDE, 'classic', -1, 0.42, 9, 0.6, 0.75); crew(WIDE, 'skate', 1, 0.02, 5, 0.98, 1.2);
+      crew(NARROW, 'shoe', 1, 0.13, 11, 0.24, 0.55);
+      for (let i = 0; i < 9; i++) riders.push({ ...person('ski'), s: i * SKI.L / 9 + rnd() * 2, v: 1.9 + rnd() * 0.5, ph: rnd() * 6, w: 0.8 + rnd() * 0.6 });
+    } else { crew(WIDE, 'walk', 1, 0.24, 13, 0.25, 0.5); crew(WIDE, 'walk', -1, 0.24, 11, 0.24, 0.5); crew(NARROW, 'hike', 1, 0.11, 15, 0.22, 0.5); }
+    Object.assign(crews[0].men[2], { jc: 0xd94f2a, pc: 0x1f2a44, hc: 0xf2f2f2, sc: 0x2a8a8c }); // the one you follow, easy to spot
+  }
+  const at = (P, s) => { const u = P.closed ? ((s / 0.1) % P.n + P.n) % P.n : clamp(s / 0.1, 0, P.n - 1.001), i = u | 0, f = u - i, a = P.S[i], b = P.S[P.closed ? (i + 1) % P.n : i + 1], n = P.closed ? P.S[(i + 4) % P.n] : P.S[Math.min(P.n - 1, i + 4)], o = P.closed ? P.S[(i + P.n - 3) % P.n] : P.S[Math.max(0, i - 3)], l = Math.hypot(n.x - o.x, n.z - o.z) || 1; return { x: lerp(a.x, b.x, f), z: lerp(a.z, b.z, f), dx: (n.x - o.x) / l, dz: (n.z - o.z) / l, i }; };
+  const skiAt = (r, s) => { const p = at(SKI, s), o = Math.sin(s * 1.15 + r.ph) * r.w; return { x: p.x - p.dz * o, z: p.z + p.dx * o }; };
+  const pathAt = (C, g) => { const p = at(C.P, C.dir > 0 ? g.s : C.L - g.s); return { x: p.x - p.dz * C.dir * C.lane, z: p.z + p.dx * C.dir * C.lane }; };
+  const skierNear = (Z) => riders.some((r) => r.s > Z.ski - 5 && r.s < Z.ski + 1);
+  function step(dt) {
+    for (const r of riders) { const slow = zones.some((Z) => r.s > Z.ski - 3 && r.s < Z.ski + 0.8) ? 0.55 : 1, Z = zones.find((Z) => r.s > Z.ski - 1.6 && r.s < Z.ski - 0.7);
+      if (Z) { const a = skiAt(r, r.s + (Z.ski - r.s)); if (crews.some((C) => C.P === WIDE && C.men.some((g) => { const p = pathAt(C, g); return Math.hypot(p.x - a.x, p.z - a.z) < 1.1; }))) continue; } // someone in the way: wait above the crossing
+      r.s += r.v * slow * dt; if (r.s > SKI.L - 0.5) { r.s = 0; r.v = 1.9 + rnd() * 0.5; } }
+    for (const C of crews) C.men.forEach((g, i) => {
+      if (g.wait > 0) { g.wait -= dt; return; }
+      const f = C.men[(i + 1) % C.men.length], room = C.men.length > 1 ? ((f.s - g.s) % C.L + C.L) % C.L - C.gap : 9; let d = Math.min(g.v * dt, Math.max(0, room));
+      if (C.P === WIDE && winter()) for (const Z of zones) { const gate = C.dir > 0 ? Z.a - 0.5 : C.L - Z.b - 0.5, to = ((gate - g.s) % C.L + C.L) % C.L; if (to <= d + 0.02 && skierNear(Z)) d = 0; }
+      if (C.out && g.s < C.P.L - 0.35 && g.s + d >= C.P.L - 0.35) g.wait = 2.5 + rnd() * 2; // a look at the view
+      g.moving = d > 1e-5; g.s = (g.s + d) % C.L;
+    });
+  }
+  function figure(g, x, y, z, yaw, pitch, lean, sit) {
+    _b.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(pitch, yaw, 0, 'YXZ')), _s.set(1, 1, 1)); _e.order = 'XYZ';
+    const up = sit ? -0.12 : g.kind === 'classic' || g.kind === 'skate' ? 0.02 : g.kind === 'shoe' ? 0.015 : 0, bend = local(0, up, lean * -0.12, lean).clone();
+    draw('jacket', bend, g.jc); draw('head', bend, g.kind === 'hike' || g.kind === 'walk' ? 0xe2b48f : g.hc); draw('pants', local(0, up + (sit ? 0.02 : 0), 0, lean * 0.3), g.pc);
+    if (g.kind === 'shoe' || g.kind === 'hike') draw('pack', bend, g.bc);
+    if (g.kind === 'hike' || (g.kind === 'walk' && g.ph < 4)) draw('hat', bend, g.tc);
+  }
+  let followAt = null;
+  function people() {
+    for (const k in count) count[k] = 0;
+    const away = look === 'groomer' && winter();
+    if (!away) for (const C of crews) C.men.forEach((g, j) => {
+      const back = C.out && g.s > C.P.L, dir = C.out ? (back ? -1 : 1) : C.dir, s = C.out ? (back ? C.L - g.s : g.s) : dir > 0 ? g.s : C.L - g.s, p = at(C.P, s), fx = p.dx * dir, fz = p.dz * dir;
+      const lane = C.lane + (g.kind === 'walk' ? Math.sin(g.ph) * 0.05 : 0), x = p.x - fz * lane, z = p.z + fx * lane, onDeck = C.P === NARROW && Math.abs(p.i - BRIDGE) < 13, ya = groundY(x - fx * 0.22, z - fz * 0.22), yb = groundY(x + fx * 0.22, z + fz * 0.22), y = onDeck ? deckY + 0.06 : Math.max(groundY(x, z), (ya + yb) / 2) + 0.03;
+      const yaw = Math.atan2(fx, fz), pitch = onDeck ? 0 : -Math.atan2(yb - ya, 0.44), t = g.moving && !(g.wait > 0) ? 1 : 0; g.t = lerp(g.t ?? 1, t, 0.15); const w = g.s * (g.kind === 'classic' ? 5.2 : g.kind === 'skate' ? 4 : 16) + g.ph, sw = Math.sin(w) * g.t;
+      if (C.P === WIDE && C.dir > 0 && C.men[0].kind !== 'skate' && j === 2 || C.P === NARROW && followNarrow() && j === 3) followAt = { x, y, z };
+      figure(g, x, y, z, yaw, pitch, g.kind === 'classic' ? 0.22 + 0.06 * Math.abs(sw) : g.kind === 'skate' ? 0.3 : g.kind === 'walk' ? 0.02 : 0.1, false);
+      const R = (k, sd, m, col) => draw(sd > 0 ? k : k + 'R', m, col);
+      for (const sd of [1, -1]) {
+        if (g.kind === 'classic') { R('xc', sd, local(sd * 0.036, 0, sd * sw * 0.11), g.sc); R('pole', sd, local(sd * 0.105, 0.265, 0.05 - sd * sw * 0.09, 0.45 + sd * sw * 0.55)); }
+        else if (g.kind === 'skate') { const push = Math.max(0, sd * sw); R('xc', sd, local(sd * (0.05 + push * 0.07), 0, 0, 0, sd * 0.2), g.sc); R('pole', sd, local(sd * 0.11, 0.27, 0.05, 0.55 + Math.abs(sw) * 0.5)); }
+        else if (g.kind === 'shoe') { R('shoe', sd, local(sd * 0.048, Math.max(0, Math.cos(w) * sd) * 0.025 * g.t, sd * sw * 0.07), g.sc); R('pole', sd, local(sd * 0.11, 0.255, 0.05, sd * sw * -0.35)); }
+        else { R('boot', sd, local(sd * 0.028, Math.max(0, Math.cos(w) * sd) * 0.03 * g.t, sd * sw * 0.06)); if (g.kind === 'hike') R('pole', sd, local(sd * 0.11, 0.255, 0.05, sd * sw * -0.35)); }
+      }
+    });
+    if (!away && winter()) for (const r of riders) { // downhill skiers, carving their way down
+      const p = at(SKI, r.s), a = r.s * 1.15 + r.ph, o = Math.sin(a) * r.w, x = p.x - p.dz * o, z = p.z + p.dx * o, y = groundY(x, z) + 0.02, turn = Math.cos(a) * r.w * 1.15, fx = p.dx - p.dz * turn, fz = p.dz + p.dx * turn, l = Math.hypot(fx, fz), y2 = groundY(x + fx / l * 0.2, z + fz / l * 0.2) + 0.02;
+      figure(r, x, y, z, Math.atan2(fx, fz), -Math.atan2(y2 - y, 0.2), 0.16); draw('skis', local(0, 0, 0)); for (const sd of [1, -1]) draw(sd > 0 ? 'pole' : 'poleR', local(sd * 0.11, 0.26, 0.05, 0.9));
+    }
+    if (!away) seats.forEach((s, i) => { if (i % 3 === 2) return; const g = sitters[i % sitters.length]; g.kind = winter() ? 'sit' : 'walk'; figure(g, s.x, s.y - 0.06, s.z, s.yaw, 0, 0, true); });
+    for (const k in M) { const m = M[k]; m.count = count[k] || 0; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  }
+  const sitters = Array.from({ length: 24 }, () => person('sit')), followNarrow = () => look === 'narrow' || look === 'view';
+
+  /* ---------- The track groomer's round: fresh snow ahead of it, tracks behind ---------- */
+  let round = 37; const beam = new THREE.PointLight(0xffe2b0, 0, 7, 1.4); scene.add(beam);
+  function groom(dt) {
+    if (!groomer) { laid.geometry.setDrawRange(0, Infinity); beam.intensity = 0; return; }
+    round += dt * 0.95; if (round > WIDE.L) round = 0;
+    const p = at(WIDE, round), y = groundY(p.x, p.z) + 0.03, a = groundY(p.x + p.dx * 0.4, p.z + p.dz * 0.4), b = groundY(p.x - p.dx * 0.4, p.z - p.dz * 0.4);
+    groomer.position.set(p.x, y, p.z); groomer.rotation.set(-Math.atan2(a - b, 0.8), Math.atan2(p.dx, p.dz), 0, 'YXZ');
+    laid.geometry.setDrawRange(0, laid.userData.rows[clamp(Math.round((round - 0.6) * 10), 0, laid.userData.rows.length - 1)]);
+    beam.position.set(p.x + p.dx * 1.1, y + 0.7, p.z + p.dz * 1.1); beam.intensity = dusk ? 0.55 : 0; followAt = { x: p.x, y, z: p.z };
+  }
+
+  /* ---------- Season, light and where to look ---------- */
+  const NOTE = {
+    all: ['One path, two seasons', 'A wide path makes a loop from the Nordic center and crosses the ski trail. A narrow one climbs to a viewpoint and back.', 'The same two paths in summer: an easy walk round the loop, and a hike up to the viewpoint.'],
+    nordic: ['The Nordic center', 'Sells trail passes, rents cross-country skis and snowshoes, and has a small café. Its track groomer lives in the lean-to.', 'The skis are put away and the café serves walkers and hikers. Walking and hiking are free.'],
+    wide: ['Wide path', 'Cross-country skiing. Two grooves down each side for classic skis, a skating lane in the middle, and people going both ways.', 'An easy walk on gravel. Good for families and hotel guests.'],
+    narrow: ['Narrow path', 'Snowshoeing on packed snow, between the trees and over the creek. Hardly any trees are cut.', 'Hiking on dirt. Hikers wear packs and carry poles, so nobody mistakes them for lost guests.'],
+    cross: ['Crossing a ski trail', 'Gates and signs for people on the path, SLOW banners for skiers. Skiers ease off, and people on the path wait for a gap.', 'In summer the signs and gates are packed away and the path runs straight over the grass.'],
+    view: ['Viewpoint', 'A deck over the slope with a bench. The end of a climb, and a reason for people to choose this path.', 'Paths with a viewpoint draw more hikers.'],
+    shelter: ['Trail shelter', 'Three walls, a stove and a bench, for warming up part way round.', 'Shade and somewhere to sit out a shower.'],
+    groomer: ['The track groomer', 'It goes round before opening: fresh snow ahead, tracks behind. It comes with the Nordic center and never takes groomers from your ski trails.', 'Parked for the summer.'],
+    ride: ['Follow someone', 'One of the cross-country skiers on their lap.', 'One of the walkers on their lap.'],
+  };
+  const LOOKS = [['all', 'Everything'], ['nordic', 'Nordic center'], ['wide', 'Wide path'], ['narrow', 'Narrow path'], ['cross', 'Crossing'], ['view', 'Viewpoint'], ['shelter', 'Shelter'], ['groomer', 'Track groomer'], ['ride', 'Follow someone']];
+  const follows = () => look === 'ride' || (look === 'groomer' && winter());
+  function aim() {
+    const tall = innerWidth < innerHeight, k = tall ? 1.95 : 1, set = (x, z, up, yaw, pitch, dist) => { view.target.set(x, groundY(x, z) + up, z); view.yaw = yaw; view.pitch = pitch; view.dist = dist; };
+    if (look === 'nordic') set(NORDIC.x + 0.1, NORDIC.z + 0.7, 0.4, 0.4, 0.4, 9.5 * k);
+    else if (look === 'wide') set(3.2, 8.2, 0.2, -0.75, 0.5, 6.5 * k);
+    else if (look === 'narrow') set(bridgeS.x, bridgeS.z, 0.3, 0.55, 0.55, 8 * k);
+    else if (look === 'cross') { const m = zones[zones.length - 1].m; set(m.x, m.z, 0.3, 0.35, 0.62, 11 * k); }
+    else if (look === 'view') set(VIEW.x, VIEW.z + 0.3, 0.4, 0.95, 0.3, 7.5 * k);
+    else if (look === 'shelter') set(SHELTER.x, SHELTER.z, 0.3, SHELTER.yaw + 0.3, 0.13, 5.6 * k);
+    else if (look === 'groomer') set(NORDIC.x - 2.6, NORDIC.z, 0.3, 0.6, 0.45, 5.5 * k);
+    else if (look === 'ride') { view.yaw = 0.5; view.pitch = 0.42; view.dist = 5.5 * k; }
+    else set(tall ? -2.5 : -2.5, -5.5, 0, 0.12, tall ? 0.85 : 0.74, tall ? 124 : 60);
+    if (follows()) { if (look === 'groomer') { view.yaw = 0.7; view.pitch = 0.5; view.dist = 6 * k; } ridePos.set(NaN, 0, 0); }
+  }
+  const ridePos = V3(NaN, 0, 0);
+  function camera() {
+    let t = view.target; if (follows() && followAt) { _p.set(followAt.x, followAt.y + 0.25, followAt.z); if (isNaN(ridePos.x)) ridePos.copy(_p); else ridePos.lerp(_p, 0.12); t = ridePos; }
+    const cp = Math.cos(view.pitch), d = view.dist; cam.position.set(t.x + Math.sin(view.yaw) * cp * d, t.y + Math.sin(view.pitch) * d, t.z + Math.cos(view.yaw) * cp * d);
+    cam.position.y = Math.max(cam.position.y, groundY(cam.position.x, cam.position.z) + 0.6); cam.lookAt(t);
+    const phone = innerWidth < 700, a = $('ui').getBoundingClientRect().bottom, b = innerHeight - $('note').getBoundingClientRect().top; // keep the subject clear of the panels
+    cam.setViewOffset(innerWidth, innerHeight, phone ? 0 : -Math.min(230, innerWidth * 0.16), phone ? (b - Math.min(a, innerHeight * 0.4)) / 2 : 0, innerWidth, innerHeight); cam.updateMatrixWorld();
+  }
+  const pools = new THREE.Group(); for (const [x, z, y, i, r] of [[NORDIC.x - 0.4, NORDIC.z + 2, 1.1, 1.0, 7], [NORDIC.x + 2, NORDIC.z + 1.8, 0.9, 0.7, 5], [SHELTER.x + 0.5, SHELTER.z + 0.5, 0.5, 0.9, 4], [LODGE.x, LODGE.z + 1.6, 1, 0.8, 6]]) { const l = new THREE.PointLight(0xffc47a, i, r, 1.5); l.position.set(x, groundY(x, z) + y, z); pools.add(l); } scene.add(pools);
+  function dress() { // everything that depends on the season, the light or the style
+    const W = winter(), sky = dusk ? 0x34406a : W ? 0xc9d6e2 : 0xbfd8ea;
+    surf.winter.visible = W; surf.summer.visible = !W; paintLand();
+    BM.snow.color.setHex(W ? 0xf2f5fa : 0x4a3832); BM.glow.color.setHex(dusk ? WIN_ON : WIN_DAY);
+    trees[0].material.color.setHex(W ? 0x35604d : 0x2f5a3a); trees[1].material.color.setHex(W ? 0x5b8573 : 0x3a6b43); trees[2].material.color.setHex(W ? 0xeef3fa : 0x467a4d);
+    scene.background = new THREE.Color(sky); scene.fog = new THREE.Fog(sky, 110, 240);
+    hemi.intensity = dusk ? 0.42 : 0.6; hemi.color.setHex(dusk ? 0x9fb0d8 : 0xf4f8ff); hemi.groundColor.setHex(W ? 0x8a97ab : 0x6f7a58); sun.intensity = dusk ? 0.1 : W ? 0.5 : 0.62; pools.visible = dusk;
+    const n = NOTE[look]; $('noteHead').textContent = n[0]; $('noteText').textContent = n[W ? 1 : 2];
+  }
+  const press = (id, k) => [...$(id).children].forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === k));
+  const chips = (id, list, cur, on) => { $(id).innerHTML = list.map(([k, l]) => `<button data-k="${k}">${l}</button>`).join(''); press(id, cur); $(id).onclick = (e) => { const k = e.target.dataset.k; if (k) { press(id, k); on(k); } }; };
+  if (!NOTE[look]) look = 'all';
+  chips('seasons', [['winter', 'Winter'], ['summer', 'Summer']], season, (k) => { season = k; cast(); dress(); buildThings(); });
+  chips('themes', Object.entries(THEMES).map(([k, t]) => [k, t.label]), theme, (k) => { theme = k; buildThings(); });
+  chips('lights', [['day', 'Day'], ['dusk', 'Dusk']], dusk ? 'dusk' : 'day', (k) => { dusk = k === 'dusk'; dress(); });
+  const go = (k) => { look = k; press('looks', k); showChip(); followAt = null; if (k === 'groomer') round = 37; dress(); buildThings(); aim(); };
+  const showChip = () => { const b = $('looks').querySelector('[aria-pressed="true"]'); if (b) $('looks').scrollLeft = b.offsetLeft - ($('looks').clientWidth - b.offsetWidth) / 2; };
+  chips('looks', LOOKS, look, go); showChip();
+  const fold = (f) => { $('ui').classList.toggle('folded', f); $('fold').textContent = f ? '+' : '–'; $('fold').setAttribute('aria-label', f ? 'Open the panel' : 'Fold the panel'); };
+  $('fold').onclick = () => fold(!$('ui').classList.contains('folded'));
+
+  const pts = new Map(), cv = renderer.domElement; let last = null;
+  const panBy = (dx, dy) => { const s = view.dist * 0.0016; view.target.x -= (dx * Math.cos(view.yaw) + dy * Math.sin(view.yaw)) * s; view.target.z -= (-dx * Math.sin(view.yaw) + dy * Math.cos(view.yaw)) * s; view.target.x = clamp(view.target.x, -34, 32); view.target.z = clamp(view.target.z, -36, 22); };
+  const zoom = (f) => { view.dist = clamp(view.dist * f, 2.5, 135); };
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button }); last = null; });
+  cv.addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 1) { if (p.b === 2 || e.shiftKey) panBy(dx, dy); else { view.yaw -= dx * 0.006; view.pitch = clamp(view.pitch + dy * 0.005, 0.08, 1.45); } }
+    else if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2; if (last) { zoom(last.d / d); panBy(mx - last.mx, my - last.my); } last = { d, mx, my }; }
+  });
+  const up = (e) => { pts.delete(e.pointerId); last = null; }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); });
+  let prev = performance.now();
+  function advance(dt) { time += dt; if (look !== 'groomer' || !winter()) step(dt); }
+  function frame(now) { const dt = Math.min(0.1, (now - prev) / 1000); prev = now; advance(dt); people(); groom(dt); camera(); renderer.render(scene, cam); requestAnimationFrame(frame); }
+  cast(); dress(); buildThings(); aim(); if (innerWidth < 700) fold(true);
+  for (let i = 0; i < 80; i++) advance(0.1);
+  // for checks
+  window.viewer = { view, zones, run: (s) => { for (let i = 0; i < s * 20; i++) { advance(0.05); groom(0.05); } }, get crews() { return crews; }, get riders() { return riders; }, get count() { return { ...count }; }, WIDE, NARROW, BRIDGE, gap: () => Math.min(...riders.flatMap((r) => { const a = skiAt(r, r.s); return crews.filter((C) => C.P === WIDE).flatMap((C) => C.men.map((g) => { const p = pathAt(C, g); return Math.hypot(p.x - a.x, p.z - a.z); })); })), info: renderer.info };
+  requestAnimationFrame(frame);
+}
+</script>
+</body></html>

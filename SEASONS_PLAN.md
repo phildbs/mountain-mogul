@@ -55,7 +55,7 @@ and the other may come back in a later season (not promised to players: Phil, De
   a double black. One road, to the base: a second base by the lake takes a road of the player's own (Phil, Dec 30).
 - Its scenery is its own (`buildScenery`): falls that freeze, thin in a thaw and run in summer, and a wooded island. Loose crags on
   the cliffs were tried and dropped (Phil, Dec 30); the rock is painted in broken bands with snowy ledges (`ledges`). The lake is the snowmaking water, one pump to start, and can't be filled in.
-- Dates (Eastern): Phil has approved it by Sun Jan 3; voting from when 5.8.0 is published (Phil, Dec 30; it was Mon Jan 4) to Thu Jan 7, 6 PM; the season opens Fri Jan 8, 6 PM on the
+- Dates (Eastern): Phil has approved it by Sun Jan 3; voting from when 5.9.0 is published (Phil, Dec 30; it was Mon Jan 4) to Thu Jan 7, 6 PM; the season opens Fri Jan 8, 6 PM on the
   winner. Not ready in time: no vote, Goliath, and Horseshoe Basin waits for Season 2.
 - The vote (built Dec 30, `MAP_VOTE`, scenario 380): a card on the title, on top until you've voted, with both pictures and a look round
   each in 3D (`?tour=`). It's open as soon as it's published, and closes by itself (Thu Jan 7 6 PM Eastern). **No SQL:** votes go in the retired
@@ -76,7 +76,7 @@ Difficulty check (Dec 30, simulated players, three winters, the same lift-finder
 Opening day, checked end to end (Dec 30): a simulated player went from the title to the results on each mountain, three winters with reloads
 part-way (mid-day, in summer, at a winter report), and every save was replayed through the real season rules with January Thaw's row in place.
 Fixed on the way: each season has its own standings and gallery lists (`standOf`, `galOf`; `STAND` and `GAL` are the current one's), so a First Tracks
-resort keeps its own results; the title links to past results; the stats page follows the newest season. Scenario 381. The vote card pushed Play off laptop and
+resort keeps its own results; the title links to past results; the stats page follows the newest season. Scenarios 382 and 383. The vote card pushed Play off laptop and
 phone screens, so it's a slim row there that opens the card in a window (`mvShort`; the full card shows on screens over 1,120px tall). In tests, `d.seasonNow` picks the season.
 To open: run `supabase/season-january-thaw.sql`, set `MAP_VOTE.won`, `SEASONS['january-thaw'].mt` and `SEASON_NOW`, add CHANGES, and bring the Seasons part of
 `guide.html` up to date (it still describes First Tracks). `prize` is unset: January Thaw has no prize unless Phil picks one.
