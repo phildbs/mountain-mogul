@@ -13,6 +13,7 @@ export default async function ({ browser, url }) {
   await g.page.waitForFunction(() => !document.getElementById('cmpHi').hidden, null, { timeout: 20000 });
   const hello = await g.ev(`[$('cmpHiTag').textContent, $('cmpHiTitle').textContent, $('cmpHiBody').textContent, $('cmpFab').innerText]`);
   assert(hello[0] === 'Season 1' && /January Thaw/.test(hello[1]) && /good, then warm, then harsh/.test(hello[2]) && /January Thaw/i.test(hello[3]), `the welcome names the season and its winters (${JSON.stringify(hello)})`);
+  eq(await g.ev(`[!!$('cmpFab').querySelector('svg.szn .num'), SEASON_ICONS['first-tracks'].includes('szn')]`), [true, false], 'its button has a mountain with a 1 in it; First Tracks keeps its flag');
   // It comes with a snowmaking pond on your own land, on the stream (so it refills twice as fast), with one pump to start
   const pond = await g.ev(`world.ponds.map((P) => [P.pumps, P.pumpsFree, P.cells.length > 90, P.cells.every((k) => inProperty(keyX(k), keyZ(k))), P.cells.some((k) => creekDist(keyX(k), keyZ(k)) < 1), pondFed(P), state.cash === START_CASH])`);
   eq(pond, [[1, 1, true, true, true, true, true]], 'a free pond on the stream, with one pump');
