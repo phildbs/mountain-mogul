@@ -10638,7 +10638,7 @@ function evalLiftMove(L, a, b, mid = L.mid) {
     return (distXZ(s, L.b) < STATION_R && distXZ(s, info.b) >= STATION_R) || (distXZ(e, L.a) < STATION_R && distXZ(e, info.a) >= STATION_R)
       || (!!(m0 && m1) && ((t.from && t.from.obj === L.midLo && distXZ(s, m1) >= STATION_R) || (t.to && t.to.obj === L.midUp && distXZ(e, m1) >= STATION_R)));
   }) : [];
-  const guns = L.sm ? Math.max(0, snowmakingCost({ lay: info.lay }) - snowmakingCost(L)) : 0; // its snow guns come along; a longer track needs more
+  const smCost = L.sm && !gunLv(L) ? pipeCost : snowmakingCost, guns = L.sm ? Math.max(0, smCost({ lay: info.lay }) - smCost(L)) : 0; // its snow guns come along; a longer track needs more
   return { ...info, fee, extra, moved, cut, build: fee + extra + guns, cost: fee + extra + guns + info.treeSet.size * TREE_COST };
 }
 function startLiftMove(L) {
@@ -12720,11 +12720,11 @@ function sheetAct(b) {
     rebuildGuns(); updateCash(true); renderSheet(); scheduleSave();
     toast(`Snowmaking added to ${obj.name} · −${money(cost)}`);
   }
-  else if (a === 'smPipe' && obj && state.snw && !obj.cells && !isLiftObj(obj) && !scnNo('snow')) {
+  else if (a === 'smPipe' && obj && state.snw && !obj.cells && !visiting && (!isLiftObj(obj) || needsTrack(obj)) && !scnNo('snow')) {
     const cost = pipeCost(obj);
     if (!shut() || state.cash < cost || (obj.sm && obj.sm.on)) return;
     pushUndo(`hydrants on ${obj.name}`);
-    state.cash -= cost; obj.sm = { on: true, mode: 'auto', target: Math.max(needOf(obj) + 12, 30), lv: 0 };
+    state.cash -= cost; obj.sm = { on: true, mode: 'auto', target: isLiftObj(obj) ? LIFT_SM_TARGET : Math.max(needOf(obj) + 12, 30), lv: 0 };
     rebuildGuns(); updateCash(true); renderSheet(); scheduleSave();
     toast(`Hydrants added to ${obj.name} · −${money(cost)}. Send sled guns from this card.`);
   }
@@ -20276,7 +20276,7 @@ function writeBoarder(n, x, y, z, yaw, sy, g, pitch, lean) {
 }
 const _lean = new THREE.Matrix4(), _ax = new THREE.Vector3();
 function writeFig(n, x, y, z, yaw, sy, g, pitch = 0, lean = 0) {
-  const bare = g.rack != null || g.sight || g.tuber || (g.svc === 'tube' && g.st === 'inside') || g.needsRental || g.st === 'zip' || g.st === 'rq' || (g.st === 'ride' && g.L && LIFT_TYPES[g.L.type].cabin && !isTram(g.L)); // (skis ride outside a gondola's cabins, and stuck out through the floor) // sightseers (every summer guest) have no skis, and renters none until they're fitted (forum, Dec 19)
+  const bare = g.rack != null || g.sight || g.tuber || ((g.svc === 'tube' || g.svc === 'skate') && g.st === 'inside') || g.needsRental || g.st === 'zip' || g.st === 'rq' || (g.st === 'ride' && g.L && LIFT_TYPES[g.L.type].cabin && !isTram(g.L)); // (skis ride outside a gondola's cabins, and stuck out through the floor) // sightseers (every summer guest) have no skis, and renters none until they're fitted (forum, Dec 19)
   const board = !bare && onBoard(g);
   if (board) { writeBoarder(n, x, y, z, yaw, sy, g, pitch, lean); NO_SKIS.toArray(figMeshes.skis.instanceMatrix.array, n * 16); }
   else {
@@ -30317,14 +30317,17 @@ function liftSnowSection(L) {
   let guns;
   if (visiting) guns = '';
   else if (!sm || !sm.on) guns = scnNo('snow') ? '<p class="help">No snowmaking on this mountain: it’s one of the scenario’s rules.</p>' : `<p class="help">Snowmaking adds ${gunCount(L)} snow guns beside the track.</p>
-      <button class="btn secondary" data-action="smInstall" ${ok && state.cash >= cost ? '' : 'disabled'}>${ok ? `Add snowmaking · ${money(cost)}` : 'Add snowmaking overnight'}</button>`;
+      <button class="btn secondary" data-action="smInstall" ${ok && state.cash >= cost ? '' : 'disabled'}>${ok ? `Add snowmaking · ${money(cost)}` : 'Add snowmaking overnight'}</button>
+      ${ok ? `<button class="btn secondary" data-action="smPipe" ${state.cash >= pipeCost(L) ? '' : 'disabled'}>Hydrants only · ${money(pipeCost(L))}</button><p class="help">Hydrants let you send sled guns here, without fixed guns of its own.</p>` : ''}`;
   else guns = `<div class="seg" role="group" aria-label="Snowmaking mode">
         <button data-action="smMode" data-v="auto" aria-pressed="${sm.mode === 'auto'}">Auto<small>below ${inch(sm.target)}</small></button>
         <button data-action="smMode" data-v="always" aria-pressed="${sm.mode === 'always'}">Always<small>every cold night</small></button>
         <button data-action="smMode" data-v="off" aria-pressed="${sm.mode === 'off'}">Off<small>guns idle</small></button></div>
       ${sm.mode === 'auto' ? `<div class="stepper small"><span>Target base</span><button data-action="smTarget" data-d="-6" aria-label="Lower target">−</button><output>${inch(sm.target)}</output><button data-action="smTarget" data-d="6" aria-label="Raise target">+</button></div>` : ''}
-      <p class="help">${plural(gunCount(L), 'gun')} · about ${money(gunCount(L) * GUN_NIGHT)} on a full night with village water. ${snowWhy(L)}</p>
-      <button class="link" data-action="smRemove" ${ok ? '' : 'disabled'}>Remove guns and hydrants · +${money(snowOutBack(L))}</button>`;
+      ${sledStepper(L, ok)}
+      <p class="help">${gunsOf(L) ? `${plural(gunsOf(L), 'gun')} · about ${money(gunsOf(L) * GUN_NIGHT)} on a full night with village water. ` : ''}${snowWhy(L)}</p>
+      ${gunLv(L) ? '' : `<button class="btn secondary" data-action="gunRows" data-d="1" ${ok && state.cash >= gunRowCost(L) ? '' : 'disabled'}>Add ${plural(gunCount(L), 'fixed gun')} · ${money(gunRowCost(L))}</button>`}
+      <button class="link" data-action="smRemove" ${ok ? '' : 'disabled'}>${gunLv(L) ? 'Remove guns and hydrants' : 'Remove hydrants'} · +${money(snowOutBack(L))}</button>`;
   return `<div class="field-label">Snow under the lift</div>
     <div class="status">${pill}<span class="muted">${inch(d)} on the track · needs ${inch(LIFT_NEED)}</span></div>
     <dl class="kv"><div><dt>Natural snow</dt><dd>${inch(L.snowNat || 0)}</dd></div><div><dt>Machine snow</dt><dd>${inch(L.machine || 0)}</dd></div></dl>
@@ -30415,7 +30418,7 @@ function smGunsInstalled() {
   let n = 0;
   for (const t of realTrails()) if (t.sm && t.sm.on) n += gunsOf(t);
   for (const A of world.areas) if (smArea(A) && A.sm && A.sm.on) n += gunCount(A);
-  for (const L of smLifts()) n += gunCount(L);
+  for (const L of smLifts()) n += gunsOf(L);
   for (const B of smTubes()) n += gunCount(B);
   if (state.baseSm) n += baseGuns();
   return n;
@@ -30464,7 +30467,7 @@ const snowWord = (e) => (e < 0.02 ? 'Too warm' : e < 0.25 ? 'Poor' : e < 0.55 ? 
 const gunLv = (t) => (t.sm && t.sm.on && !t.cells ? t.sm.lv ?? 1 : 1);
 const sledsOn = (t) => (t.sm && t.sm.on && t.sm.sled) || 0;
 const gunsOf = (t) => gunCount(t) * gunLv(t) + sledsOn(t); // every gun there: the fixed rows and any sled guns
-const sledsOut = () => realTrails().reduce((n, t) => n + sledsOn(t), 0);
+const sledsOut = () => realTrails().reduce((n, t) => n + sledsOn(t), 0) + smLifts().reduce((n, L) => n + sledsOn(L), 0);
 const sledsFree = () => Math.max(0, ((state.snw && state.snw.sleds) || 0) - sledsOut());
 const airGuns = () => world.buildings.reduce((n, B) => n + (B.type === 'compressor' ? bspec(B).air : 0), 0);
 const midYOf = (S) => S.reduce((a, k) => a + k, 0) / Math.max(1, S.length);
@@ -30483,7 +30486,7 @@ function snowPlan(w) {
   };
   for (const t of world.trails) if (t.sm && t.sm.on && !t.link) add({ t, sm: t.sm, g: gunsOf(t), n: gunCount(t), y: t.samples[Math.floor(t.samples.length / 2)].y, depth: t.base || 0, need: needOf(t) + 3, rank: groomRank(t), busy: runs[t.id] || 0, shut: !t.open });
   for (const A of world.areas.filter(smArea)) if (A.sm && A.sm.on) add({ A, sm: A.sm, g: gunCount(A), n: gunCount(A), y: areaMidY(A), depth: hubDepth(A), need: isLearn(A) ? OPEN_NEED[0] + 3 : BASE_NEED + 2, rank: isLearn(A) ? -2 : -1, busy: 1e6 });
-  for (const L of smLifts()) add({ L, sm: L.sm, g: gunCount(L), n: gunCount(L), y: liftMidY(L), depth: L.snow || 0, need: LIFT_NEED + 3, rank: -1, busy: 1e6, shut: !L.open && !L.planOff });
+  for (const L of smLifts()) add({ L, sm: L.sm, g: gunsOf(L), n: gunCount(L), y: liftMidY(L), depth: L.snow || 0, need: LIFT_NEED + 3, rank: -1, busy: 1e6, shut: !L.open && !L.planOff });
   for (const B of smTubes()) add({ L: B, sm: B.sm, g: gunCount(B), n: gunCount(B), y: liftMidY(B), depth: B.snow || 0, need: TUBE_NEED + 3, rank: -1, busy: 1e6, shut: bldMode(B) === 'closed' });
   const bs = state.baseSm, bz = bs ? baseGunZone() : [];
   if (bs && bz.length) add({ base: bz, sm: bs, g: baseGuns(), n: baseGuns(), y: MOUNTAIN.baseH, depth: baseGunDepth(), need: BASE_NEED + 2, rank: -3, busy: 1e7 });
@@ -30566,7 +30569,7 @@ const gunRowCost = (t) => gunCount(t) * GUN_COST;
 function setGunRows(t, d) {
   if (!state.snw || !t.sm || !t.sm.on || t.cells || visiting || !overnightOk() || ![-1, 1].includes(d)) return;
   const lv = gunLv(t), cost = gunRowCost(t);
-  if (d > 0 ? lv >= GUN_LV_MAX || state.cash < cost : lv <= 0) return;
+  if (d > 0 ? lv >= (isLiftObj(t) ? 1 : GUN_LV_MAX) || state.cash < cost : lv <= 0) return; // (one row fits beside a T-bar)
   pushUndo(`snow guns on ${t.name}`);
   t.sm.lv = lv + d; state.cash += d > 0 ? -cost : Math.round(cost * 0.25);
   rebuildGuns(); updateCash(true); renderSheet(); scheduleSave();
@@ -30590,10 +30593,13 @@ function snowWhy(t) {
   if (o.why !== 'run') return `<b>Tonight:</b> ${WHY[o.why]}.`;
   return `<b>Tonight:</b> about ${inch(Math.max(1, o.inches))} of new snow${o.got < o.g - 0.5 ? `, with water for ${Math.round(o.got)} of its ${o.g} guns` : ''} · ${plural(o.airOn ? o.airHrs : o.hrs, 'hour')} cold enough${o.airOn ? ', with compressed air' : ''}.`;
 }
+// Sled guns sent to a trail or a T-bar, on its card. With hydrants and no sled guns yet, where to buy some.
+const sledStepper = (t, ok) => (state.snw.sleds ? `<div class="stepper small"><span>Sled guns · ${sledsFree()} free</span><button data-action="sledMove" data-d="-1" aria-label="Fewer sled guns" ${ok && sledsOn(t) ? '' : 'disabled'}>−</button><output>${sledsOn(t)}</output><button data-action="sledMove" data-d="1" aria-label="More sled guns" ${ok && sledsFree() && sledsOn(t) < gunCount(t) * 2 ? '' : 'disabled'}>+</button></div>`
+  : !gunLv(t) && !visiting ? '<p class="help">You have no sled guns yet. Buy some in Manage › Snow, then send them from here.</p>' : '');
 function trailGunsHtml(t) { // on a trail's card, under Auto, Always and Off
   const lv = gunLv(t), n = gunCount(t), ok = overnightOk() && !state.summer && !visiting, N = state.snw, first = N.first === t.id;
   return `<div class="stepper small"><span>Rows of guns</span><button data-action="gunRows" data-d="-1" aria-label="Fewer guns" ${ok && lv > 0 ? '' : 'disabled'}>−</button><output>${lv}</output><button data-action="gunRows" data-d="1" aria-label="More guns" ${ok && lv < GUN_LV_MAX && state.cash >= gunRowCost(t) ? '' : 'disabled'}>+</button></div>
-    ${N.sleds ? `<div class="stepper small"><span>Sled guns · ${sledsFree()} free</span><button data-action="sledMove" data-d="-1" aria-label="Fewer sled guns" ${ok && sledsOn(t) ? '' : 'disabled'}>−</button><output>${sledsOn(t)}</output><button data-action="sledMove" data-d="1" aria-label="More sled guns" ${ok && sledsFree() && sledsOn(t) < n * 2 ? '' : 'disabled'}>+</button></div>` : ''}
+    ${sledStepper(t, ok)}
     <p class="help">${plural(gunsOf(t), 'gun')} · about ${money(gunsOf(t) * GUN_NIGHT)} on a full night with village water. ${lv < GUN_LV_MAX ? `Another row is ${n} guns for ${money(gunRowCost(t))}: more snow a night, and more water. ` : ''}${snowWhy(t)}</p>
     ${visiting ? '' : `<div class="toggle-row"><div><b>Make snow here first</b><span>${first ? 'It gets water before everything else' : 'Move it to the front of the line'}</span></div><button class="switch" role="switch" aria-checked="${first}" aria-label="Make snow here first" data-action="smFirst"><i></i></button></div>
     <button class="link" data-action="smRemove" ${ok ? '' : 'disabled'}>${lv ? 'Remove guns and hydrants' : 'Remove hydrants'} · +${money(snowOutBack(t))}</button>`}`;
@@ -30619,7 +30625,7 @@ function snowSection() {
     <p class="help">Village water is the easy start. For more guns at once, dig a pond and buy pumps for it: tap the pond to add them. Ponds run down on cold nights and refill from rain, melting snow and creeks. The higher a pond, the less it costs to pump.${pondsLow() ? ' <b>Your ponds are almost empty.</b>' : ''}</p>
     ${scnNo('snow') ? '' : `<div class="row"><button class="btn secondary" data-action="pondTool" ${shut() ? '' : 'disabled'}>Dig a pond</button><button class="btn secondary" data-action="airPick" ${shut() ? '' : 'disabled'}>Build a compressor</button></div>
     <div class="stepper small"><span>Sled guns · ${sledsFree()} free</span><button data-action="sledBuy" data-d="-1" aria-label="Sell a sled gun" ${ok && sledsFree() ? '' : 'disabled'}>−</button><output>${N.sleds}</output><button data-action="sledBuy" data-d="1" aria-label="Buy a sled gun" ${ok && N.sleds < SLED_MAX && state.cash >= SLED_COST ? '' : 'disabled'}>+</button></div>
-    <p class="help">Sled guns are ${money(SLED_COST)} each and move overnight for free, to any trail with hydrants. Send them from the trail’s card.</p>`}`;
+    <p class="help">Sled guns are ${money(SLED_COST)} each and move overnight for free, to any trail, T-bar or platter with hydrants. Send them from its card.</p>`}`;
 }
 function pondCardNew(P) {
   const n = P.pumps || 0, ok = overnightOk() && !visiting, pct = Math.round(pondFull(P) * 100);
@@ -31114,10 +31120,14 @@ function rebuildGuns() {
   }
   for (const L of smLifts()) { // beside the track, one side then the other, clear of the towers and the stations
     const n = gunCount(L), dx = (L.b.x - L.a.x) / L.lay.hlen, dz = (L.b.z - L.a.z) / L.lay.hlen;
-    for (let k = 0; k < n && gunSpots.length < MAX_GUNS; k++) {
-      const f = lerp(0.08, 0.92, (k + 0.5) / n), side = k % 2 ? 1 : -1, x = lerp(L.a.x, L.b.x, f) - dz * side * 1.7, z = lerp(L.a.z, L.b.z, f) + dx * side * 1.7;
-      gunSpots.push({ x, y: heightAt(x, z), z, aim: Math.atan2(dz * side, -dx * side), t: L });
-    }
+    const put = (f0, side, kind) => {
+      if (gunSpots.length >= MAX_GUNS) return;
+      const f = lerp(0.08, 0.92, f0), x = lerp(L.a.x, L.b.x, f) - dz * side * 1.7, z = lerp(L.a.z, L.b.z, f) + dx * side * 1.7;
+      gunSpots.push({ x, y: heightAt(x, z), z, aim: Math.atan2(dz * side, -dx * side), t: L, kind });
+    };
+    if (gunLv(L)) for (let k = 0; k < n; k++) put((k + 0.5) / n, k % 2 ? 1 : -1);
+    // sled guns in the gaps: two between each pair of fixed guns, spread out when there are fewer
+    for (let k = 0, m = Math.min(sledsOn(L), n * 2); k < m; k++) { const q = Math.floor((k + 0.5) * n * 2 / m); put((Math.floor(q / 2) * 3 + (q % 2 ? 2 : 0) + 0.5) / (n * 3), q % 2 ? 1 : -1, 'sled'); }
   }
   for (const B of smTubes()) for (const q of tubeGunSpots(B)) if (gunSpots.length < MAX_GUNS) gunSpots.push(q);
   const hidden = new Set(world.noGuns || []); let visible = 0, towers = 0, sleds = 0;
@@ -34484,11 +34494,11 @@ function liftDemo() {
 }
 /* ---------- Snowmaking preview (?snowDemo=1) ----------
    The starter resort on bare ground in late November, with a blue and a black run more, two rows of guns on every
-   trail (more than there's water for), a T-bar with guns by its track, a pond, a small compressor and six sled guns. The card makes a night of any weather and opens each panel. Never saves. */
+   trail (more than there's water for), a T-bar with hydrants by its track, a pond, a small compressor and six sled guns. The card makes a night of any weather and opens each panel. Never saves. */
 function snowDemo() {
   lookNow = null; winterView = false; state.cash = 3e7; NS.fill(0); // bare ground, not the title screen's snow
   const L = world.lifts[0]; demoBlueRun(L); demoBlackLift(L); demoBlackLift(L, 'tbar', [0, 1], [60, 50, 40]);
-  const T = world.lifts.find((o) => o.type === 'tbar'); if (T) T.sm = { on: true, mode: 'auto', target: LIFT_SM_TARGET }; // a T-bar whose track needs snow too
+  const T = world.lifts.find((o) => o.type === 'tbar'); if (T) T.sm = { on: true, mode: 'auto', target: LIFT_SM_TARGET, lv: 0 }; // a T-bar whose track needs snow too, with hydrants ready for sled guns
   for (const t of realTrails()) { t.sm = { on: true, mode: 'auto', target: Math.max(needOf(t) + 12, 30), lv: 2 }; t.machine = 0; }
   state.snw.sleds = 6; state.snw.seen = true;
   // a pond and a compressor on the first spots near the lift that take them, the lowest first
@@ -34620,7 +34630,7 @@ function heliDemo() {
   const pad = demoSpot('helipad', 1, (x, z) => Math.max(0, 16 - distXZ(world.lifts[0].a, { x, z })) * 3);
   for (const [t, k] of [['fine', 0], ['bar', 0], ['cafe', 0], ['store', 0], ['school', 0], ['clinic', 0], ['patrol', 0], ['rink', 0], ['pool', 0]]) demoSpot(t, k);
   undoStack.length = 0; computeNetwork(); syncLabels(); updateCash(false); calm();
-  const keys = Object.keys(VIPS); let at = -1, folded = false, model = null;
+  const keys = Object.keys(VIPS), rink = world.buildings.find((B) => B.type === 'rink'); let at = -1, folded = false, model = null;
   const look = (h = 17) => { if (!pad) return; camTween = null; glide = null; cam.target.set(pad.x, heightAt(pad.x, pad.z), pad.z); cam.viewH = h; cam.viewGoal = null; updateCamera(); };
   const runTo = (t) => { if (state.phase !== 'open') openDay(); while (state.phase === 'open' && state.time < t) simStep(1.5); state.speed = 1; refreshTimebar(true); };
   const party = () => { // a VIP on a third visit who'd like a lift to themselves: the morning card, to pick one
@@ -34643,7 +34653,7 @@ function heliDemo() {
   const draw = () => {
     el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Helipad preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px" aria-label="${folded ? 'Show' : 'Hide'} the preview buttons">${folded ? '+' : '−'}</button></div>`
       + (folded ? '' : `<div class="tabs" style="margin-top:8px"><button data-d="next">Next VIP lands</button><button data-d="follow">Follow the VIP</button><button data-d="priv">Private lift</button></div>
-        <div class="tabs" style="margin-top:6px"><button data-d="med">Medical flight</button><button data-d="dusk">Dusk</button><button data-d="pad">The pad</button></div>
+        <div class="tabs" style="margin-top:6px"><button data-d="med">Medical flight</button><button data-d="dusk">Dusk</button><button data-d="pad">The pad</button>${rink ? '<button data-d="rink">Ice rink</button>' : ''}</div>
         <div class="field-label" style="margin-top:8px">Land a helicopter</div><div class="tabs" style="flex-wrap:wrap">${Object.keys(HELIS).map((k) => `<button data-d="heli" data-v="${k}" aria-pressed="${model === k}">${HELIS[k].name}</button>`).join('')}</div>
         <div class="row" style="margin-top:8px"><button class="btn secondary" data-d="place">Place one yourself</button></div>
         <p class="help" style="margin:6px 0 0">Placing one closes the resort for the night first.</p>`);
@@ -34658,6 +34668,7 @@ function heliDemo() {
     else if (d === 'follow') { if (!vipGuest()) toast('Nobody has landed yet. Give it a moment.', true); else { vipSee(); cam.viewGoal = 14; } }
     else if (d === 'pad') { select({ kind: 'bld', obj: pad }); look(isPhone() ? 24 : 17); }
     else if (d === 'dusk') { if (state.phase !== 'open') { nextDay(); calm(); } runTo(1000); look(); }
+    else if (d === 'rink') { if (state.phase !== 'open') { nextDay(); calm(); } runTo(960); select(null); camTween = null; glide = null; cam.target.set(rink.x, heightAt(rink.x, rink.z), rink.z); cam.viewH = 11; cam.viewGoal = null; updateCamera(); } // skaters are out from 2:30
     else if (d === 'heli') { free(); model = b.dataset.v; heliCall(pad, 1, model, HELIS[model].cols, 'show'); select(null); look(); }
     else if (d === 'med') { free(); const g = guests.find((g) => g.st === 'ski' && !g.vip) || guests.find((g) => g.st === 'walk' && !g.vip); if (!g) toast('Nobody is on the mountain yet.', true); else { g.st = 'medq'; g.T = null; g.x = pad.door.x; g.z = pad.door.z; medCall(g); medAtPad(g); select({ kind: 'guest', obj: g }); look(); } }
     else if (d === 'place') { while (state.phase === 'open') simStep(1.5); $('report').hidden = true; if (state.phase !== 'closed') nextDay(); setTool('bld'); draft.btype = 'helipad'; draft.btier = 0; renderSheet(); }
@@ -41496,6 +41507,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.3.0', date: 'Dec 30, 2026', title: 'Sled guns for T-bars',
+    sum: 'Send sled guns to a T-bar or platter: add hydrants from the lift’s card overnight. And skaters no longer wear skis.', items: [
+    'T-bars and platters can have hydrants only: add them from the lift’s card overnight, then send sled guns there when you need them. Lifts with fixed guns can take sled guns too. Thanks, Pistenbully600W!',
+    'Skaters on the ice rink no longer wear skis and snowboards. Thanks, train guy!',
+  ] },
   { v: '5.2.1', date: 'Dec 30, 2026', title: 'Clearer message after a season closes', small: true, items: [
     'If you keep playing your First Tracks resort now the season has closed, the game no longer warns you to wait for it to save online. It explains that your entry counts as it last saved before the cutoff, and how to copy the resort to your mountains to keep building.',
   ] },

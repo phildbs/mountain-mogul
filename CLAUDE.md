@@ -33,7 +33,7 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   For lifts that turn, `?turnDemo=1` opens a starter resort at 10:00 with an express quad that turns at its mid-station, and buttons to
   ride round the turn, see its lift line, see it as other lifts (for the chairs and cabins), bend it and place another; it never saves.
   For helipad and VIP changes, `?heliDemo=1` opens a starter resort with a heliport and a VIP coming in to land, and buttons to land the
-  next VIP or any helicopter, follow the VIP, book a private lift, fly an injured guest out, jump to dusk and place another; it never saves.
+  next VIP or any helicopter, follow the VIP, book a private lift, fly an injured guest out, jump to dusk, see the ice rink and place another; it never saves.
   For January Thaw's challenges, `?thawDemo=1` opens a starter resort on Goliath late in the first winter, the morning a lift's part breaks,
   with buttons to see that again, fly the part in, see the thaw forecast and play to the next morning; it never saves.
   For two-way lifts, `?twoDemo=1` opens a starter resort at 9:30 with a level two-way express quad along the base to a second lift, and
