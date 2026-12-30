@@ -34,6 +34,7 @@ alter table public.mountains add column if not exists season_joined timestamptz;
 create index if not exists mountains_season on public.mountains (season) where season is not null;
 
 -- At most five ordinary resorts per account; season resorts don't count (seasons check their own).
+-- (season-prize.sql replaces this with one that counts won slots: run it again after this file.)
 create or replace function public.mountains_limit()
 returns trigger language plpgsql security definer set search_path = ''
 as $$

@@ -2729,7 +2729,7 @@ const ACRES_PER_CELL = 0.0247;
 const SAVE_KEY = 'skiTycoon.juniperRidge.v1';
 const TUT_KEY = SAVE_KEY + '.tutorial';
 const SLOTS_KEY = SAVE_KEY + '.slots';
-const MAX_MOUNTAINS = 5;
+const BASE_MOUNTAINS = 5; // and any slots won: maxMtns()
 // Playing the tutorial: it has its own save on this device and never goes online.
 let practice = false;
 // Developer tools: add ?dev to the address. `simulating` is true while days are fast-forwarded.
@@ -5176,6 +5176,27 @@ function ownIds() {
   for (const id of CLOUD.own ? CLOUD.own.map((m) => m.id) : BOOT.ids || []) ids.add(id);
   return ids;
 }
+// How many mountains this account can keep: five, and any slot won in a season (supabase/season-prize.sql). The last answer
+// is kept for this account, so a won slot counts before the sign-in finishes, offline and in the mountain editor.
+const MAX_KEY = 'mm.slotMax';
+function maxMtns() {
+  if (RESULTS_DEMO === 'winner') return BASE_MOUNTAINS + 1;
+  const c = readJSON(MAX_KEY), me = myUid();
+  return c && me && c.uid === me && c.n > BASE_MOUNTAINS ? c.n : BASE_MOUNTAINS;
+}
+// Asked once a visit, and again after a season's results come out. A server without it answers with an error: five.
+let maxAsked = '';
+async function loadMaxMtns(force) {
+  const uid = CLOUD.uid, key = uid + seasonPhase(SEASONS[SEASON_NOW]);
+  if (!uid || NO_SAVE || (!force && maxAsked === key)) return;
+  maxAsked = key;
+  const { data, error } = await CLOUD.sb.rpc('my_mountain_slots').then((q) => q, (e) => ({ error: e }));
+  if (error || typeof data !== 'number' || CLOUD.uid !== uid) { if (error) maxAsked = ''; return; }
+  const was = maxMtns();
+  try { if (data > BASE_MOUNTAINS) localStorage.setItem(MAX_KEY, JSON.stringify({ uid, n: data })); else if (was > BASE_MOUNTAINS) localStorage.removeItem(MAX_KEY); } catch (e) { /* asked again next visit */ }
+  if (maxMtns() > was && slots.list.some((s) => s.full)) { for (const s of slots.list) delete s.full; writeSlots(); } // there may be room for it now: its next save finds out
+  if (maxMtns() !== was && !state.started) renderSlots();
+}
 // Season resorts have a slot of their own, beside the five.
 const seasonIds = () => new Set([...slots.list.filter((s) => s.season).map((s) => s.id), ...(CLOUD.own || []).filter((m) => m.cmp).map((m) => m.id)]);
 const usedSlots = () => { const sz = seasonIds(); return [...ownIds()].filter((id) => !sz.has(id)).length; };
@@ -5237,7 +5258,7 @@ let CUSTOM_OFF = true;
 const CUSTOM_OFF_MSG = 'Designing custom mountains is temporarily disabled while we fix their terrain. Custom mountains you already have still play.';
 function newMountain(mt = MOUNTAIN.id) {
   if (CUSTOM_OFF && isCustomId(mt) && !isMapId(mt)) { toast(CUSTOM_OFF_MSG, true); return false; }
-  if (usedSlots() >= MAX_MOUNTAINS) { toast(`You can keep ${MAX_MOUNTAINS} mountains. Delete one to start another.`, true); return false; }
+  if (usedSlots() >= maxMtns()) { toast(`You can keep ${maxMtns()} mountains. Delete one to start another.`, true); return false; }
   if (state.started && !visiting) saveNow();
   const id = newId();
   const name = nextMountainName(mt);
@@ -29869,7 +29890,7 @@ const rnd = (a, b) => a + Math.random() * (b - a);
    seed, the year, the date and what it is for (salt), never from Math.random, which guests and building also use.
    Other resorts keep Math.random. */
 // opens, locks (no more saves count; voting opens) and closes (results): UTC, as the server has them (supabase/seasons.sql).
-const SEASONS = { 'first-tracks': { name: 'First Tracks', mt: 'birch', seed: 20261215, years: 3, rules: 1, opens: '2026-12-14T23:00:00Z', locks: '2026-12-30T00:00:00Z', closes: '2027-01-01T00:00:00Z' } };
+const SEASONS = { 'first-tracks': { name: 'First Tracks', mt: 'birch', seed: 20261215, years: 3, rules: 1, opens: '2026-12-14T23:00:00Z', locks: '2026-12-30T00:00:00Z', closes: '2027-01-01T00:00:00Z', prize: 'a sixth mountain slot' } }; // prize: what each of the top three on both lists gets (supabase/season-prize.sql hands it out)
 for (const [k, t] of Object.entries(window.__seasonTimes || {})) if (SEASONS[k]) Object.assign(SEASONS[k], t); // the tests' stand-in database sets its own times
 const SEASON_NOW = 'first-tracks';
 const SEASON_TRY = /[?&]seasonTry\b/.test(location.search); // previews: the season is open now, and its resort saves on this device only
@@ -37404,7 +37425,7 @@ async function cloudSave(manual, forReferral = false) {
     CLOUD.error = e && e.code === 'too_big' ? 'Your resort is too big to save online right now.'
       : /invitation_pending/.test(String(e && e.message)) ? 'Your invitation is waiting for a connection. Your resort is safe on this device and will save online when it connects.'
       : /referral_save_conflict/.test(String(e && e.message)) ? 'A referral reward changed online. Retry saving to bring it into this resort.'
-      : full ? `Your account already has ${MAX_MOUNTAINS} mountains online, so this one only saves in this browser. Delete one you no longer play on the title screen and this one saves online.`
+      : full ? `Your account already has ${maxMtns()} mountains online, so this one only saves in this browser. Delete one you no longer play on the title screen and this one saves online.`
       : perm ? 'This tab lost its sign-in, so the server turned the save away. Reload the page to sign in again: your progress is safe in this browser.'
       : sz ? (sz[1] === 'locked' || sz[1] === 'closed' ? 'The season has closed. Changes made after the cutoff stay on this device and don’t count.'
         : sz[1] === 'rewind' ? 'A newer copy of your season resort is saved online, so this one can’t replace it. Go back to the title screen and press Continue to choose which to keep.'
@@ -37567,6 +37588,7 @@ async function refreshMine() {
 async function loadMine() {
   CLOUD.own = null;
   if (!CLOUD.uid) return;
+  loadMaxMtns();
   const { data, error } = await CLOUD.sb.from('mountains').select('id, summary, public, updated_at, photo, savePhoto:save->>photo').eq('owner', CLOUD.uid);
   if (error) throw error;
   CLOUD.own = data.map((r) => ({ ...r.summary, id: r.id, photo: onlinePhoto(r.savePhoto, r.photo), public: r.public, updatedAt: Date.parse(r.updated_at) }));
@@ -38203,8 +38225,8 @@ async function mapRoom() {
     const here = ((readJSON(SLOTS_KEY) || {}).list || []).filter((s) => !s.season && (!s.owner || s.owner === me));
     used = new Set([...ids, ...here.map((s) => s.id)]).size;
   }
-  if (used < MAX_MOUNTAINS) return ids;
-  toast(`You can keep ${MAX_MOUNTAINS} mountains. Delete one on the title screen to start another.`, true);
+  if (used < maxMtns()) return ids;
+  toast(`You can keep ${maxMtns()} mountains. Delete one on the title screen to start another.`, true);
   return null;
 }
 // Copy to edit: a new draft in your own editor.
@@ -41227,6 +41249,12 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.5.0', date: 'Dec 30, 2026', title: 'A prize for First Tracks winners',
+    sum: 'The top three on points and the top three photos each win a sixth mountain slot. Vote from the First Tracks card on the title screen.', items: [
+    'First Tracks has a prize: the top three on points and the top three photos in People’s Choice each get a sixth mountain slot on their account, to keep.',
+    'It arrives by itself when voting ends, January 1 at 00:00 UTC (the evening of December 31 in North America). Photos that tie for a place all win, and a player in both lists gets one slot.',
+    'There’s still time to vote: signed-in players have three votes, from the First Tracks card on the title screen.',
+  ] },
   { v: '5.4.0', date: 'Dec 30, 2026', title: 'First Tracks results',
     sum: 'When voting ends, a card shows the First Tracks winners and how your resort did. See the results stays on the title screen.', items: [
     'Once First Tracks voting ends (January 1 at 00:00 UTC, the evening of December 31 in North America), the game shows you the results once: the top three on points, the People’s Choice top three with the winning photo, and where your own resort and photo came. It’s for everyone with an account or an entry.',
@@ -43620,10 +43648,10 @@ function guestCopyExists(s) {
 }
 function guestActions(s) {
   const copied = guestCopyExists(s);
-  const room = usedSlots() < MAX_MOUNTAINS;
+  const room = usedSlots() < maxMtns();
   const available = CLOUD.ready && CLOUD.canWrite && Array.isArray(CLOUD.own);
   const note = copied ? 'Private copy saved in your account.' : s.season ? 'Season entries can only be backed up to a file.'
-    : !available ? 'Connect to check your online slots.' : !room ? 'All five slots are in use. You can still save a file.' : 'An online copy uses one slot and starts private.';
+    : !available ? 'Connect to check your online slots.' : !room ? `All ${maxMtns()} slots are in use. You can still save a file.` : 'An online copy uses one slot and starts private.';
   const id = esc(s.id);
   return `<p class="help">${note}</p><div class="actions">
     ${available && room && !copied && !s.season ? `<button class="btn" data-slot="guestCopy" data-id="${id}" ${guestSaving ? 'disabled' : ''}>${guestSaving === s.id ? 'Saving…' : 'Save online'}</button>` : ''}
@@ -43639,7 +43667,7 @@ function guestPanel() {
 async function saveGuestCopy(id) {
   const s = slotById(id), uid = CLOUD.uid;
   if (guestSaving || !guestBackup(s) || s.season || !CLOUD.ready || !CLOUD.canWrite || !Array.isArray(CLOUD.own) || guestCopyExists(s)) return;
-  if (usedSlots() >= MAX_MOUNTAINS) return toast('All five slots are in use. Save to a file instead.', true);
+  if (usedSlots() >= maxMtns()) return toast(`All ${maxMtns()} slots are in use. Save to a file instead.`, true);
   guestSaving = id;
   renderSlots();
   try {
@@ -43663,7 +43691,7 @@ async function saveGuestCopy(id) {
     if (error) {
       if (error.message === 'mountain_limit' || error.code === '23505') await refreshMine();
       if (CLOUD.uid !== uid) return;
-      if (error.message === 'mountain_limit') return toast('All five slots are in use. Save to a file instead.', true);
+      if (error.message === 'mountain_limit') return toast(`All ${maxMtns()} slots are in use. Save to a file instead.`, true);
       if (!guestCopyExists(s)) throw error;
     } else if (Array.isArray(CLOUD.own) && !guestCopyExists(s)) {
       CLOUD.own.push({ ...summary, id:row.id, public:false, photo:row.photo });
@@ -43678,7 +43706,7 @@ async function saveGuestCopy(id) {
 }
 function renderSlots() {
   if (document.activeElement && document.activeElement.classList.contains('newname-in')) return; // still typing a name
-  const rows = slotRows(), used = usedSlots(), left = MAX_MOUNTAINS - used;
+  const rows = slotRows(), used = usedSlots(), left = maxMtns() - used;
   const box = $('titleSlots');
   box.hidden = false;
   const sc = seasonCard(), scBox = $('seasonCard'); scBox.hidden = !sc; if (scBox.innerHTML !== sc) scBox.innerHTML = sc;
@@ -43721,10 +43749,10 @@ function renderSlots() {
   if (CLOUD.ready) { loadPeek(false); loadRotd(); loadOwnSocial(); }
   refreshNewBar();
   // Sandbox has its own card too: players stuck for money asked for one without finding the button on each mountain (Dec 12, 13)
-  if (left > 0) cards.push(`<button class="scard empty" data-slot="new"><b>+ New mountain</b><span>${left} of ${MAX_MOUNTAINS} ${left === 1 ? 'slot' : 'slots'} free</span></button>`,
+  if (left > 0) cards.push(`<button class="scard empty" data-slot="new"><b>+ New mountain</b><span>${left} of ${maxMtns()} ${left === 1 ? 'slot' : 'slots'} free</span></button>`,
     `<button class="scard empty sand" data-slot="newSand"><b>🛠 New sandbox</b><span>Just want to build? Unlimited money, no goals</span></button>`,
     `<button class="scard empty file" data-slot="fileNew"><b>Load a resort file</b><span>A resort you saved to a file, into a free slot</span></button>`);
-  else cards.push(`<div class="scard empty full"><b>All ${MAX_MOUNTAINS} slots used</b><span>Delete a mountain to start another, or load a resort file over one: ⋯ on its card.</span></div>`);
+  else cards.push(`<div class="scard empty full"><b>All ${maxMtns()} slots used</b><span>Delete a mountain to start another, or load a resort file over one: ⋯ on its card.</span></div>`);
   box.innerHTML = cards.join('');
   paintThumbs();
   fitTitle();
@@ -44095,6 +44123,7 @@ function voteCallCard(S) {
     <p class="help">${esc(S.name)} has closed, and ${n === 1 ? 'one player' : `${n} players`} entered a photo of their resort. Vote for your favourites by <b>${esc(whenLocal(S.closes))}</b>.</p>
     <ul class="cmp-rules"><li>You have <b>three votes</b>, for three different resorts (not your own). You can change them until voting ends.</li>
       <li>Tap <b>Visit</b> under a photo to look around that resort.</li>
+      ${S.prize ? `<li>${prizeLine(S)}</li>` : ''}
       ${signedIn() ? '' : '<li><b>You’ll need to sign in to vote.</b> The gallery has a button for it.</li>'}
       <li>Not now? <b>Vote</b> is on the ${esc(S.name)} card on the title screen until voting ends.</li></ul>`,
   '<button class="btn" id="vcGo">See the photos</button><button class="btn secondary" id="vcNo">Not now</button>');
@@ -44115,7 +44144,7 @@ async function maybeResultsCall() {
   const later = () => { clearTimeout(callWait); callWait = setTimeout(maybeLastCall, 2500); };
   if (!can()) return;
   if (popupBusy()) return later();
-  await Promise.all([loadGallery(true, SEASON_NOW, false), loadStandings(true)]);
+  await Promise.all([loadGallery(true, SEASON_NOW, false), loadStandings(true), loadMaxMtns(true)]);
   if (!votesOut() || !standIn()) return; // couldn't load, or not counted yet: the next day tries again
   await galFirsts();
   if (!can()) return;
@@ -44134,13 +44163,15 @@ function resultsCard(S, me = myStand(), note = '') {
   const won = me && me.rank === 1, voted = pc && pc.place === 1 && pc.votes > 0, top = (me && me.rank != null && me.rank <= 3) || (pc && pc.place <= 3 && pc.votes > 0);
   const title = won ? `You won ${esc(S.name)}!` : voted ? 'You won People’s Choice!' : top ? 'You made the top three!' : 'The results are in';
   const you = [me && (me.rank != null ? `<b>${esc(me.name)}</b> finished <b>#${me.rank} of ${rankedN()}</b> with ${ptsWord(me.score)}.` : `<b>${esc(me.name)}</b> took part, but no winter was finished in time for a place.`),
-    pc && pc.votes > 0 && `Your photo came <b>#${pc.place}</b> in People’s Choice with ${plural(pc.votes, 'vote')}.`].filter(Boolean);
+    pc && pc.votes > 0 && `Your photo came <b>#${pc.place}</b> in People’s Choice with ${plural(pc.votes, 'vote')}.`,
+    top && S.prize && maxMtns() > BASE_MOUNTAINS && `🏆 Your prize: <b>${S.prize}</b>. You can now keep ${maxMtns()} mountains, for good.`].filter(Boolean);
   const pics = galFirst().filter((r) => GAL.photos.has(r.id));
   showCrisis(`<div class="szr"><div class="eyebrow">${esc(S.name)} · Results</div><h2 id="crTitle">${title}</h2>
     ${note ? `<p class="help">${note}</p>` : ''}
     ${you.length ? `<div class="szr-you">${you.map((t) => `<p>${t}</p>`).join('')}</div>` : ''}
     ${pics.length ? `<div class="szr-pics">${pics.map((r) => `<figure><img src="${GAL.photos.get(r.id)}" alt="${esc(r.name || 'A resort')}"><figcaption>People’s Choice: <b>${esc(r.name || 'A resort')}</b></figcaption></figure>`).join('')}</div>` : ''}
     ${seasonPodium(GAL.rows, false, me)}
+    ${S.prize ? `<p class="help">${prizeLine(S)}</p>` : ''}
     <p class="help">Thank you to the ${n === 1 ? 'one resort' : `${n} resorts`} that took part, and to everyone who voted.${me ? ' To keep building yours, open it and press the purple button, then <b>Copy to your mountains</b>.' : ''}</p></div>`,
   '<button class="btn" id="rcGo">See all the photos</button><button class="btn secondary" id="rcNo">Close</button>');
   $('rcNo').onclick = close;
@@ -44179,6 +44210,9 @@ async function voteDemo() {
   } catch (e) { toast('The photos couldn’t load. Reload the page to try again.', true); return; }
   galRefresh(); voteCallCard(SEASONS[SEASON_NOW]);
 }
+// What the winners get, wherever the vote or the results are.
+const prizeLine = (S) => (!S.prize ? '' : seasonPhase(S) === 'over' ? `<b>The prize:</b> everyone in these two lists gets <b>${S.prize}</b> on their account, to keep.`
+  : `<b>The prize:</b> the top three on points and the top three photos each get <b>${S.prize}</b> on their account, to keep. It arrives by itself with the results.`);
 function seasonRules(S) {
   return `<ul class="cmp-rules">
     <li>Everyone starts on ${esc(MOUNTAINS[S.mt] ? MOUNTAINS[S.mt].name : 'the same mountain')} with the same money and reputation, and gets the same weather, the same daily swing in crowds and the same summer weather on the same year and date. How many guests come is up to you: prices, open terrain, reputation and what you build.</li>
@@ -44189,7 +44223,8 @@ function seasonRules(S) {
     <li>Restart any time before then: you start again from Year 1 and lose everything, including your score.</li>
     <li>To place, a resort must be public and finish at least one winter.</li>
     <li>People’s Choice: frame a photo of your resort for the gallery before the cutoff. Then, until ${esc(whenLocal(S.closes))}, signed-in players each have three votes for their favourites (not their own).</li>
-    <li>After the season you can copy your resort into one of your ${MAX_MOUNTAINS} slots and keep building. The entry stays as it was.</li></ul>`;
+    ${S.prize ? `<li>${prizeLine(S)}</li>` : ''}
+    <li>After the season you can copy your resort into one of your ${maxMtns()} slots and keep building. The entry stays as it was.</li></ul>`;
 }
 function seasonPanel() {
   const S = cmpDef();
@@ -44435,7 +44470,7 @@ function renderGallery() {
       <div class="gb"><b>${esc(r.name || 'A resort')}</b>${over && r.votes != null ? `<small>${r.creator ? `by ${galBy(r)} · ` : ''}${r.votes} ${r.votes === 1 ? 'vote' : 'votes'}</small>` : ''}${r.note ? `<p>“${esc(r.note)}”</p>` : ''}
       <div class="row">${vote}${visit}</div></div></article>`;
   };
-  $('galBody').innerHTML = `<p class="gal-head">${head}</p>${podium}`
+  $('galBody').innerHTML = `<p class="gal-head">${head}</p>${podium}${S.prize && (ph === 'voting' || over) ? `<p class="gal-head">${prizeLine(S)}</p>` : ''}`
     + (GAL.err && !GAL.rows ? '<p class="help">The gallery couldn’t load. Try again in a moment.</p>' : !GAL.rows && !rows.length ? '<p class="help">Loading the gallery…</p>'
       : rows.length ? `<div class="gal-grid">${rows.map(card).join('')}</div>` : '<p class="help">No photos yet. Enter the season and be the first.</p>');
 }
@@ -44480,13 +44515,13 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('galB
 // After the season: keep building it as an ordinary resort in one of the five slots. The entry stays as it was.
 function copyRow(ph) {
   if (visiting || ph === 'open' || ph === 'soon') return '';
-  return `<div class="field-label">Keep building</div><p class="help">Copy ${esc(state.resortName)} into one of your ${MAX_MOUNTAINS} slots to carry on as an ordinary resort. Your season entry stays as it was.</p>
+  return `<div class="field-label">Keep building</div><p class="help">Copy ${esc(state.resortName)} into one of your ${maxMtns()} slots to carry on as an ordinary resort. Your season entry stays as it was.</p>
     <button class="btn secondary" data-action="cmpCopy" ${state.phase === 'open' ? 'disabled title="Once the day is over"' : ''}>Copy to your mountains</button>`;
 }
 function copySeason() {
   const sl = activeSlot(), S = cmpDef();
   if (!S || !sl || !sl.season || visiting || state.phase === 'open' || ['open', 'soon'].includes(seasonPhase(S))) return;
-  if (usedSlots() >= MAX_MOUNTAINS) { toast(`All ${MAX_MOUNTAINS} of your slots are in use. Delete a mountain on the title screen to make room, then copy it.`, true); return; }
+  if (usedSlots() >= maxMtns()) { toast(`All ${maxMtns()} of your slots are in use. Delete a mountain on the title screen to make room, then copy it.`, true); return; }
   saveNow();
   const sv = saveData(false), id = newId();
   delete sv.clock.cmp;
@@ -44605,7 +44640,7 @@ function seasonCard() {
   const mineLine = e ? `<p class="cmp-mine"><b>${esc((r && r.name) || 'Your resort')}</b> · ${c ? (c.done ? `${ptsWord(c.score)} · finished` : `Year ${Math.min(c.y, S.years)} of ${S.years} · ${ptsWord(c.score)}`) : 'Year 1'}${placeWord(me) ? ` · ${placeWord(me)}` : ''}${ph === 'voting' || ph === 'over' ? ' · <button class="link" data-slot="seasonJoin">Open</button>' : ''}</p>` : '';
   // What the vote is, on a line of its own: the long button squeezed the name and date (Phil, Dec 28)
   const pcs = GAL.id === SEASON_NOW && GAL.rows ? GAL.rows.length : 0, cast = pcs ? GAL.rows.filter((r) => r.voted).length : 0;
-  const voteLine = ph !== 'voting' ? '' : `<p class="cmp-vote"><b>People’s Choice:</b> ${cast >= 3 ? 'all 3 votes are in.' : cast ? `you have ${3 - cast} of 3 votes left.` : `${pcs ? `${pcs} ${pcs === 1 ? 'resort' : 'resorts'}, ` : ''}you have 3 votes.`}</p>`;
+  const voteLine = ph !== 'voting' ? '' : `<p class="cmp-vote"><b>People’s Choice:</b> ${cast >= 3 ? 'all 3 votes are in.' : cast ? `you have ${3 - cast} of 3 votes left.` : `${pcs ? `${pcs} ${pcs === 1 ? 'resort' : 'resorts'}, ` : ''}you have 3 votes.`}${S.prize ? ` The top three photos and the top three on points each win <b>${S.prize}</b>.` : ''}</p>`;
   const btn = ph === 'voting' ? '<button class="btn" data-slot="galOpen">Vote</button>'
     : ph === 'over' ? `<button class="btn" data-slot="galOpen">See the results</button>`
     : e ? `<button class="btn" data-slot="seasonJoin">Continue</button>` : `<button class="btn" data-slot="seasonJoin"${ph === 'soon' ? ` disabled title="Opens ${esc(whenLocal(S.opens))}"` : ''}>Enter<span class="cmp-long"> ${esc(S.name)}</span></button>`;
@@ -44620,7 +44655,7 @@ function seasonCard() {
     ph === 'open' || ph === 'soon' ? `<button class="link" data-slot="seasonInfo">${seasonInfo ? 'Hide the rules' : 'How it works'}</button>` : ''].filter(Boolean);
   return `<article class="panel cmpcard">${pic ? `<img class="cmp-pic" src="${pic}" alt="" width="720" height="450">` : ''}<div class="cmp-head"><div class="eyebrow"><span class="sc-badge cmp">Season beta</span> <span>${when}</span></div>
     <h2>${esc(S.name)}</h2></div><div class="actions">${btn}</div>${links.length ? `<div class="cmp-links">${links.join('')}</div>` : ''}
-    ${e ? '' : `<p>One mountain, the same weather for everyone, ${S.years} winters. Build the best resort before the cutoff. It doesn’t use one of your ${MAX_MOUNTAINS} slots.</p>`}
+    ${e ? '' : `<p>One mountain, the same weather for everyone, ${S.years} winters. Build the best resort before the cutoff. It doesn’t use one of your ${maxMtns()} slots.</p>`}
     ${voteLine}${mineLine}
     ${seasonInfo ? seasonRules(S) : ''}</article>`;
 }
@@ -44648,7 +44683,7 @@ function slotCard(r, active) {
   }
   const dup = r.foreign && ownCopyOf(r);
   const guest = guestBackup(slot);
-  const badge = guest ? 'Guest resort · on this device' : dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.online ? 'Saved online' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${MAX_MOUNTAINS} mountains already online` : r.behind ? 'Newest progress only on this device' : CLOUD.ready && !CLOUD.guest ? 'Saved online' : 'On this device';
+  const badge = guest ? 'Guest resort · on this device' : dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.online ? 'Saved online' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${maxMtns()} mountains already online` : r.behind ? 'Newest progress only on this device' : CLOUD.ready && !CLOUD.guest ? 'Saved online' : 'On this device';
   const facts = [
     sum.cash != null && `<div><dt>Cash</dt><dd>${cashWord(sum.cash)}</dd></div>`,
     sum.lifts != null && `<div><dt>Lifts · trails</dt><dd>${sum.lifts} · ${sum.trails}</dd></div>`,
@@ -44659,7 +44694,7 @@ function slotCard(r, active) {
   const play = guest ? `<button class="btn secondary" data-slot="play" data-id="${r.id}">Play guest copy</button>` : active
     ? `<button class="btn" ${live ? 'data-slot="cont"' : `data-slot="play" data-id="${r.id}"`}>${has || !live ? 'Play' : 'Start building'}</button>`
     : dup ? `<button class="btn secondary" data-slot="del" data-id="${r.id}">Remove from this device</button>` // adding it would only make a second copy
-    : r.foreign && CLOUD.ready && usedSlots() < MAX_MOUNTAINS ? `<button class="btn secondary" data-slot="adopt" data-id="${r.id}">Add to my account</button>`
+    : r.foreign && CLOUD.ready && usedSlots() < maxMtns() ? `<button class="btn secondary" data-slot="adopt" data-id="${r.id}">Add to my account</button>`
     : `<button class="btn secondary" data-slot="play" data-id="${r.id}">Play</button>`;
   return `<article class="panel scard ${active ? 'on' : ''}">
     ${pic}
@@ -44698,7 +44733,7 @@ function heroCard(r, n) {
   const max = (GOALS[isCustomId(r.mt) ? 'custom' : r.mt] || []).length || 5;
   const level = r.name !== M.name ? `${M.level} · ${M.name}` : `${M.level} mountain`;
   const dup = r.foreign && ownCopyOf(r);
-  const warn = guestBackup(slotById(r.id)) ? 'Guest resort · on this device' : dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${MAX_MOUNTAINS} mountains already online` : r.behind ? 'Newest progress only on this device' : '';
+  const warn = guestBackup(slotById(r.id)) ? 'Guest resort · on this device' : dup ? 'Already in your account · this device only' : r.foreign ? 'Another account’s · this device only' : r.newer ? 'Newer save online' : r.full ? `Only in this browser: ${maxMtns()} mountains already online` : r.behind ? 'Newest progress only on this device' : '';
   const play = live ? `<button class="btn play" id="startBtn">${has ? 'Play' : 'Start building'}</button>` : `<button class="btn play" data-slot="play" data-id="${r.id}">Play</button>`;
   const goals = (live ? state.sandbox : sum.sandbox) ? '<span class="goal-link static">Sandbox · unlimited money</span>'
     : `${live ? '<button class="link goal-link" id="mGoals">' : '<span class="goal-link static">'}<span class="stars">${starText(stars, max)}</span> ${stars} of ${max} goals${live ? '</button>' : '</span>'}`;
@@ -44802,7 +44837,7 @@ $('resortFile').onchange = async (e) => { const f = e.target.files && e.target.f
 async function loadResortFile(file, into) {
   let got; try { got = await readResortFile(file); } catch (e) { toast(typeof e === 'string' ? e : 'That file couldn’t be read.', true); return; }
   const fresh = into === 'new', id = fresh ? newId() : into;
-  if (fresh && usedSlots() >= MAX_MOUNTAINS) { toast(`You can keep ${MAX_MOUNTAINS} mountains. Delete one, or load the file over one of them (⋯ on its card).`, true); return; }
+  if (fresh && usedSlots() >= maxMtns()) { toast(`You can keep ${maxMtns()} mountains. Delete one, or load the file over one of them (⋯ on its card).`, true); return; }
   if (!fresh && CLOUD.ready && CLOUD.uid) await refreshMine(); // the online copy's time now: another device may have saved since
   let s = slotById(id);
   if (!fresh && !s && !(CLOUD.own || []).some((m) => m.id === id)) return;
@@ -44833,7 +44868,7 @@ function ownCopyOf(r) {
 // Another account's mountain on this device becomes a copy in this account.
 function adoptMountain(id) {
   const s = slotById(id);
-  if (!s || usedSlots() >= MAX_MOUNTAINS) return;
+  if (!s || usedSlots() >= maxMtns()) return;
   const row = slotRows().find((x) => x.id === id);
   if (row && ownCopyOf(row)) { toast(`${s.name || 'That mountain'} is already in your account.`); refreshTitle(); return; }
   const nid = newId();

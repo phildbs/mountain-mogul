@@ -17,6 +17,18 @@ function seasonAt(d, id) {
   const S = seasonsOf(d)[id]; if (!S) return 'open';
   const t = Date.now(); return t < Date.parse(S.opens) ? 'soon' : t < Date.parse(S.locks) ? 'open' : t < Date.parse(S.closes) ? 'voting' : 'over';
 }
+// Five mountains, and one more for a season's winners, written down once as supabase/season-prize.sql does it
+// (d.noPrize: before it's run).
+function slotsOf(d, me) {
+  const id = 'first-tracks';
+  if (!d.noPrize && !d.prizes && seasonAt(d, id) === 'over') {
+    const own = d.rows.filter((r) => r.season === id && r.public), pts = (r) => (Array.isArray(r.summary?.cmp?.years) ? r.summary.cmp.years : []);
+    const top = own.filter((r) => pts(r).length).sort((a, b) => pts(b).reduce((x, y) => x + y, 0) - pts(a).reduce((x, y) => x + y, 0) || String(a.season_at).localeCompare(String(b.season_at))).slice(0, 3);
+    const n = (r) => (d.votes || []).filter((v) => v.season === id && v.mountain_id === r.id).length, pics = own.filter((r) => (d.gallery || []).some((g) => g.mountain_id === r.id));
+    d.prizes = [...new Set([...top, ...pics.filter((r) => n(r) && pics.filter((o) => n(o) > n(r)).length < 3)].map((r) => r.owner))];
+  }
+  return 5 + ((d.prizes || []).includes(me) ? 1 : 0);
+}
 function seasonCheck(d, ex, o, me) {
   const was = ex ? ex.season || null : null, now = 'season' in o ? o.season || null : was;
   if (ex && was !== now) return 'season_entry';
@@ -310,7 +322,7 @@ function query(table) {
         const sz = seasonCheck(d, ex, o, me); if (sz) return { data: null, error: { code: 'P0001', message: sz } };
         if (ex) Object.assign(ex, o);
         else {
-          if (!o.season && d.rows.filter((r) => r.owner === me && !r.season).length >= 5) return { data: null, error: { code: 'P0001', message: 'mountain_limit' } };
+          if (!o.season && d.rows.filter((r) => r.owner === me && !r.season).length >= slotsOf(d, me)) return { data: null, error: { code: 'P0001', message: 'mountain_limit' } };
           d.rows.push({ owner: me, ...o });
         }
         put(d); return { data: null, error: null };
@@ -424,6 +436,7 @@ function query(table) {
         e.sort((a, b) => (b.n > 0) - (a.n > 0) || b.score - a.score || (a.n > 0 ? String(a.at).localeCompare(String(b.at)) : 0) || (b.live ?? -1e15) - (a.live ?? -1e15) || String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id)));
         return { data: e.map(({ n, ...r }, i) => ({ rank: n > 0 ? i + 1 : null, ...r })), error: null };
       }
+      if (fn === 'my_mountain_slots') { if (d.noPrize) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }; const n = slotsOf(d, me); put(d); return { data: n, error: null }; }
       if (fn === 'season_vote') { // three votes each, signed-in players only, not your own, while voting
         const at = seasonAt(d, args.pid), V = d.votes || (d.votes = []);
         const err = (m) => ({ data: null, error: { code: 'P0001', message: m } });
