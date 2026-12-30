@@ -23,9 +23,9 @@ export default async function ({ browser, url }) {
   // every retro model seats guests exactly like the classic one, in every size, and lights its windows at night
   const retro = await g.ev(`Object.keys(MODELS_RETRO).flatMap((t) => Array.from({ length: BTYPES[t].tiers?.length || 1 }, (_, i) => {
     const a = MODELS[t](i), b = MODELS_RETRO[t](i); return { t, seats: JSON.stringify(a.seats) === JSON.stringify(b.seats), glow: b.parts.some(([, m]) => m === BM.glow) }; }))`);
-  eq(retro.length, 48, 'every retro model and size'); // with the helipad's two sizes (5.2), the groomer garage's three sizes, the rink and the pool's two (4.70), the ticket booth and machine (4.82), the compressor's three (4.85), the tubing hut (4.94)
+  eq(retro.length, 51, 'every retro model and size'); // with the Nordic center, viewpoint and trail shelter (paths), the helipad's two sizes (5.2), the groomer garage's three sizes, the rink and the pool's two (4.70), the ticket booth and machine (4.82), the compressor's three (4.85), the tubing hut (4.94)
   assert(retro.every((r) => r.seats), 'retro seats match classic');
-  assert(retro.every((r) => r.glow || ['restroom', 'shuttle'].includes(r.t)), 'retro windows light up');
+  assert(retro.every((r) => r.glow || ['restroom', 'shuttle', 'viewpoint'].includes(r.t)), 'retro windows light up');
   const r = await g.ev(`(() => { state.cash = 1e8; const L = world.lifts[0], out = {};
     const put = (type, theme, dx) => { for (let k = 0; k < 60; k++) { const x = L.a.x + dx + (k % 6) * 1.5, z = L.a.z - 6 + Math.floor(k / 6) * 1.5, v = evalBuilding(type, x, z, 0, false); if (!v.problems.length) return commitBuilding(v, type, x, z, 0, theme); } };
     const a = put('cafe', 'modern', -20), b = put('truck', 'scandi', -30), c = put('bar', 'scandi', -12);

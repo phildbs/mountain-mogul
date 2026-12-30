@@ -29,6 +29,10 @@ export default async function ({ browser, url }) {
   assert(mid.n > 5, `people were out at noon (${mid.n})`);
   eq([mid.m, mid.off, mid.phase, mid.lost, mid.end], [mid.n, 0, 'open', 0, true], 'a mid-day save keeps everyone on the paths');
 
+  // a day that fills to its limit still has places for them
+  const cap = await g.ev(`(() => { __D.night(); __D.sat(); __D.fine(); const lim = (n) => { for (const k of ['weekday', 'weekend', 'quiet']) opsState().plans[k].cap = n; }; lim(250); openDay(); lim(0); const p = schedule.filter((e) => e.evt === 'xc' || e.evt === 'snow').reduce((a, e) => a + e.size, 0), all = schedule.reduce((a, e) => a + e.size, 0); return { p, all }; })()`);
+  assert(cap.p >= 5 && cap.p <= 12, `a full day keeps some places for path guests (${JSON.stringify(cap)})`);
+
   // too steep a narrow path is only for summer; no Nordic center means no cross-country
   const rule = await g.ev(`(() => { __D.night(); const by = (n) => allPaths().find((b) => b.name === n), o = by('Overlook Path'), h = by('Hermit Path'), w = by('Beaver Meadow'), a = [pathOpen(o, 'snow'), pathOpen(h, 'snow'), pathOpen(w, 'xc'), pathOpen(h, 'xc')];
     select({ kind: 'bld', obj: nordics()[0] }); sheetAct({ dataset: { action: 'removeYes' } }); const left = nordics().length; __D.sat(); __D.fine(); openDay(); const x = __D.run(), r = state.lastReport;
