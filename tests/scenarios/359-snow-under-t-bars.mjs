@@ -48,6 +48,30 @@ export default async function ({ browser, url }) {
   await g.click('#sheet [data-action=smRemove]'); await g.wait(50);
   eq(await g.ev(`[tb().sm, tb().machine, gunSpots.some((q) => q.t === tb())]`), [undefined, 12.3, false], 'taken out: the snow stays');
 
+  // hydrants only (5.3.0, Pistenbully600W): cheaper, no guns of its own, and sled guns make the snow
+  await g.ev(`state.snw.sleds = 0; tb().machine = 0; snowTo(0); state.phase = 'closed'; select({ kind: 'lift', obj: tb() })`); await g.wait(50);
+  const h0 = await g.ev(`state.cash`), hc = await g.ev(`pipeCost(tb())`), nG = await g.ev(`gunCount(tb())`);
+  assert(hc < cost, `hydrants (${hc}) cost less than guns (${cost})`);
+  await g.click('#sheet [data-action=smPipe]'); await g.wait(50);
+  const lateGuns = `gunSpots.filter((q) => q.t === tb())`;
+  eq(await g.ev(`[${h0} - state.cash, tb().sm, ${lateGuns}.length, /no sled guns yet/.test($('sheet').innerText), /Hydrants only/.test($('sheet').innerText), runSnowmaking(COLD).lifts]`), [hc, { on: true, mode: 'auto', target: 18, lv: 0 }, 0, true, true, 0], 'hydrants on the T-bar');
+  await g.ev(`buySled(1); buySled(1); renderSheet()`); await g.wait(50);
+  await g.click('#sheet [data-action=sledMove][data-d="1"]'); await g.wait(50); await g.click('#sheet [data-action=sledMove][data-d="1"]'); await g.wait(50);
+  eq(await g.ev(`[tb().sm.sled, sledsFree(), ${lateGuns}.map((q) => q.kind), sledMesh.count, smGunsInstalled()]`), [2, 0, ['sled', 'sled'], 2, 2], 'two sled guns sent');
+  const made = await g.ev(`(() => { const r = runSnowmaking(COLD); refreshSnowState(todayWx()); return [r.lifts, tb().machine]; })()`);
+  assert(made[0] === 1 && Math.abs(made[1] - 5 * 2 / nG) < 0.01, `they make snow, by how many there are (${made}, ${nG})`);
+  eq(await g.ev(`(() => { applySave(JSON.parse(JSON.stringify(saveData(false)))); afterLoad(); state.phase = 'closed'; return [tb().sm, sledsOut()]; })()`), [{ on: true, mode: 'auto', target: 18, lv: 0, sled: 2 }, 2], 'saved and loaded');
+  // fixed guns join them, at the price of the guns alone, one row at most, and none stands on another
+  await g.ev(`select({ kind: 'lift', obj: tb() })`); await g.wait(50); const f0 = await g.ev(`state.cash`);
+  await g.click('#sheet [data-action=gunRows]'); await g.wait(50);
+  eq(await g.ev(`[${f0} - state.cash === gunRowCost(tb()), tb().sm.lv, ${lateGuns}.length, !!document.querySelector('#sheet [data-action=gunRows]')]`), [true, 1, nG + 2, false], 'fixed guns added');
+  eq(await g.ev(`(() => { state.snw.sleds = 80; const far = []; setGunRows(tb(), 1); for (let k = 0; k < 90; k++) { const G = ${lateGuns}; far.push(Math.min(...G.flatMap((a, i) => G.slice(i + 1).map((b) => distXZ(a, b))))); moveSled(tb(), 1); } return [tb().sm.lv, tb().sm.sled === gunCount(tb()) * 2, Math.min(...far) > 1]; })()`), [1, true, true], 'one row, two sled guns to each, all apart');
+  await g.click('#sheet [data-action=smRemove]'); await g.wait(50);
+  eq(await g.ev(`[tb().sm, sledsFree(), ${lateGuns}.length]`), [undefined, 80, 0], 'taken out: the sled guns are free');
+  // a T-bar turned into a chairlift sends its sled guns back too
+  eq(await g.ev(`(() => { tb().sm = { on: true, mode: 'auto', target: 18, lv: 0, sled: 3 }; const L = tb(), u = liftUpgrades(L).find((u) => !u.problems.length && u.type !== 'tbar'), b = snowOutBack(L), c = state.cash; const out = sledsOut(); upgradeLift(L, u.type); const r = [out, sledsOut(), state.cash - c === b - u.cost]; undoLast(); return r; })()`), [3, 0, true], 'and with an upgrade'); await g.wait(100);
+  await g.ev(`delete tb().sm; state.snw.sleds = 0; rebuildGuns()`);
+
   // a whole day with a bare T-bar: guests ski the rest, nobody rides it
   const day = await g.ev(`(() => { select(null); snowTo(0); for (const t of world.trails) t.machine = 60; for (const t of world.trails) updateTrailSnow(t, todayWx()); for (const q of trackOf(tb())) q.t = null; tb().machine = 0; updateLiftSnow(); openDay(); const id = tb().id; for (let i = 0; i < 4000 && state.phase === 'open' && state.time < 780; i++) simStep(1); return [state.phase, guests.length > 0, today.liftRiders[id] || 0, today.holds.length, Object.values(today.liftRiders).some((n) => n > 0)]; })()`);
   eq(day, ['open', true, 0, 0, true], 'the day runs around it, and isn’t blamed on the wind');
@@ -65,6 +89,7 @@ export default async function ({ browser, url }) {
   const d = await openGame(browser, url, { query: '?snowDemo=1' }); await d.wait(300);
   await d.click('#snowDemo [data-d=tbar]'); await d.wait(50);
   assert(await d.ev(`selected.obj.type === 'tbar' && selected.obj.snowHold`), 'the preview shows a T-bar on bare ground');
+  await d.click('#sheet [data-action=sledMove][data-d="1"]'); await d.wait(50); eq(await d.ev(`sledsOn(selected.obj)`), 1, 'with hydrants to send a sled gun to');
   eq(d.errors, [], 'no errors in the preview');
   await d.page.close();
 }

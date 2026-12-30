@@ -52,6 +52,11 @@ export default async function ({ browser, url }) {
   assert(D.pool.visits > 0, `swimmers at the pool (${D.pool.visits})`);
   assert(D.rev.skating > 0 && D.rev.swims > 0, `skating ${D.rev.skating} and swims ${D.rev.swims} counted on their own`);
   eq(D.prices, [15, 20], 'skating $15, swims $20');
+  // skaters are drawn without skis or a snowboard (train guy, forum thread 75); walking off with them again after
+  const K = await g.ev(`(() => { const e = figMeshes.skis.instanceMatrix.array, B = world.buildings.find((B) => B.type === 'rink'), draw = (o) => { boardN = 0; writeFig(0, 1, 2, 3, 0, 1, { st: 'inside', svc: 'skate', bid: B.id, jc: 0, ...o }); return [Math.hypot(...e.slice(0, 11)) > 0.01, boardN]; };
+    const id = (b) => { for (let i = 1; ; i++) if (onBoard({ id: i }) === b) return i; }, s = id(false), b = id(true);
+    return [draw({ id: s }), draw({ id: b }), draw({ id: s, st: 'walk', onSkis: true }), draw({ id: b, st: 'walk', onSkis: true })]; })()`);
+  eq(K, [[false, 0], [false, 0], [true, 0], [false, 1]], 'no skis or boards on the ice');
   // the ice melts for the summer: hidden while the season lasts, back with the next winter
   eq(await g.ev(`VM.ice.visible`), true, 'ice shows in winter');
   eq(await g.ev(`(() => { state.summer = true; styleSnowVisuals(); const a = VM.ice.visible; state.summer = false; styleSnowVisuals(); return [a, VM.ice.visible]; })()`), [false, true], 'ice hidden in summer, back in winter');
