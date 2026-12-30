@@ -133,7 +133,7 @@ I tested the ground on the four starting mountains: how much of the property can
 ## Order of work for release 1
 1. **A preview page first,** as with the rink and tubing: both path widths in winter and summer, a ski trail crossing, the four Nordic
    centers, the track groomer and the people. Phil judges the look before any rules are written.
-2. Drawing, joining, loops, crossings, moving, selling, undo and saves. Tried on real big resorts, not only empty mountains.
+2. Drawing, joining, loops, crossings, moving, selling, undo and saves. Tried on real big resorts, not only empty mountains. **Built on the branch, Dec 30** (`?pathDemo=1`), with footbridges over the creek and a button that finds a gentler way.
 3. Winter guests, passes, rentals, the day report. Then summer hikers.
 4. A demo link (`?pathDemo=1`), balance, guide, changelog, and the full GitHub run.
 
