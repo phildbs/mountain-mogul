@@ -4,10 +4,10 @@
 import { openGame, eq, assert } from '../harness.mjs';
 const seed = `(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{"rows":[],"users":{}}');
   const row = (id, s) => d.rows.push({ id, owner: 'u' + id, public: true, updated_at: new Date().toISOString(), summary: { v: 1, mt: 'juniper', when: 'Season 2', trails: 9, lifts: 3, bestGuests: 4000, ...s } });
-  row('a', { name: 'Big Loved', rep: 1.5, fame: 6000 });
-  row('b', { name: 'Middling', rep: 1.2, fame: 3000 });
+  row('a', { name: 'Big Loved', rep: 1.5, fame: 6000, ff: 1 });
+  row('b', { name: 'Middling', rep: 1.2, fame: 3000, ff: 1 });
   row('c', { name: 'Old Summary', rep: 1.5, bestGuests: 9000 }); // saved before Fame: not on its board
-  row('s', { name: 'Sandbox', rep: 1.5, fame: 99999, sandbox: true });
+  row('s', { name: 'Sandbox', rep: 1.5, fame: 99999, ff: 1, sandbox: true });
   localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`;
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url, { width: 1280, height: 800 });
@@ -38,7 +38,7 @@ export default async function ({ browser, url }) {
   eq(await g.ev(`document.querySelector('#cmBoard .podium .p1 .pv').textContent`), '6,000 · Excellent', 'shows the Fame score and reputation word');
   assert(await g.ev(`/typical winter day/.test(document.querySelector('#cmBoard .board-note').textContent)`), 'explains what Fame is');
   assert(await g.ev(`/960 fame behind Middling/.test($('cmStanding').textContent)`), 'your gap to the next resort up');
-  await g.ev(`document.querySelector('#cmBoard .metrics [data-v=guests]').click()`); await g.wait(100);
-  eq(await g.ev(`!!document.querySelector('#cmBoard .board-note')`), false, 'other boards have no note');
+  await g.ev(`document.querySelector('#cmBoard .metrics [data-v=day]').click()`); await g.wait(100);
+  eq(await g.ev(`!!document.querySelector('#cmBoard .board-note')`), false, 'a board that needs no explaining has no note');
   eq(g.errors, [], 'no page errors');
 }

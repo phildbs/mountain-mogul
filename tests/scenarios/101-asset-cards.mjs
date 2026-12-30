@@ -42,10 +42,10 @@ export default async function ({ browser, url }) {
     document.querySelector('[data-action=liftColor][data-v="'+target+'"]').click();
     let oldRefs=0,newRefs=0;L.group.traverse(m=>{if(m.material===mat)oldRefs++;if(m.material===accentMat(target))newRefs++;});
     const unchanged=group===L.group&&chairs===L.chairs&&queue===L.queue&&riders===L.riders&&L.phase===phase&&queue.includes(p)&&riders[0].includes(r.id);
-    return {color:L.color,target,chair:L.chairs.material.color.getHex(),oldRefs,newRefs,unchanged,other:M.color===old&&M.chairs.material.color.getHex()===old&&mat.color.getHex()===old};
+    return {color:L.color,target,chair:L.chairs.geometry===carrierGeo(L,L.chairs.userData.near,target)&&L.chairs.material.color.getHex()===0xffffff&&carrierGeo(L,true,target)!==carrierGeo(L,true,old),oldRefs,newRefs,unchanged,other:M.color===old&&M.chairs.geometry===carrierGeo(M,M.chairs.userData.near,old)&&M.chairs.material.color.getHex()===0xffffff&&mat.color.getHex()===old};
   })()`);
-  assert(color.color===color.target&&color.chair===color.target&&color.oldRefs===0&&color.newRefs>0&&color.unchanged&&color.other,`recolors only this lift without interrupting guests: ${JSON.stringify(color)}`);
-  eq(await g.ev(`(() => {const sv=JSON.parse(JSON.stringify(saveData(true)));applySave(sv);const L=liftById(${ids.lift});return [L.color,L.chairs.material.color.getHex(),L.queue.length,L.riders[0].length];})()`),[color.target,color.target,1,1],'color and occupied lift state survive mid-day reload');
+  assert(color.color===color.target&&color.chair&&color.oldRefs===0&&color.newRefs>0&&color.unchanged&&color.other,`recolors only this lift without interrupting guests: ${JSON.stringify(color)}`);
+  eq(await g.ev(`(() => {const sv=JSON.parse(JSON.stringify(saveData(true)));applySave(sv);const L=liftById(${ids.lift});return [L.color,L.chairs.geometry===carrierGeo(L,L.chairs.userData.near,L.color)&&L.chairs.material.color.getHex()===0xffffff,L.queue.length,L.riders[0].length];})()`),[color.target,true,1,1],'color and occupied lift state survive mid-day reload');
   eq(await g.ev(`(() => {const prev=visiting,L=liftById(${ids.lift}),before=L.color;visiting=true;const hidden=!liftSheet(L).includes('data-action="liftColor"')&&!bldSheet(bldById(${ids.lodge})).includes('data-action="opsBld"');setLiftColor(L,LIFT_COLORS.find(c=>c!==before));const blocked=opsAction('opsLift',{dataset:{id:String(L.id),plan:'weekday',v:'full'}})===false;visiting=prev;return [hidden,L.color===before,blocked];})()`),[true,true,true],'visited resorts stay read-only');
   eq(g.errors,[],'no page errors');await g.page.close();
 }

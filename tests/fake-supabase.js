@@ -37,7 +37,7 @@ function seasonCheck(d, ex, o, me) {
   return null;
 }
 function query(table) {
-    const q = { filters: [], ins: [], gts: [], op: 'select', cols: '*', ord: [], rng: null, lim: null };
+    const q = { filters: [], ins: [], gts: [], ors: [], op: 'select', cols: '*', ord: [], rng: null, lim: null };
     const run = () => {
       const d = db(), me = uid();
       // FAKE_OFFLINE: the connection is down, so every call fails as a real one would
@@ -143,7 +143,7 @@ function query(table) {
       if (table.startsWith('forum_')) {
         if (d.noForum) return { data: null, error: { code: '42P01', message: 'relation "public.' + table + '" does not exist' } };
         const F = d.forum || (d.forum = { threads: [], replies: [], votes: [], reports: [] });
-        const pick = (rows) => { for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c])); for (const [c, v] of q.gts) rows = rows.filter((r) => r[c] > v); return rows; };
+        const pick = (rows) => { for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v); for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c])); for (const [c, v] of q.gts) rows = rows.filter((r) => r[c] > v); for (const l of q.ors) rows = rows.filter((r) => l.some(([c, re]) => re.test(r[c] || ''))); return rows; };
         const shape = (rows) => {
           rows = rows.slice().sort((a, b) => { for (const [c, up] of q.ord) { const x = a[c], y = b[c]; if (x !== y) return (x < y ? -1 : 1) * (up ? 1 : -1); } return 0; });
           if (q.rng) rows = rows.slice(q.rng[0], q.rng[1] + 1); else if (q.lim) rows = rows.slice(0, q.lim);
@@ -321,16 +321,18 @@ function query(table) {
       if (q.op === 'delete' && rows.some((r) => r.owner === me && r.season && seasonAt(d, r.season) === 'voting')) return { data: null, error: { code: 'P0001', message: 'season_locked' } };
       if (q.op === 'delete') { const ids = new Set(rows.filter((r) => r.owner === me).map((r) => r.id)); d.rows = d.rows.filter((r) => !ids.has(r.id)); put(d); return { data: null, error: null }; }
       const cols = q.cols.split(',').map((c) => c.trim());
-      const inSave = (c) => /^\w+:save->>\w+$/.test(c) && c.split(/:|->>/); // alias:save->>field, like the real one
+      const inSave = (c) => /^\w+:save(->\w+)*->>?\w+$/.test(c) && c.split(/:|->>?/); // alias:save->>field or alias:save->part->field, like the real one
       for (const [c, up] of q.ord.slice().reverse()) rows = rows.slice().sort((x, y) => (x[c] === y[c] ? 0 : (x[c] < y[c] ? -1 : 1) * (up ? 1 : -1))); // order and limit, like the real one
       if (q.lim) rows = rows.slice(0, q.lim);
       for (const c of cols) if (c !== '*' && !inSave(c) && !['id', 'owner', 'summary', 'public', 'updated_at', 'save', 'photo', 'season'].includes(c)) return { data: null, error: { code: '42703', message: 'column mountains.' + c + ' does not exist' } };
-      const data = rows.map((r) => Object.fromEntries(cols.map((c) => { const j = inSave(c); return j ? [j[0], r.save?.[j[2]] ?? null] : [c, r[c] ?? (c === 'photo' ? null : undefined)]; })));
+      const data = rows.map((r) => Object.fromEntries(cols.map((c) => { const j = inSave(c); return j ? [j[0], j.slice(2).reduce((o, k) => o?.[k], r.save) ?? null] : [c, r[c] ?? (c === 'photo' ? null : undefined)]; })));
       return { data: q.single ? data[0] || null : data, error: null };
     };
     const b = {
       select(c, o) { q.cols = c; q.head = !!(o && o.head); return b; }, gt(c, v) { q.gts.push([c, v]); return b; }, eq(c, v) { q.filters.push([c, v]); return b; }, in(c, v) { q.ins.push([c, v]); return b; }, is(c, v) { q.filters.push([c, v]); return b; },
-      order(c, o) { q.ord.push([c, !(o && o.ascending === false)]); return b; }, limit(n) { q.lim = n; return b; }, range(a, z) { q.rng = [a, z]; return b; },
+      order(c, o) { q.ord.push([c, !(o && o.ascending === false)]); return b; }, limit(n) { q.lim = n; return b; },
+      or(s) { q.ors.push([...s.matchAll(/(\w+)\.ilike\."([^"]*)"/g)].map(([, c, p]) => [c, new RegExp('^' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '[^]*').replace(/_/g, '[^]') + '$', 'i')])); return b; }, // col.ilike."%word%",… (the forum's search)
+      range(a, z) { q.rng = [a, z]; return b; },
       maybeSingle() { q.single = true; return b; }, upsert(o) { q.op = 'upsert'; q.obj = o; return b; }, update(o) { q.op = 'update'; q.obj = o; return b; }, delete() { q.op = 'delete'; return b; },
       insert(o) { q.op = 'insert'; q.obj = o; return b; },
       then(res, rej) { return Promise.resolve(run()).then(res, rej); },
@@ -448,10 +450,10 @@ function query(table) {
           return { id: g.mountain_id, name: (m.summary || {}).name, note: g.note, look: g.look, mine: g.owner === me, voted: V.some((v) => v.season === args.pid && v.voter === me && v.mountain_id === g.mountain_id),
             votes: over ? n : null, place: over ? rank(n) : null, creator: over ? creator : null, summary: over ? m.summary : rest }; }), error: null };
       }
-      if (fn === 'board_peek') { // your standing on one board, as supabase/board.sql works it out
+      if (fn === 'busy_peek') { // your standing on one board, as supabase/board.sql works it out
         const bo = (mt) => (String(mt || '').startsWith('c:') ? 'custom' : mt || 'juniper');
-        const b = d.rows.filter((r) => r.public && r.id !== args.me && r.summary && r.summary.name && !r.summary.sandbox && bo(r.summary.mt) === args.mt)
-          .map((r) => ({ id: r.id, name: r.summary.name, best: r.summary.bestGuests || 0 }));
+        const b = d.rows.filter((r) => r.public && r.id !== args.me && r.summary && r.summary.name && !r.summary.sandbox && r.summary.busy != null && bo(r.summary.mt) === args.mt)
+          .map((r) => ({ id: r.id, name: r.summary.name, best: r.summary.busy }));
         const mineOk = d.rows.some((r) => r.id === args.me && (r.public || r.owner === me));
         d.peeks = (d.peeks || 0) + 1; put(d);
         return { data: { n: b.length, ahead: b.filter((r) => r.best > (args.best || 0)).length, top: b.sort((x, y) => y.best - x.best).slice(0, 3),

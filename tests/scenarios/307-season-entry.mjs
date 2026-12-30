@@ -92,6 +92,18 @@ export default async function({browser,url}) {
   await g.ev(`useSlot('${sid}')`);await g.reloaded();
   await g.ev(`(async () => {state.cash+=1;state.day++;saveNow();CLOUD.lastUp=0;await cloudSave(true);})()`);
   assert(/season has closed/.test(await g.ev(`CLOUD.error`)),'a save after the lock is refused');
+  // and the warning about waiting progress doesn't promise it will save online again: said once, not logged as an error
+  const shut = await g.ev(`(() => {
+    const s=activeSlot(),realToast=toast,realNote=noteError,guest=CLOUD.guest,told=[],noted=[];CLOUD.guest=false;toast=(m)=>told.push(m);noteError=(m)=>noted.push(m);
+    try {
+      s.pendSince=Date.now()-2*3600e3;s.upFail=Date.now();upStreak={id:s.id,at:Date.now(),n:2};
+      behindWarned=null;warnBehind(s);behindWarned=null;warnBehind(s);
+      return {told,noted,panel:seasonPanel()};
+    } finally {toast=realToast;noteError=realNote;CLOUD.guest=guest;}
+  })()`);
+  eq([shut.told.length,shut.noted.length],[1,0],'told once, and not logged');
+  assert(/First Tracks has closed/.test(shut.told[0])&&/Copy to your mountains/.test(shut.told[0])&&!/until it saves online again/.test(shut.told[0]),'after the lock: '+shut.told[0]);
+  assert(/Changes since the cutoff stay in this browser only/.test(shut.panel)&&/data-action="cmpCopy"/.test(shut.panel)&&!/saved online yet/.test(shut.panel),'the season panel agrees, with the copy button');
   eq(g.errors,[],'no errors');
   return 'entered with five slots full, scored, restarted, resumed from online, locked';
 }

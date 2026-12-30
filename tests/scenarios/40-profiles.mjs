@@ -40,11 +40,11 @@ export default async function ({ browser, url }) {
 
   // Sam's other resorts: five ordinary ones in all, a First Tracks entry, and one private resort. Only one of the five is
   // on the viewer's board (the boards hold the newest 500): the card reads Sam's own.
-  const sum = (name, best) => ({ v: 1, mt: 'maple', name, creator: 'Sam T', lifts: 2, trails: 3, bestGuests: best, stars: 1, guest: false });
+  const sum = (name, best) => ({ v: 1, mt: 'maple', name, creator: 'Sam T', lifts: 2, trails: 3, bestGuests: best, busy: best, stars: 1, guest: false });
   await g.ev(fake(`(d) => {
     const old = new Date(Date.now() - 864e5 * 30).toISOString();
     for (const [i, best] of [[1, 300], [2, 900], [3, 50], [4, 120]]) d.rows.push({ id: 'sam-r' + i, owner: 'sam', public: true, updated_at: old, summary: ${JSON.stringify(sum('Resort', 0))} });
-    d.rows.filter((r) => /^sam-r/.test(r.id)).forEach((r, i) => { r.summary = { ...r.summary, name: 'Old Resort ' + (i + 1), bestGuests: [300, 900, 50, 120][i] }; });
+    d.rows.filter((r) => /^sam-r/.test(r.id)).forEach((r, i) => { r.summary = { ...r.summary, name: 'Old Resort ' + (i + 1), bestGuests: [300, 900, 50, 120][i], busy: [300, 900, 50, 120][i] }; });
     d.rows.push({ id: 'sam-hidden', owner: 'sam', public: false, updated_at: old, summary: { ...${JSON.stringify(sum('Secret Bowl', 5000))} } });
     d.rows.push({ id: 'sam-ft', owner: 'sam', public: true, season: 'first-tracks', season_at: old, updated_at: old,
       summary: { ...${JSON.stringify(sum('Birch Entry', 700))}, mt: 'birch', cmp: { id: 'first-tracks', run: 1, rules: 1, y: 2, d: 10, sum: false, score: 1200, years: [1200], done: false, live: 300 } } });

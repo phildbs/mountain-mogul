@@ -71,7 +71,7 @@ export default async function({browser,url}) {
   // voting: the card says so, three votes, not your own
   await g.ev(times(-1000,864e5));
   await g.page.reload();await g.reloaded();
-  eq(await g.ev(`!!$('seasonCard').querySelector('[data-slot=galOpen]') && /voting until/.test($('seasonCard').textContent)`),true,'the title card asks for votes');
+  eq(await g.ev(`!!$('seasonCard').querySelector('[data-slot=galOpen]') && /voting until/.test($('seasonCard').textContent) && /People’s Choice:.*you have 3 votes/.test($('seasonCard').textContent)`),true,'the title card asks for votes');
   await g.click('#seasonCard [data-slot=galOpen]');
   await g.page.waitForFunction(() => document.querySelectorAll('#galBody .gal-card').length === 5, null, { timeout: 5000 });
   eq(await g.ev(`$('galBody').querySelectorAll('[data-gal=vote]').length`),4,'a vote button on every resort but yours');

@@ -1,9 +1,9 @@
 // The full leaderboard (~250 KB) loads only when someone opens it. The title screen's Community card shows
-// your rank and the top 3 from board_peek (~300 bytes), and opening the leaderboard or Browse is counted.
+// your rank and the top 3 from busy_peek (~300 bytes), and opening the leaderboard or Browse is counted.
 import { openGame, eq, assert } from '../harness.mjs';
 const seed = `(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB') || '{"rows":[],"users":{}}');
-  for (let i = 0; i < 12; i++) d.rows.push({ id: 'r' + i, owner: 'u' + i, public: true, updated_at: new Date().toISOString(), summary: { v: 1, mt: i % 2 ? 'maple' : 'juniper', name: 'Resort ' + i, bestGuests: 3000 - i * 100, trails: 3, lifts: 1 } });
-  d.rows.push({ id: 'sb', owner: 'u99', public: true, updated_at: new Date().toISOString(), summary: { v: 1, mt: 'juniper', name: 'Sandbox', sandbox: true, bestGuests: 9999 } });
+  for (let i = 0; i < 12; i++) d.rows.push({ id: 'r' + i, owner: 'u' + i, public: true, updated_at: new Date().toISOString(), summary: { v: 1, mt: i % 2 ? 'maple' : 'juniper', name: 'Resort ' + i, bestGuests: 3000 - i * 100, busy: 3000 - i * 100, trails: 3, lifts: 1 } });
+  d.rows.push({ id: 'sb', owner: 'u99', public: true, updated_at: new Date().toISOString(), summary: { v: 1, mt: 'juniper', name: 'Sandbox', sandbox: true, bestGuests: 9999, busy: 9999 } });
   localStorage.setItem('FAKE_DB', JSON.stringify(d)); })()`;
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url, { width: 390, height: 844 });
