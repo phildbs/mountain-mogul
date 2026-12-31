@@ -352,7 +352,7 @@ function query(table) {
     const b = {
       select(c, o) { q.cols = c; q.head = !!(o && o.head); return b; }, gt(c, v) { q.gts.push([c, v]); return b; }, eq(c, v) { q.filters.push([c, v]); return b; }, in(c, v) { q.ins.push([c, v]); return b; }, is(c, v) { q.filters.push([c, v]); return b; },
       order(c, o) { q.ord.push([c, !(o && o.ascending === false)]); return b; }, limit(n) { q.lim = n; return b; },
-      or(s) { q.ors.push([...s.matchAll(/(\w+)\.ilike\."([^"]*)"/g)].map(([, c, p]) => [c, new RegExp('^' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '[^]*').replace(/_/g, '[^]') + '$', 'i')])); return b; }, // col.ilike."%word%",… (the forum's search)
+      or(s) { if (/\.(is\.null|eq\.)/.test(s) && !/ilike/.test(s)) { q.ors.push(s.split(',').map((x) => { const [c, op, v] = x.split('.'); return [c, new RegExp(op === 'is' ? '^$' : `^${v}$`)]; })); return b; } /* status.is.null,status.eq.exploring */ q.ors.push([...s.matchAll(/(\w+)\.ilike\."([^"]*)"/g)].map(([, c, p]) => [c, new RegExp('^' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '[^]*').replace(/_/g, '[^]') + '$', 'i')])); return b; }, // col.ilike."%word%",… (the forum's search)
       range(a, z) { q.rng = [a, z]; return b; },
       maybeSingle() { q.single = true; return b; }, upsert(o) { q.op = 'upsert'; q.obj = o; return b; }, update(o) { q.op = 'update'; q.obj = o; return b; }, delete() { q.op = 'delete'; return b; },
       insert(o) { q.op = 'insert'; q.obj = o; return b; },
@@ -751,6 +751,14 @@ function query(table) {
           return { mt, n, shared: !!S, name: S ? S.name : ((R.find((r) => r.summary.mt === mt && r.save && r.save.map) || {}).save || {}).map?.name || null }; });
         return { data: { total: R.length, kinds: Object.keys(by).length, top }, error: null };
       }
+      if (fn === 'admin_mountains') { // as supabase/mountain-stats.sql, once d.mtStats is set
+        if (!d.mtStats) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
+        const S = (r) => r.summary || {}, H = (t, a, b = 0) => { const h = (Date.now() - new Date(t || 0)) / 36e5; return h < a && h >= b; }, by = {}, sh = {};
+        for (const r of d.rows) { const s = S(r); if (s.sandbox) continue; const mt = String(s.mt || ''), k = mt.startsWith('c:') ? 'c:' : mt, g = by[k] || (by[k] = { mt: k, n: 0, built: 0, second: 0, week: 0, new: 0, prev: 0 }), b = s.lifts > 0;
+          g.n++; g.built += b; g.second += b && s.season >= 2; g.week += H(r.updated_at, 168); g.new += H(r.created_at, 168); g.prev += H(r.created_at, 336, 168);
+          if ((d.shared || []).some((m) => m.id === mt)) { const x = sh[mt] || (sh[mt] = { built: 0, week: 0 }); x.built += b; x.week += H(r.updated_at, 168); } }
+        return { data: { list: Object.values(by).sort((a, b) => b.week - a.week || b.n - a.n), shared: sh }, error: null };
+      }
       if (fn === 'admin_shared_mountains' || fn === 'admin_shared_remove') {
         if (d.noSharedAdmin) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
         if (fn === 'admin_shared_remove') { const n = (d.shared || []).length; d.shared = (d.shared || []).filter((m) => m.id !== args.pid); for (const k of ['sLikes', 'sRatings', 'sReports']) d[k] = (d[k] || []).filter((r) => r.mountain_id !== args.pid); put(d); return { data: d.shared.length < n, error: null }; }
@@ -788,6 +796,7 @@ function query(table) {
       }
       if (fn === 'admin_retention' && d.retention) return { data: d.retention, error: null };
       if (fn === 'admin_errors' && d.statsTabs) return { data: d.statsTabs.errorTotals, error: null };
+      if (fn === 'admin_sources' && d.srcStats) return { data: { since: '2026-10-01T00:00:00Z', unrecorded: 0, groups: d.srcStats[args.days ?? 'all'] || [] }, error: null }; // a test's own numbers, by days
       if (['admin_errors', 'admin_reactions', 'admin_players', 'admin_feedback', 'admin_retention', 'admin_funnel', 'admin_sources', 'admin_board_opens'].includes(fn)) return { data: null, error: { message: 'no function ' + fn } };
       if (fn.startsWith('admin_match') || fn.startsWith('admin_chat')) {
         const m = d.match || (d.match = {}), L = m.lobbies || (m.lobbies = []);

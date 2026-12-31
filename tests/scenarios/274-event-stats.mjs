@@ -1,5 +1,5 @@
-// Events on the stats page (4.36.1, Phil, Dec 3): the game notes bookings, cancellations and event days for
-// supabase/events.sql, and the owner's stats page has an Events tab; before the SQL is run it says how to set it up.
+// The game notes bookings, cancellations and event days for supabase/events.sql (4.36.1, Phil, Dec 3). The stats page's
+// Events tab that read them went on Dec 31, 2026 (Phil: not needed any more).
 import { openGame, eq, assert, SETUPS } from '../harness.mjs';
 export default async function ({ browser, url }) {
   const g = await openGame(browser, url);
@@ -32,28 +32,6 @@ export default async function ({ browser, url }) {
   await g.ev(`(async () => { CLOUD.lastUp = 0; await cloudSave(false); })()`);
   eq(g.errors, [], 'no page errors');
 
-  // the owner's stats page
-  await g.page.evaluate(() => localStorage.setItem('FAKE_SESSION', JSON.stringify({ user: { id: 'owner', is_anonymous: false, email: 'phildbs@gmail.com' } })));
-  await g.page.goto(url + 'stats.html?owner#events'); await g.page.waitForSelector('#events table', { timeout: 10000 });
-  const txt = await g.page.innerText('#events');
-  assert(/Booked\s*2\s*by 1 player ·/i.test(txt) && /Held\s*1\s*event day at 1 player’s/i.test(txt) && /Cancelled\s*1\b/i.test(txt), `totals: ${txt.slice(0, 400)}`);
-  assert(/Torchlight parade/.test(txt) && /Latest event days/.test(txt) && /Stat Peak/.test(txt), 'by event and the latest days, naming the resort');
-  assert(/Resorts saved this week/.test(txt) && /Booked this season/.test(txt), 'and what saved resorts hold');
-  // Dec 4: the log and the saves come from two calls; changing the range reloads only the log
-  eq(await g.page.evaluate(() => [window.__rpcN.admin_events_log, window.__rpcN.admin_event_saves, window.__rpcN.admin_events]), [1, 1, undefined], 'the log and the saves, each once');
-  await g.click('[data-evdays="30"]'); await g.page.waitForFunction(() => window.__rpcN.admin_events_log === 2);
-  await g.page.waitForFunction(() => /Booked this season/.test(document.querySelector('#evSaves').innerText));
-  eq(await g.page.evaluate(() => [document.querySelector('[data-evdays="30"]').getAttribute('aria-pressed'), localStorage.getItem('mm.stats.evDays'), window.__rpcN.admin_event_saves]), ['true', '30', 1], 'the window can be changed, and is remembered; the saves aren’t read again');
-  // a database from before the split: the all-in-one admin_events
-  await g.page.evaluate(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.oldEvents = true; localStorage.setItem('FAKE_DB', JSON.stringify(d)); });
-  await g.page.reload(); await g.page.waitForSelector('#events table', { timeout: 10000 });
-  await g.page.waitForFunction(() => /Booked this season/.test(document.querySelector('#evSaves').innerText));
-  assert(/Torchlight parade/.test(await g.page.innerText('#events')) && !/err/.test(await g.page.innerHTML('#evSaves')), 'falls back to admin_events, saves included');
-  // before supabase/events.sql is run
-  await g.page.evaluate(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')); d.noEvents = true; localStorage.setItem('FAKE_DB', JSON.stringify(d)); });
-  await g.page.reload(); await g.page.waitForSelector('#events .note', { timeout: 10000 }); await g.wait(500);
-  assert(/Run supabase\/events.sql/.test(await g.page.innerText('#events')), 'says how to set it up');
-  eq(g.errors, [], 'no page errors (stats)');
   await g.page.close();
-  return 'bookings, cancellations and event days noted (not from sandboxes); stats Events tab and its fallback';
+  return 'bookings, cancellations and event days noted, not from sandboxes';
 }
