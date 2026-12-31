@@ -58,9 +58,9 @@ export default async function({browser,url}) {
   }
   // the owner's stats page: a Seasons tab with every entry
   await g.page.evaluate(() => { const x = JSON.parse(localStorage.getItem('FAKE_SESSION')); x.user.email = 'phildbs@gmail.com'; localStorage.setItem('FAKE_SESSION', JSON.stringify(x)); }); // the owner
-  await g.page.goto(url + 'stats.html?owner#seasons'); await g.page.waitForSelector('#seasons table', { timeout: 10000 });
+  await g.page.goto(url + 'stats.html?owner#seasons'); await g.page.waitForSelector('#sznEntries table', { timeout: 10000 });
   const st = await g.page.innerText('#seasons');
-  assert(/Entries\s*2/i.test(st) && /Rival Peak/.test(st) && /Winters finished/i.test(st) && /Year they’re in/i.test(st), `the Seasons tab: ${st.slice(0, 300).replace(/\n/g, ' / ')}`);
+  assert(/Entries\s*2/i.test(st) && /Rival Peak/.test(st) && /How far entries get/i.test(st) && /Finished a winter/i.test(st), `the Seasons tab: ${st.slice(0, 300).replace(/\n/g, ' / ')}`);
   // Once January Thaw has opened the tab follows it, with First Tracks a button away
   await g.page.evaluate(() => { const d = JSON.parse(localStorage.getItem('FAKE_DB')), t = (n) => new Date(Date.now() + n * 864e5).toISOString(); d.seasons = { 'first-tracks': { opens: t(-30), locks: t(-12), closes: t(-9) }, 'january-thaw': { opens: t(-1), locks: t(29), closes: t(34) } }; localStorage.setItem('FAKE_DB', JSON.stringify(d)); });
   await g.page.reload(); await g.page.waitForSelector('#seasons [data-szn]', { timeout: 10000 });

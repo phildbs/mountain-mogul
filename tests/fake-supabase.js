@@ -13,7 +13,9 @@
   // Seasons (supabase/seasons.sql): open, voting (locked) or over by d.seasons[id] = { opens, locks, closes } (ISO).
   // Without it, First Tracks is open (from yesterday, for ten days). The game takes the same times (window.__seasonTimes).
   const seasonsOf = (d) => d.seasons || { 'first-tracks': { opens: new Date(Date.now() - 864e5).toISOString(), locks: new Date(Date.now() + 864e6).toISOString(), closes: new Date(Date.now() + 1037e6).toISOString() } };
+  const seasonRow = (id, S) => ({ name: id === 'january-thaw' ? 'January Thaw' : 'First Tracks', years: 3, rules: id === 'january-thaw' ? 2 : 1, opens_at: S.opens, locks_at: S.locks, closes_at: S.closes, prize_slots: id === 'first-tracks' ? 1 : 0, awarded_at: null });
   window.__seasonTimes = seasonsOf(db());
+  if (db().mapVoteTimes) window.__mapVoteTimes = db().mapVoteTimes; // the vote on a season's mountain: { opens, closes, won }
   window.__seasonNow = db().seasonNow; // d.seasonNow: which season the title has (without it, the game's own)
 function seasonAt(d, id) {
   const S = seasonsOf(d)[id]; if (!S) return 'open';
@@ -284,7 +286,7 @@ function query(table) {
         if (table === 'match_resorts' && !q.cols.split(',').includes('save')) rows = rows.map(({ save, ...r }) => r); // only the columns asked for, like the real one
         return { data: q.single ? rows[0] || null : rows, error: null };
       }
-      if (table === 'seasons') return { data: Object.entries(seasonsOf(d)).map(([id, S]) => ({ id, name: id === 'january-thaw' ? 'January Thaw' : 'First Tracks', opens_at: S.opens })), error: null };
+      if (table === 'seasons') return { data: Object.entries(seasonsOf(d)).map(([id, S]) => ({ id, ...seasonRow(id, S) })), error: null };
       if (table === 'featured') {
         if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table featured' } };
         let rows = d.featured || [];
@@ -686,16 +688,22 @@ function query(table) {
       const owner = ((sess() || {}).user || {}).email === 'phildbs@gmail.com';
       if (/^admin_/.test(fn) && !owner) return { data: null, error: { code: '42501', message: 'not allowed' } };
       if (fn === 'admin_stats') return { data: { generated: new Date().toISOString(), per_day: [], visitors: 3, started: 2, built_lift: 1, opened: 1, goals3: 0, season2: 0, mountains: 1, mountains_built: 1, by_mountain: [], by_mountain_built: [], top: [], top_built: [], new_24h: 1, new_7d: 2, played_24h: 1, played_7d: 1, signed_in: 1, invited_joined: 0, feedback: [], feedback_count: 0 }, error: null };
-      if (fn === 'admin_seasons') { // as supabase/seasons.sql builds it
+      if (fn === 'admin_seasons') { // as supabase/seasons.sql builds it (d.users[id].fresh: the account was new when it joined)
+        const V = (d.votes || []).filter((v) => v.season === args.pid);
         const E = d.rows.filter((r) => r.season === args.pid).map((r) => { const c = (r.summary && r.summary.cmp) || {}, s = r.summary || {}, w = Array.isArray(c.years) ? c.years.filter((v) => typeof v === 'number') : [];
-          return { id: r.id, name: s.name, creator: s.creator, player: null, guest: !!(d.users[r.owner] || {}).anon, public: !!r.public, run: c.run || 1, y: c.y, d: c.d, sum: c.sum, done: c.done, years: c.years,
-            score: w.reduce((a, v) => a + v, 0), live: c.live ?? null, winters: Array.isArray(c.years) ? c.years.length : 0, cash: s.cash, lifts: s.lifts, trails: s.trails, buildings: s.buildings,
-            guests_total: s.totalVisitors, joined: r.season_at, scored: r.season_at, updated: r.updated_at || r.season_at, gv: r.save && r.save.gv, pc: (d.gallery || []).some((g) => g.mountain_id === r.id), votes: 0 }; });
-        E.sort((a, b) => b.score - a.score);
-        const count = (f) => E.filter(f).length, by = (k) => E.reduce((o, e) => ((o[k(e)] = (o[k(e)] || 0) + 1), o), {});
-        return { data: { season: { id: args.pid, name: args.pid === 'january-thaw' ? 'January Thaw' : 'First Tracks', years: 3, opens_at: new Date(Date.now() - 864e5).toISOString(), locks_at: new Date(Date.now() + 864e6).toISOString(), closes_at: new Date(Date.now() + 1e9).toISOString() },
+          return { id: r.id, name: s.name, creator: s.creator, player: null, guest: !!(d.users[r.owner] || {}).anon, public: !!r.public, run: c.run || 1, y: c.y, d: c.d, sum: c.sum, done: c.done, years: c.years, when: s.when,
+            score: w.reduce((a, v) => a + v, 0), live: c.live ?? null, winters: Array.isArray(c.years) ? c.years.length : 0, cash: s.cash, lifts: s.lifts, trails: s.trails, buildings: s.buildings, new: !!(d.users[r.owner] || {}).fresh,
+            guests_total: s.totalVisitors, joined: r.season_joined || r.season_at, scored: r.season_at, updated: r.updated_at || r.season_at, gv: null, pc: (d.gallery || []).some((g) => g.mountain_id === r.id), votes: V.filter((v) => v.mountain_id === r.id).length }; });
+        E.sort((a, b) => b.score - a.score || String(a.scored).localeCompare(String(b.scored)));
+        const count = (f) => E.filter(f).length, by = (k) => E.reduce((o, e) => ((o[k(e)] = (o[k(e)] || 0) + 1), o), {}), S = seasonsOf(d)[args.pid];
+        return { data: { season: S ? { id: args.pid, ...seasonRow(args.pid, S) } : null,
           totals: { entries: E.length, public: count((e) => e.public), guests: count((e) => e.guest), active_24h: E.length, joined_24h: E.length, restarted: count((e) => e.run > 1), winters: by((e) => e.winters), years: by((e) => e.y || 1),
-            built: count((e) => e.lifts > 0), gallery: count((e) => e.pc), votes: 0, voters: 0 }, entries: E }, error: null };
+            built: count((e) => e.lifts > 0), gallery: count((e) => e.pc), votes: V.length, voters: new Set(V.map((v) => v.voter)).size }, entries: E }, error: null };
+      }
+      if (fn === 'admin_map_vote') { // as supabase/season-stats.sql (d.noMapVote: before it's run); at: when it was cast
+        if (d.noMapVote) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.admin_map_vote' } };
+        const all = (d.votes || []).filter((v) => v.idea === args.pidea), late = (v) => v.at && Date.parse(v.at) >= Date.parse(args.pcloses), ok = all.filter((v) => !late(v)), anon = (v) => !!(d.users[v.user_id] || {}).anon;
+        return { data: { votes: [...new Set(ok.map((v) => v.vote))].map((vote) => { const L = ok.filter((v) => v.vote === vote); return { vote, n: L.length, guests: L.filter(anon).length, empty: L.filter((v) => anon(v) && !d.rows.some((r) => r.owner === v.user_id)).length }; }), late: all.length - ok.length }, error: null };
       }
       if (fn === 'admin_rotd') return { data: { eligible: 1, days: (d.rotd || []).slice().reverse().map((x) => ({ ...x, creator: ((d.rows.find((r) => r.id === x.mountain_id) || {}).summary || {}).creator || null, public: d.rows.some((r) => r.id === x.mountain_id && r.public) })) }, error: null };
       if (fn === 'admin_rotd_skip') { const day = new Date().toISOString().slice(0, 10); for (const x of d.rotd || []) if (x.day === day) x.skipped = true; const r = rotdToday(); put(d); return { data: r ? r.mountain_id : null, error: null }; }

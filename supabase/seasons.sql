@@ -297,7 +297,9 @@ end $$;
 
 -- ---------- The stats page's Seasons tab (owner only, Dec 14) ----------
 -- Every entry, public or not: who plays it, how far it has got, what it has built, its score, when it last saved, and
--- its People's Choice entry and votes; with totals for the season.
+-- its People's Choice entry and votes; with totals for the season. `new` (Dec 31): the account was made within a day of joining.
+-- `gv` (the version that saved it) is always null since Dec 31: reading it opened every whole save, which was 2,030 of the
+-- 2,036 ms for First Tracks' 193 entries, and a longer season would have passed the 8 second limit.
 create or replace function public.admin_seasons(pid text default 'first-tracks')
 returns jsonb language plpgsql security definer set search_path = ''
 as $$
@@ -306,8 +308,8 @@ begin
     raise exception 'not allowed' using errcode = '42501';
   end if;
   return (with e as (
-    select m.id, m.owner, m.public, m.updated_at, m.season_at, m.season_joined, m.summary s, m.summary -> 'cmp' c, m.save ->> 'gv' as gv,
-      coalesce(u.is_anonymous, false) as guest, pr.name as player,
+    select m.id, m.owner, m.public, m.updated_at, m.season_at, m.season_joined, m.summary s, m.summary -> 'cmp' c,
+      coalesce(u.is_anonymous, false) as guest, pr.name as player, coalesce(u.created_at > m.season_joined - interval '1 day', false) as fresh,
       (select coalesce(sum(round((t.v #>> '{}')::numeric)), 0) from jsonb_array_elements(case when jsonb_typeof(m.summary -> 'cmp' -> 'years') = 'array' then m.summary -> 'cmp' -> 'years' else '[]' end) t(v) where jsonb_typeof(t.v) = 'number') as score,
       (case when jsonb_typeof(m.summary -> 'cmp' -> 'years') = 'array' then jsonb_array_length(m.summary -> 'cmp' -> 'years') else 0 end) as winters,
       exists (select 1 from public.season_gallery g where g.mountain_id = m.id) as pc,
@@ -334,7 +336,7 @@ begin
       'score', e.score, 'live', e.c -> 'live', 'winters', e.winters, 'when', e.s ->> 'when',
       'cash', e.s -> 'cash', 'rep', e.s -> 'rep', 'lifts', e.s -> 'lifts', 'trails', e.s -> 'trails', 'buildings', e.s -> 'buildings',
       'guests_total', e.s -> 'totalVisitors', 'best_day', e.s -> 'bestGuests',
-      'joined', e.season_joined, 'scored', e.season_at, 'updated', e.updated_at, 'gv', e.gv, 'pc', e.pc, 'votes', e.votes)
+      'joined', e.season_joined, 'scored', e.season_at, 'updated', e.updated_at, 'gv', null, 'new', e.fresh, 'pc', e.pc, 'votes', e.votes)
       order by e.score desc, e.season_at, e.updated_at desc), '[]') from e)));
 end;
 $$;
