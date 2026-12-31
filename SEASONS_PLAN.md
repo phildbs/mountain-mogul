@@ -60,7 +60,7 @@ and the other may come back in a later season (not promised to players: Phil, De
 - The vote (built Dec 30, `MAP_VOTE`, scenario 380): a card on the title, on top until you've voted, with both pictures and a look round
   each in 3D (`?tour=`). It's open as soon as it's published, and closes by itself (Thu Jan 7 6 PM Eastern). **No SQL:** votes go in the retired
   roadmap's table, `roadmap_votes`, under the idea `s1-mountain` (1 Goliath, -1 Horseshoe Basin), one a player, guests too. The server
-  doesn't close it, so count at the close (or read it on the stats page's Seasons tab, once `supabase/season-stats.sql` is run):
+  doesn't close it, so count at the close (or read it on the stats page's Seasons tab):
   `select v.vote, coalesce(u.is_anonymous, false) guest, count(*) from roadmap_votes v join auth.users u on u.id = v.user_id where v.idea = 's1-mountain' and v.created_at < '2027-01-07 23:00+00' group by 1, 2;`
   Then set `MAP_VOTE.won` and `SEASONS['january-thaw'].mt` to the winner, and `SEASON_NOW` for the opening. Needs Phil's "Publish" twice: now, and Jan 7 or 8.
 

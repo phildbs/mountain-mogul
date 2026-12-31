@@ -1,4 +1,5 @@
--- The stats page's Seasons tab, ready for more seasons (Dec 31, 2026). NOT RUN YET. Owner only; players see no change.
+-- The stats page's Seasons tab, ready for more seasons (Dec 31, 2026). On live since Dec 31
+-- (migration season_stats). Owner only; players see no change.
 -- Additive: admin_seasons keeps everything it returned (`gv` is now null, see below) and admin_map_vote is new. Safe to
 -- run more than once. The page works without it, just slower and with less detail. admin_seasons is the same as in
 -- seasons.sql; keep the two the same.
