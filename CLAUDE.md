@@ -31,7 +31,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   For crowd size changes, `?crowdDemo=1` opens a 26-lift resort at its busiest with 6,500 or 8,000 guests, and shows how smoothly the
   device runs it; it never saves.
   For new lifts and how lifts look, `?liftDemo=gon12` (or `tri`, `single`, any chairlift, `tram`; `=1` for the eight-pack) opens a starter resort
-  with that lift running, and buttons to see it as any other, its stations, towers and line; it never saves. After changing how a lift looks, run
+  with that lift running, and buttons to see it as any other, its stations, towers and line,
+  change the station style and build one on a steep slope; it never saves. After changing how a lift looks, run
   `node tools/lift-pics.mjs` to retake the lift menu's pictures.
   For lifts that turn, `?turnDemo=1` opens a starter resort at 10:00 with an express quad that turns at its mid-station, and buttons to
   ride round the turn, see its lift line, see it as other lifts (for the chairs and cabins), bend it and place another; it never saves.

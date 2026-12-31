@@ -51,7 +51,7 @@ export default async function ({ browser, url }) {
   await g.ev(`undoLast()`);
   eq(await g.ev(`[state.cash, world.lifts[0].bubble ?? null, world.lifts[0].cover]`), [b0.cash, null, null], 'undo takes them off');
   await g.ev(`bubbleFit(world.lifts[0])`);
-  const up = await g.ev(`(() => { const L = world.lifts[0], u = liftUpgrades(L).find((u) => u.type === 'eight'), plain = Math.max(0, liftBuildCost('eight', L.lay) - liftBuildCost('hsq', L.lay)) + liftMoveFee(L) + u.treeSet.size * TREE_COST;
+  const up = await g.ev(`(() => { const L = world.lifts[0], u = liftUpgrades(L).find((u) => u.type === 'eight'), plain = Math.max(0, liftBuildCost('eight', L.lay) - liftBuildCost('hsq', L.lay)) + liftMoveFee(L) + u.earth + u.treeSet.size * TREE_COST;
     const extra = u.cost - plain, want = bubbleCost('eight') - bubbleCost('hsq'); upgradeLift(L, 'eight'); return [extra === want, L.type, L.bubble]; })()`);
   eq(up, [true, 'eight', true], 'they carry over to an eight-pack for the difference');
   eq(await g.ev(`(() => { applySave(JSON.parse(JSON.stringify(saveData(false)))); return world.lifts.map((L) => [L.type, !!L.bubble, !!L.cover]); })()`), [['eight', true, true], ['rope', false, false], ['tbar', false, false]], 'all saved');
