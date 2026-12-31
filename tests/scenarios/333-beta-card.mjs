@@ -53,7 +53,7 @@ export default async function ({ browser, url }) {
   eq(await o.shown(), false, 'and it stays hidden');
   eq((await taps()).includes('hide:android'), true, 'hiding is counted');
   await page.evaluate(() => localStorage.setItem('FAKE_SESSION', JSON.stringify({ user: { id: 'owner', is_anonymous: false, email: 'phildbs@gmail.com' } })));
-  await page.goto(url + 'stats.html?owner'); await page.waitForSelector('#betaTaps table', { timeout: 15000 });
+  await page.goto(url + 'stats.html?owner'); await page.waitForSelector('#betaTaps table', { timeout: 15000, state: 'attached' });
   eq(await page.evaluate(() => [...document.querySelectorAll('#betaTaps tbody tr:first-child td')].map((td) => td.textContent.trim().split(' ')[0])),
     ['Last', '1', '1', '0', '1', '0', '1'], 'the stats page shows it, Android first');
   await o.ctx.close();

@@ -117,9 +117,9 @@ export default async function ({ browser, url }) {
   eq(g.errors, [], 'no page errors');
   // the game's owner: the stats page's Comments tab, reported first, and Take down
   await g.page.evaluate(() => localStorage.setItem('FAKE_SESSION', JSON.stringify({ user: { id: 'owner', is_anonymous: false, email: 'phildbs@gmail.com' } })));
-  await g.page.goto(url + 'stats.html?owner#comments'); await g.page.waitForSelector('#comments table', { timeout: 10000 });
+  await g.page.goto(url + 'stats.html?owner#comments'); await g.page.waitForSelector('#comments [data-cmdel]', { timeout: 10000 });
   const st = await g.page.innerText('#comments');
-  assert(/Elk Pines\s+Kim[\s\S]*Great lifts![\s\S]*Stony Top/.test(st) && (await g.page.innerText('#cmBadge')) === '1', `stats: the reported comment first, a badge (${st.slice(0, 400)})`);
+  assert(/Elk Pines\s+1 report\s+Great lifts!\s+Kim[\s\S]*Stony Top/i.test(st) && (await g.page.innerText('#cmBadge')) === '1', `stats: the reported comment first, a badge (${st.slice(0, 400)})`);
   await g.click('[data-cmdel="1"]'); await g.click('[data-cmdel="1"]'); await g.wait(500);
   assert(!/Great lifts!/.test(await g.page.innerText('#comments')) && (await g.page.evaluate(() => JSON.parse(localStorage.getItem('FAKE_DB')).comments.find((c) => c.id === 1).hidden)), 'Take down hides it');
   eq(g.errors, [], 'no page errors (stats)');

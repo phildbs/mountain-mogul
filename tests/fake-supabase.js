@@ -763,7 +763,31 @@ function query(table) {
           hand_resorts: d.rows.filter((r) => String((r.summary || {}).mt || '').startsWith('c:m')).length, hand_resorts_built: 0, shared_resorts: d.rows.filter((r) => sh.some((m) => m.id === (r.summary || {}).mt)).length,
           reports: (d.sReports || []).length }, mountains: list }, error: null };
       }
+      // supabase/stats-tabs.sql, only for a scenario that sets d.statsTabs (without it: before it's run). d.statsTabs holds
+      // the answers of the parts that only read; marks, resorts and the week's saves are worked out as the SQL does.
+      if (['admin_mark', 'admin_marks', 'admin_saves_part', 'admin_error_list', 'admin_forum', 'admin_resorts', 'admin_week', 'admin_speed'].includes(fn)) {
+        const T = d.statsTabs; if (!T) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
+        const M = T.marks || (T.marks = []), marked = (k, key) => M.find((m) => m.kind === k && m.key === String(key));
+        const va = (v) => String(v || '0').split('.').map(Number), newer = (a, b) => { const x = va(a), y = va(b); for (let i = 0; i < 4; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+        if (fn === 'admin_mark') { T.marks = M.filter((m) => !(m.kind === args.pkind && m.key === args.pkey)); if (args.pon) T.marks.push({ kind: args.pkind, key: args.pkey, ver: args.pver || null, at: new Date().toISOString() }); put(d); return { data: args.pon, error: null }; }
+        if (fn === 'admin_marks') return { data: Object.fromEntries(M.filter((m) => m.kind === args.pkind).map((m) => [m.key, m.ver || ''])), error: null };
+        if (fn === 'admin_week' || fn === 'admin_speed') return { data: fn === 'admin_week' ? T.week : T.speed, error: null };
+        if (fn === 'admin_forum') return { data: { ...T.forum, waiting: T.forum.waiting.filter((t) => { const m = marked('thread', t.id); return !m || t.at > m.at; }) }, error: null };
+        if (fn === 'admin_error_list') return { data: { ...T.errors, list: T.errors.list.map((g) => { const m = marked('error', g.message); return { ...g, marked_ver: m ? m.ver : null, marked_at: m ? m.at : null, fixed: !!m && !(g.last_seen > m.at && newer(g.newest, m.ver)) }; }) }, error: null };
+        if (fn === 'admin_saves_part') {
+          T.partCalls = (T.partCalls || 0) + 1; if (T.failPart === args.ppart) { T.failPart = null; put(d); return { data: null, error: { message: 'canceling statement due to statement timeout' } }; } put(d);
+          const R = d.rows.filter((r, i) => i % args.pparts === args.ppart && r.save && r.save.clock && !r.save.clock.sandbox), W = (r, k) => [...new Set((((r.save.world || {})[k]) || []).map((x) => x.type))], tally = (l) => l.reduce((o, k) => ({ ...o, [k]: (o[k] || 0) + 1 }), {});
+          const held = R.map((r) => ((r.save.clock.eventsHeld || {}).types) || []), built = R.filter((r) => W(r, 'lifts').length);
+          return { data: { resorts: R.length, built: built.length, held: held.filter((h) => h.length).length, types: tally(held.flat()), ahead: tally(R.flatMap((r) => r.save.clock.events || (r.save.clock.event ? [r.save.clock.event] : [])).map((e) => `${e.type}:${e.size ?? 1}`)),
+            trad: {}, lifts: tally(built.flatMap((r) => W(r, 'lifts'))), buildings: tally(built.flatMap((r) => W(r, 'buildings'))) }, error: null };
+        }
+        const q = (args.pq || '').toLowerCase(), key = { name: (s) => (s.name || '').toLowerCase(), mt: (s) => s.mt || '', lifts: (s) => s.lifts, trails: (s) => s.trails, cash: (s) => s.cash }[args.psort] || (args.psort === 'updated_at' ? (s, r) => +new Date(r.updated_at) : (s) => s.bestGuests || 0);
+        const L = d.rows.filter((r) => (r.summary || {}).lifts > 0 && (!args.phours || Date.now() - new Date(r.updated_at) < args.phours * 36e5) && (!q || (r.summary.name || '').toLowerCase().includes(q) || (r.summary.creator || '').toLowerCase().includes(q)))
+          .sort((a, b) => { const x = key(a.summary, a), y = key(b.summary, b); return (x < y ? -1 : x > y ? 1 : 0) * (args.pdesc ? -1 : 1); });
+        return { data: { total: L.length, rows: L.slice(0, args.plim).map((r) => ({ id: r.id, public: r.public, season: r.season || null, player: null, creator: r.summary.creator || null, name: r.summary.name, mt: r.summary.mt, when: r.summary.when, lifts: r.summary.lifts, trails: r.summary.trails, best_guests: r.summary.bestGuests || 0, cash: r.summary.cash || 0, updated_at: r.updated_at, featured: false })) }, error: null };
+      }
       if (fn === 'admin_retention' && d.retention) return { data: d.retention, error: null };
+      if (fn === 'admin_errors' && d.statsTabs) return { data: d.statsTabs.errorTotals, error: null };
       if (['admin_errors', 'admin_reactions', 'admin_players', 'admin_feedback', 'admin_retention', 'admin_funnel', 'admin_sources', 'admin_board_opens'].includes(fn)) return { data: null, error: { message: 'no function ' + fn } };
       if (fn.startsWith('admin_match') || fn.startsWith('admin_chat')) {
         const m = d.match || (d.match = {}), L = m.lobbies || (m.lobbies = []);

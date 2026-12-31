@@ -44,7 +44,7 @@ export default async function ({ browser, url }) {
 
   // the owner's stats page
   await g.page.evaluate(() => localStorage.setItem('FAKE_SESSION', JSON.stringify({ user: { id: 'owner', is_anonymous: false, email: 'phildbs@gmail.com' } })));
-  await g.page.goto(url + 'stats.html?owner'); await g.page.waitForSelector('#guideOpens table', { timeout: 15000 });
+  await g.page.goto(url + 'stats.html?owner'); await g.page.waitForSelector('#guideOpens table', { timeout: 15000, state: 'attached' });
   const txt = await g.page.evaluate(() => document.querySelector('#guideOpens').textContent);
   assert(/Title card/.test(txt) && /Menu/.test(txt) && /Footer/.test(txt) && /Last 14 days/.test(txt), `the stats page has a guide card: ${txt.slice(0, 300)}`);
   eq(await g.page.evaluate(() => [...document.querySelectorAll('#guideOpens tbody tr:first-child td')].map((td) => td.textContent.trim().split(' ')[0])), ['Last', '0', '1', '1', '1', '0'], 'one player, from the card and the menu');
