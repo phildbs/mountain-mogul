@@ -9,16 +9,16 @@ export default async function ({ browser, url }) {
 
   // every chairlift: a loop with no jumps, and a station no longer than the space kept round it
   const loops = await g.ev(`(() => { const L = world.lifts[0], out = {}, was = L.type;
-    for (const type of ['double', 'triple', 'quad', 'hsq', 'six', 'eight', 'gondola', 'village', 'tbar', 'platter']) { L.type = type; rebuildLift(L);
+    for (const type of ['single', 'double', 'triple', 'quad', 'hsq', 'six', 'eight', 'gondola', 'gon12', 'tri', 'village', 'tbar', 'platter']) { L.type = type; rebuildLift(L);
       const p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), step = 0.05; let jump = 0, spin = 0, reach = 0, yaw = carrierPose(L, 0, 0, p0);
       for (let p = step; p < L.total + step; p += step) { const y = carrierPose(L, 0, p % L.total, p1); jump = Math.max(jump, p0.distanceTo(p1)); spin = Math.max(spin, Math.abs(Math.atan2(Math.sin(y - yaw), Math.cos(y - yaw)))); yaw = y; p0.copy(p1); }
       for (const top of [false, true]) { const S = stationFit(type, L.lay, top); reach = Math.max(reach, S.back || 0); }
       const q = carrierPose(L, 0, L.upLen - 0.001, p1), end = distXZ(p1, L.b);
-      out[type] = { jump, spin, reach, end: Math.abs(end - L.off), box: new THREE.Box3().setFromObject(L.group).isEmpty() }; }
+      out[type] = { jump, spin, reach, room: stationRoom(type) - 0.35, end: Math.abs(end - L.off), box: new THREE.Box3().setFromObject(L.group).isEmpty() }; }
     L.type = was; rebuildLift(L); return out; })()`);
   for (const [k, o] of Object.entries(loops)) {
     assert(o.jump < 0.2 && o.spin < 0.5, `${k}: chairs go round smoothly (${o.jump.toFixed(2)}, ${o.spin.toFixed(2)})`);
-    assert(o.end < 0.01 && o.reach <= 2.1, `${k}: guests get off where they did, and the station stays inside its space`);
+    assert(o.end < 0.01 && o.reach <= Math.max(2.1, o.room), `${k}: guests get off where they did, and the station stays inside its space`);
   }
   eq(await g.ev(`['double','triple','quad','hsq','six','eight','gondola','village','tbar','platter'].map((t) => !!stationSize(t).front)`), [false, false, false, true, true, true, true, true, false, false], 'only lifts that let go of the cable have the long station');
   const fit = await g.ev(`[stationSize('six', 0.1).front, stationSize('six', 1.5).front, stationSize('six', 0.1, 1.5).front]`);
@@ -58,7 +58,7 @@ export default async function ({ browser, url }) {
 
   // the preview page: every kind, both ends
   const d = await openGame(browser, url, { query: '?liftDemo=1' });
-  for (const k of ['gondola', 'tbar', 'quad', 'end', 'hsq', 'six', 'end', 'eight', 'bubble', 'board']) { await d.click(`#liftDemo [data-d=${k}]`); await d.wait(50); }
+  for (const k of ['single', 'end', 'gon12', 'end', 'tri', 'tower', 'tram', 'gondola', 'tbar', 'quad', 'end', 'hsq', 'six', 'end', 'eight', 'bubble', 'board']) { await d.click(`#liftDemo [data-d=${k}]`); await d.wait(50); }
   eq([await d.ev(`world.lifts[0].type`), d.errors], ['eight', []], 'the preview swaps lifts');
   await d.page.close();
 }

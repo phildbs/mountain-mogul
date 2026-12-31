@@ -11,9 +11,7 @@ export default async function ({ browser, url }) {
   assert(cap.rope < cap.platter && cap.platter < cap.tbar && cap.six < cap.eight, `capacities ${JSON.stringify(cap)}`);
   // the lift tool lists them
   await g.ev(`setTool('lift')`); await g.wait(50);
-  const list = await g.ev(`[...document.querySelectorAll('#sheet [data-action=liftType]')].map((b) => b.dataset.v)`);
-  for (const k of ['rope', 'platter', 'eight']) assert(list.includes(k), `${k} is in the lift tool`);
-  for (const k of ['rope', 'platter', 'eight']) { await g.click(`#sheet [data-action=liftType][data-v=${k}]`); await g.wait(30); }
+  for (const [k, tab] of [['rope', 'surface'], ['platter', 'surface'], ['eight', 'express']]) { await g.click(`#sheet [data-action=liftTab][data-v=${tab}]`); await g.wait(30); await g.click(`#sheet [data-action=liftType][data-v=${k}]`); await g.wait(30); }
   assert(/bubble covers/.test(await g.ev(`$('sheet').innerText`)), 'the eight-pack says covers can be fitted');
   await g.ev(`setTool('explore')`);
   assert(/Too long|Too steep/.test(await g.ev(`evalLift({ x: -6, z: 56 }, { x: -7, z: 10 }, 'rope').problems.join(' ')`)), 'a rope tow can’t run far up the hill');

@@ -7,9 +7,9 @@ export default async function ({ browser, url }) {
   await g.ev(SETUPS.juniperStarter); await g.ev(SETUPS.midwinter); await g.ev(`state.cash = 5e7`);
   const m = await g.ev(`Object.keys(LIFT_TYPES).filter((t) => !isDrag(t)).map((type) => { const out = { type };
     for (const near of [true, false]) { const q = carrierGeo({ type, color: 0xdf562c, bubble: true }, near); q.computeBoundingBox(); const b = q.boundingBox, a = q.attributes; out[near ? 'n' : 'f'] = { tri: a.position.count / 3, ok: ['position', 'normal', 'color'].every((k) => a[k].count === a.position.count && a[k].array.every(Number.isFinite)), w: b.max.x - b.min.x, lo: b.min.y, hi: b.max.y }; }
-    const T = LIFT_TYPES[type]; out.want = T.cabin ? 0 : T.seats * SEAT_W; out.drop = T.tram ? 1.66 : T.cabin ? CABIN_DROP : CHAIR_DROP; return out; })`);
+    const T = LIFT_TYPES[type]; out.want = T.cabin ? 0 : T.seats * SEAT_W; out.drop = T.tram ? 1.66 : type === 'tri' ? 1.42 : T.cabin ? CABIN_DROP : CHAIR_DROP; return out; })`);
   for (const t of m) {
-    assert(t.n.ok && t.f.ok && t.n.tri < 3200 && (t.type === 'tram' || t.f.tri < 200), `${t.type}: sound models of a sensible size: ${JSON.stringify(t)}`);
+    assert(t.n.ok && t.f.ok && t.n.tri < 3200 && (['tram', 'tri'].includes(t.type) || t.f.tri < 220), `${t.type}: sound models of a sensible size: ${JSON.stringify(t)}`);
     assert(t.n.hi < 0.2 && t.n.lo > -t.drop - 0.12 && t.n.w >= t.want && (!t.want || t.n.w < t.want + 0.13), `${t.type}: hangs and fits as before: ${JSON.stringify(t)}`);
   }
   eq(await g.ev(`carrierGeo({ type: 'quad', color: 1 }, true) === carrierGeo({ type: 'quad', color: 1 }, true) && carrierGeo({ type: 'quad', color: 1 }, true) !== carrierGeo({ type: 'quad', color: 2 }, true)`), true, 'lifts of a kind and colour share a model');

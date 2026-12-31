@@ -13,7 +13,7 @@ export default async function ({ browser, url }) {
       for (let k = 1; k < tw.length; k++) near = Math.min(near, tw[k].d - tw[k - 1].d);
       let len = 0; for (let i = 1; i < lay.sup.length; i++) len += Math.hypot((lay.sup[i].s - lay.sup[i - 1].s) * h, lay.sup[i].y - lay.sup[i - 1].y);
       return { n: tw.length, short: Math.min(...tw.map((t) => t.h)), tall: Math.max(...tw.map((t) => t.h)), near, low, ride: Math.abs(L.upLen - len) }; };
-    for (const type of ['double', 'triple', 'quad', 'hsq', 'six', 'eight', 'gondola']) { L.type = type; rebuildLift(L); out[type] = look(L); }
+    for (const type of ['single', 'double', 'triple', 'quad', 'hsq', 'six', 'eight', 'gondola', 'gon12']) { L.type = type; rebuildLift(L); out[type] = look(L); }
     // lines all over the hill, on ground of every kind
     L.type = 'six'; const worst = { short: 9, near: 99, low: 9, tall: 0, n: 0 };
     for (let x = -60; x <= 60; x += 15) for (const [z0, z1] of [[50, -5], [20, -50], [40, 5]]) for (const dx of [-12, 0, 12]) { const M = { a: { x, z: z0 }, b: { x: x + dx, z: z1 }, type: 'six', color: 0xd8502a };

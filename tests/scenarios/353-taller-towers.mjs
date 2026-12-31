@@ -7,7 +7,7 @@ export default async function ({ browser, url }) {
   await g.click('#startBtn');
   await g.ev(SETUPS.juniperStarter); await g.ev(SETUPS.midwinter);
   const all = await g.ev(`(() => { const L = world.lifts[0], was = L.type, out = {};
-    for (const type of ['double', 'quad', 'hsq', 'six', 'eight', 'gondola', 'tbar']) { L.type = type; rebuildLift(L); const lay = L.lay; let len = 0, up = 9, low = 9;
+    for (const type of ['single', 'double', 'quad', 'hsq', 'six', 'eight', 'gondola', 'gon12', 'tbar']) { L.type = type; rebuildLift(L); const lay = L.lay; let len = 0, up = 9, low = 9;
       for (let i = 1; i < lay.sup.length; i++) len += Math.hypot((lay.sup[i].s - lay.sup[i - 1].s) * lay.hlen, lay.sup[i].y - lay.sup[i - 1].y);
       for (let k = 0; k <= 300; k++) { const s = k / 300, d = Math.min(s, 1 - s) * lay.hlen; if (d < 9) continue; const y = cableAt({ sup: lay.line }, s); up = Math.min(up, y - cableAt(lay, s)); low = Math.min(low, y - heightAt(L.a.x + lay.dx * s, L.a.z + lay.dz * s)); }
       out[type] = { up, low, len: Math.abs(L.upLen - len) }; }
