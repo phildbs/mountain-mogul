@@ -7252,7 +7252,7 @@ function measureWidth(t) {
 // builder and guest areas with their fields in different orders, 13 shapes on one resort, so the code that reads
 // them all the time (the look-ahead, skiing) found each field the slow way. vk and vn are the look-ahead's own
 // numbers, kept out of saves and copies.
-const TRAIL_FIELDS = 'id name pts width open sign groomed gn bumps heaps machine sm lit litCost icy sinceSnow ws snowClosed feats virtual area lift glade gladeRisk gladeSevere bowl samples hwAvg hwMax an len gr branches stops homes count crowd nat base snowOk surface mesh bridgeGroup fx fxPts fxSq fxGroup heatGeo baseCol from to joinIdx reachable drains returns labelEl smRanTonight link parent L pid lid mate part edge'.split(' ');
+const TRAIL_FIELDS = 'id name pts width open sign groomed gn bumps heaps machine sm lit litCost icy sinceSnow ws snowClosed feats virtual area lift glade gladeRisk gladeSevere bowl samples hwAvg hwMax an len gr branches stops homes count crowd nat base snowOk surface mesh bridgeGroup fx fxPts fxSq fxGroup heatGeo baseCol from to joinIdx reachable drains returns skiHome runHome labelEl smRanTonight link parent L pid lid mate part edge'.split(' ');
 const shapeBody = (keys) => keys.map((k) => `this.${k} = undefined;`).join('\n') + "\nObject.defineProperty(this, 'vk', { value: 0, writable: true }); Object.defineProperty(this, 'vn', { value: null, writable: true });";
 const TrailShape = new Function(shapeBody(TRAIL_FIELDS));
 const trailShell = (o) => Object.assign(new TrailShape(), o);
@@ -8895,7 +8895,7 @@ function drawLift(L, lay, withChairs) {
   if (withChairs) {
     const cum = (path) => { const c = [0]; for (let i = 1; i < path.length; i++) c.push(c[i - 1] + path[i].distanceTo(path[i - 1])); return c; };
     L.upPath = up; L.downPath = down; L.upCum = cum(up); L.downCum = cum(down);
-    const midCum = ms >= 0 ? (lay.line === lay.sup ? L.upCum : cum(side(rig)[0]))[rig.findIndex((s) => s.mid)] : 0;
+    const mi = ms >= 0 ? rig.findIndex((s) => s.mid) : -1, midCum = mi >= 0 ? (lay.line === lay.sup ? L.upCum : cum(side(rig)[0]))[mi] : 0, midBack = mi >= 0 ? (lay.line === lay.sup ? L.downCum : cum(side(rig)[1]))[rig.length - 1 - mi] : 0;
     if (lay.line !== lay.sup) { // the bends are only drawn: riders are as far along at each point as on the line without them
       const [u0, d0] = side(rig).map(cum), n = rig.length - 1;
       const far = (c, s, r) => { const k = clamp(rig.findIndex((p) => p.s >= s), 1, n), t = (s - rig[k - 1].s) / (rig[k].s - rig[k - 1].s); return r ? lerp(c[n - k + 1], c[n - k], t) : lerp(c[k - 1], c[k], t); };
@@ -8906,6 +8906,7 @@ function drawLift(L, lay, withChairs) {
     L.upLen = L.upCum[L.upCum.length - 1]; L.total = L.upLen + L.downCum[L.downCum.length - 1];
     L.turn = turn; L.off = off; L.decks = decks;
     L.midP = midCum; // how far along the cable a chair passes the mid-station
+    L.midD = mi >= 0 ? L.upLen + midBack : 0; // and again on its way down
     const type = LIFT_TYPES[L.type];
     L.chairCount = type.tram ? 2 : Math.max(2, Math.floor(L.total / type.spacing));
     L.chairs = new THREE.InstancedMesh(carrierGeo(L, nearCarriers()), new THREE.MeshLambertMaterial({ color: isDrag(L.type) ? L.color : 0xffffff, vertexColors: true }), L.chairCount);
@@ -9141,14 +9142,14 @@ function midParts() { return world.lifts.flatMap((L) => (L.back && L.back.net ? 
 // A two-way lift has a second stop on its lift too: `back`, the ride from its top station to its bottom one. Its line is
 // L.topQ, and its riders take the seats going down (boardTop). computeNetwork says what it's for: `L.join` is a lift
 // between two spots on base ground, whose guests are just getting across (rideNear, crossTo); on any other, `back.net` puts
-// the ride down among the routes skiers weigh. `outBase`: riders get off on base ground.
+// the ride down among the routes skiers weigh. `outBase`: riders get off on base ground. Riders can get off at a mid-station going down too (midDown).
 function syncBack(L) {
   if (!L.two || !canTwo(L.type)) { L.back = null; return; }
   if (L.back) return; // reads everything from its lift, so it only needs making once
   let lay = null, of = null;
   L.back = Object.defineProperties({ id: 'bk' + L.id, parent: L, rev: true, net: false, fromBase: false, outBase: false, feeders: [], departing: [], transfers: [], transferFrom: [], beside: [], incoming: 0, qVersion: 0, riders: [] }, {
     open: { get: () => L.open }, windHold: { get: () => L.windHold }, planOff: { get: () => L.planOff }, type: { get: () => L.type }, color: { get: () => L.color }, name: { get: () => L.name },
-    a: { get: () => L.b }, b: { get: () => L.a }, hubBottom: { get: () => L.hubTop }, hubTop: { get: () => L.hubBottom }, queue: { get: () => L.topQ }, stats: { get: () => L.stats }, upLen: { get: () => L.total - L.upLen },
+    a: { get: () => L.b }, b: { get: () => L.a }, hubBottom: { get: () => L.hubTop }, hubTop: { get: () => L.hubBottom }, midLo: { get: () => L.midLo }, queue: { get: () => L.topQ }, stats: { get: () => L.stats }, upLen: { get: () => L.total - L.upLen },
     lay: { get: () => { if (of !== L.lay) { of = L.lay; const D = of.bend || of; lay = { ...of, dx: -D.dx, dz: -D.dz, heading: D.heading + Math.PI, vertM: -of.vertM, bend: undefined }; } return lay; } }, // seen from the top station
   });
 }
@@ -9182,7 +9183,7 @@ function rerigCrossing(L) {
   }
 }
 // Lifts are built on one object shape too (see TrailShape): optional fields made four shapes on one resort.
-const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes bubble two back join link xz outBase cover learn lane lessons lay stats upPath downPath upCum downCum upLen total midP bendAt chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK line midLine pen lineG decks ents okT okL osT osV dsE ds hcE hcN pit sm machine snow snowNat snowHold smRanTonight'.split(' ')));
+const LiftShape = new Function(shapeBody('id name type a b color open cost mid bikes bubble two back join link xz outBase cover learn lane lessons lay stats upPath downPath upCum downCum upLen total midP midD bendAt chairCount chairs phase group midUp midLo queue incoming qVersion xq xBudget topQ riders hubBottom hubTop fromBase feeders departing transfers transferFrom beside reachable returns labelEl windHold planOff midFree laneK line midLine pen lineG decks ents okT okL osT osV dsE ds hcE hcN pit sm machine snow snowNat snowHold smRanTonight'.split(' ')));
 const liftShell = (o) => Object.assign(new LiftShape(), o);
 function addLift(L) {
   L.lay = layOf(L);
@@ -13300,7 +13301,7 @@ function liftSheet(L) {
   const feeders = L.join ? 'Both stations are on base ground.' : L.fromBase ? 'Loads at the base area.' : from.length ? `Reached by ${from.join(', ')}.` : 'No trail reaches the bottom station.';
   const glides = L.transfers.filter((M) => liftTransferMode(L, M) === 'glide'), walks = L.transfers.filter((M) => liftTransferMode(L, M) === 'walk');
   const departing = [L.departing.length ? `From the top: ${[...new Set(L.departing.map((t) => t.name))].join(', ')}.` : '', glides.length ? `Guests can glide over to ${glides.map((M) => M.name).join(', ')}.` : '', walks.length ? `Guests can walk over to ${walks.map((M) => M.name).join(', ')}.` : '',
-    !K ? '' : K.outBase ? 'Riding down, guests get off at the base.' : off.length ? `Riding down, guests go on to ${[...new Set(off)].join(', ')}.` : '', L.outBase ? 'Its top station is at the base.' : ''].filter(Boolean).join(' ');
+    !K ? '' : K.outBase ? 'Riding down, guests get off at the base.' : off.length ? `Riding down, guests go on to ${[...new Set(off)].join(', ')}.` : '', K && L.midLo && L.midLo.departing.length ? 'They can get off at the mid-station on the way down too.' : '', L.outBase ? 'Its top station is at the base.' : ''].filter(Boolean).join(' ');
   const hex = '#' + L.color.toString(16).padStart(6, '0');
   return `<div class="sheet-title">
       <span class="swatch" style="background:${hex}"></span>
@@ -17370,7 +17371,8 @@ function hrsShut(o) {
   return !!h && (state.time < h[0] || (h[1] > 0 && state.time >= h[1])) && state.time < closeTime();
 }
 const hrsPass = (L, g) => !!g && (g.pp ? !!privNow && privNow.keys.has(hrsKey(L)) : g.leaving ? !L.fromBase || !!L.ups : !!g.swp && !L.fromBase);
-const canSki = (t, g) => runnable(t) || (hrsMap !== null && (g.leaving || g.swp || (g.pp && !!privNow && privNow.keys.has(hrsKey(t)))) && (hrsShut(t) ? runnableAny(t) : dusk(t)));
+// `g.rideHome`: riding a two-way lift back to get home. The run home from its mid-station stays open to them at dusk, lit or not.
+const canSki = (t, g) => runnable(t) || (!!g.rideHome && !!g.leaving && dusk(t)) || (hrsMap !== null && (g.leaving || g.swp || (g.pp && !!privNow && privNow.keys.has(hrsKey(t)))) && (hrsShut(t) ? runnableAny(t) : dusk(t)));
 // Up top as the night lights come on, or when night skiing ends: the last guests still ski home on unlit trails, for a while.
 const dusk = (t) => { const T = t.parent || t, n = nightEnd(), k = state.time; return T.open && T.snowOk !== false && !T.lit && ((k >= closeTime() && k < closeTime() + 45) || (n > 0 && k >= n && k < n + 90)); };
 // The part of a plan's day something is open, 0 to 1.
@@ -17775,7 +17777,7 @@ function exitsV(L, g, depth, memo) {
   return b;
 }
 // Minutes of riding a guest skips by getting off at the mid-station.
-const midSaved = (L) => L.midUp ? liftRideMinutes(L.midUp) : 0;
+const midSaved = (L) => L.midUp ? liftRideMinutes(L.midUp) : L.rev && L.midLo ? liftRideMinutes(L) * L.parent.midP / L.parent.upLen : 0;
 // A shared junction is scored like other routes, with a short walk charged for each choice.
 // Walks inside a guest area from a lift top or trail end are the same for every guest until the network changes:
 // they're kept by spot (Granite Ridge asked 12 million times in a morning, a quarter of them the slow way round a building).
@@ -18603,6 +18605,17 @@ function skiHomeSets() {
     for (const H of hubs) if (!A.has(H) && (H.starts.some((t) => T.has(t)) || H.loads.some((L) => Ls.has(L)))) { A.add(H); changed = true; }
   }
   for (const t of world.trails) t.skiHome = T.has(t);
+  // `runHome`: all the way down to the base with no lift in between.
+  const R = new Set(), down = (o) => (o.departing || []).some((t) => R.has(t));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const t of world.trails) {
+      if (R.has(t) || !t.to) continue;
+      const k = t.to.kind, o = t.to.obj;
+      if (k === 'base' || (k === 'lift' && o.fromBase) || (k === 'top' && (o.outBase || down(o))) || (k === 'trail' && R.has(o)) || (k === 'hub' && (o.basePoint || o.starts.some((x) => R.has(x))))) { R.add(t); changed = true; }
+    }
+  }
+  for (const t of world.trails) t.runHome = R.has(t);
   for (const L of lifts) L.skiHome = Ls.has(L);
   for (const H of hubs) H.skiHome = A.has(H);
 }
@@ -18795,10 +18808,13 @@ function topDecision(g, L, skipVisit, skipHub = false) {
   const memo = new Map();
   let best = null, bv = -Infinity;
   const hb = homeBound(g);
+  // Off a two-way lift at its mid-station to go home: down to the base, not round to the lift again, even if it's a bit hard.
+  const toBase = g.leaving && !L.rev && !!L.parent && !!L.parent.back && L.parent.back.net;
   for (const D of L.departing) {
     if (skipHub && hubAt(D.samples[0]) === L.hubTop) continue;
     if (!canSki(D, g)) continue;
-    const v = noisy(vTrail(D, 0, g, 0, memo)) + (hb && hb.homeTrails.has(D.id) ? 1e6 : 0); // the way home
+    const v = noisy(vTrail(D, 0, g, 0, memo)) + (hb && hb.homeTrails.has(D.id) ? 1e6 : 0) // the way home
+      + (toBase && D.runHome ? 8 : 0);
     if (v > bv) { bv = v; best = D; }
   }
   // Or glide over to a lift that loads near this one's top.
@@ -18813,7 +18829,8 @@ function topDecision(g, L, skipVisit, skipHub = false) {
   // Or back the way they came, on a two-way lift: down from runs that are too hard or all shut. Only for something worth
   // having at the other end, so nobody rides up and down all day.
   const K = L.rev ? L.parent : L.back && L.back.net ? L.back : null;
-  if (K && canRide(K, g) && (g.leaving ? K.outBase || K.skiHome : !(suits && K.outBase) && !(best && dn))) { const v = noisy(vLift(K, g, 1, memo) - 0.5); if (v > bv && v > (g.leaving ? -45 : -12)) { if (!g.leaving && !dn) (g.dnL || (g.dnL = [])).push(L.id); goQueue(g, K, 'walk'); return true; } }
+  if (K && canRide(K, g) && (g.leaving ? K.outBase || K.skiHome : !(suits && K.outBase) && !(best && dn))) { const v = noisy(vLift(K, g, 1, memo) - 0.5); if (v > bv && v > (g.leaving ? -45 : best || hop ? -12 : -30)) { // (with nothing else here, it beats hiking out)
+      if (!g.leaving && !dn) (g.dnL || (g.dnL = [])).push(L.id); if (g.leaving && K.rev) g.rideHome = true; goQueue(g, K, 'walk'); return true; } }
   if (hop) {
     if (hop.rev && hop.outBase && !g.leaving && !dn) (g.dnL || (g.dnL = [])).push(L.id);
     const mode = liftTransferMode(L, hop) || 'glide';
@@ -19114,7 +19131,7 @@ function spawnCar(size, night, evening, evt) {
 // a missing field and is never saved). Browsers keep an object written as more than 128 fields, or given many fields
 // one by one later, as a slow lookup table: every guest was one, and guests are read millions of times a game minute.
 // Built by a constructor so each field has its own slot; a field not listed here still works, just added later.
-const GUEST_FIELDS = 'id noCross car name ab pref fs fsr pat qh stam explore sat fat leaveAt lane ph tf ta jc pc hc seen seenLift runs vert th tuber treated tub st x z tx tz yaw then leaving onSkis T L s nb ns chair seat qStart qPrior qHopT spend fancy apres apresDone leisDone swam lunchAt arrT ate skipped bl blRate warmed needsRental wantsLesson lessoned bus bid svc resume deck sight paid pass qv qT qSince qLook until balkUntil waitOver leftEarly restT mealAt snackAt snacked shopped shopAt mealRecorded noLearnSaid rrComplained hungry hungerAt homeAt hungerIssue foodLine foodPrice foodReason pricedOut priceRetry avoidB avoidUntil hurtAt rescuer rescueLogged severe glade refunded sawView watched mealSet rounds local night apresGuest stayedNight stn lx lz xAt xEnd xLid xNext xUntil xZone xFinal hotel owner homeTries over overN thru dnL nap napped px py pz gone rack snowSkis hubLoop told viewL evt evSeat evB evDone noLift heard triedZ hops rqB rs bike bikeLaps bikeRuns bikeHard bkB bkPick bs priv tourN loBook shopper wantsGear wantsTune family owl first learnLaps cls clv mud xTries dl swp ws vip vr air mqT pp pal vq pth pT pi ps pD pIn pDone pRent pSeen jx jz pUp pRoll pSt pCross'.split(' ');
+const GUEST_FIELDS = 'id noCross car name ab pref fs fsr pat qh stam explore sat fat leaveAt lane ph tf ta jc pc hc seen seenLift runs vert th tuber treated tub st x z tx tz yaw then leaving onSkis T L s nb ns chair seat qStart qPrior qHopT spend fancy apres apresDone leisDone swam lunchAt arrT ate skipped bl blRate warmed needsRental wantsLesson lessoned bus bid svc resume deck sight paid pass qv qT qSince qLook until balkUntil waitOver leftEarly restT mealAt snackAt snacked shopped shopAt mealRecorded noLearnSaid rrComplained hungry hungerAt homeAt hungerIssue foodLine foodPrice foodReason pricedOut priceRetry avoidB avoidUntil hurtAt rescuer rescueLogged severe glade refunded sawView watched mealSet rounds local night apresGuest stayedNight stn lx lz xAt xEnd xLid xNext xUntil xZone xFinal hotel owner homeTries over overN thru dnL rideHome nap napped px py pz gone rack snowSkis hubLoop told viewL evt evSeat evB evDone noLift heard triedZ hops rqB rs bike bikeLaps bikeRuns bikeHard bkB bkPick bs priv tourN loBook shopper wantsGear wantsTune family owl first learnLaps cls clv mud xTries dl swp ws vip vr air mqT pp pal vq pth pT pi ps pD pIn pDone pRent pSeen jx jz pUp pRoll pSt pCross'.split(' ');
 // Fields every new guest sets to a number start as 0, so each keeps its number in place rather than a new one per change.
 const GUEST_NUMS = new Set('id ab pref fsr pat qh stam explore sat fat leaveAt lane ph tf ta runs vert x z tx tz yaw s nb ns chair seat qStart qPrior spend lunchAt arrT bl blRate deck'.split(' '));
 const GuestShape = new Function(GUEST_FIELDS.map((k) => `this.${k} = ${GUEST_NUMS.has(k) ? 0 : 'undefined'};`).join('\n'));
@@ -19220,7 +19237,8 @@ function stepLift(L, dt, crew = patrolCrew()) {
   // Only the chair or two about to pass a station can do anything this step, so only those are looked at (a big
   // resort has thousands of chairs). The check on each is the same as ever, in the same order.
   const n = L.chairCount, near = [];
-  for (const at of U ? [L.midP, L.upLen, total] : [L.upLen, total]) {
+  const md = U && L.back && L.back.net && !summerNow() ? L.midD : 0; // where chairs pass it going down
+  for (const at of U ? (md ? [L.midP, L.upLen, md, total] : [L.midP, L.upLen, total]) : [L.upLen, total]) {
     const lo = Math.floor((at - dp - old) / gap) - 1, hi = Math.ceil((at - old) / gap) + 1;
     if (!(hi - lo < n)) { near.length = 0; for (let i = 0; i < n; i++) near.push(i); break; } // a huge step: every chair
     for (let j = lo; j <= hi; j++) { const i = (j % n + n) % n; if (!near.includes(i)) near.push(i); }
@@ -19230,6 +19248,7 @@ function stepLift(L, dt, crew = patrolCrew()) {
     const p0 = ((old + i * gap) % total + total) % total, p1 = p0 + dp;
     if (U && p0 < L.midP && p1 >= L.midP) midStop(L, i, staff);
     if (p0 < L.upLen && p1 >= L.upLen) unloadTop(L, i, staff);
+    if (md && p0 < md && p1 >= md) midDown(L, i);
     if (p1 >= total) loadBottom(L, i, staff);
   }
   }
@@ -19332,6 +19351,23 @@ function midStop(L, i, staff) {
     g.st = 'ride'; g.L = L; g.chair = i; g.seat = n; g.seenLift[L.id] = true;
     L.riders[i].push(g.id);
   }
+}
+// The same on the way down a two-way lift. One that climbs over a ridge into a basin has its way home at the mid-station:
+// guests hiked out over the ridge beside it instead (Fentronomo, Cedar Notch, forum thread 85).
+function midDown(L, i) {
+  if (!L.riders[i].length) return;
+  const D = L.midLo, K = L.back, keep = [];
+  for (const id of L.riders[i]) {
+    const g = gById.get(id);
+    if (!g) continue;
+    if (g.sight || g.over || g.thru || g.dl || (g.leaving && (K.outBase || !D.skiHome))) { keep.push(id); continue; } // riding to the bottom on purpose
+    const memo = new Map(), off = exitsV(D, g, 0, memo);
+    if (off <= -30 || noisy(off) <= noisy(exitsV(K, g, 0, memo) - 0.25 * midSaved(K) * g.qh)) { keep.push(id); continue; }
+    g.x = D.b.x; g.z = D.b.z; g.chair = -1;
+    if (!topDecision(g, D)) { g.chair = i; keep.push(id); continue; }
+    today.midOff = today.midOff || {}; today.midOff[L.id] = (today.midOff[L.id] || 0) + 1;
+  }
+  L.riders[i] = keep;
 }
 function loadBottom(L, i, staff = patrolCrew()) {
   for (const id of L.riders[i]) {
@@ -44749,6 +44785,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.12.2', date: 'Dec 31, 2026', title: 'Fewer hikes home', small: true, items: [
+    'Guests riding a two-way lift back down can now get off at its mid-station. If a lift crosses a ridge into a basin, guests heading home ride back to the ridge and ski down from there, where before they hiked out. Thanks Fentronomo!',
+    'With night skiing on, that run home stays open to them for a little while after the lifts close, even if it isn’t lit.',
+    'Guests who find nothing to ski at the top of a two-way lift now ride back down more often, and hike out less.',
+  ] },
   { v: '5.12.1', date: 'Dec 31, 2026', title: 'Lifts side by side get riders', small: true, items: [
     'Where a trail ends beside two or more lifts, guests now choose between them. Before, nearly everyone took the closest one, and the lifts next to it could sit empty all day.',
     'Guests also think of all those lifts when they plan their day, so more of them head for the quieter side of a busy mountain, and the longest lines get shorter.',
