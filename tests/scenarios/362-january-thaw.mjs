@@ -7,7 +7,7 @@ export default async function ({ browser, url }) {
   // Without the link: nothing changes
   eq(await p.ev(`[SEASON_NOW, MAP_SIZE, BOARD_MTS().includes('goliath')]`), ['first-tracks', 0, false], 'players still see First Tracks, and no Goliath');
   // With it: the card, and joining opens the mountain on a Large page
-  eq(await g.ev(`[SEASON_NOW, document.querySelector('.cmpcard h2').textContent, document.querySelector('.cmpcard .sc-badge').textContent]`), ['january-thaw', 'January Thaw', 'Season 1'], 'the title card');
+  eq(await g.ev(`[SEASON_NOW, document.querySelector('.cmpcard h2').textContent, document.querySelector('.cmpcard .eyebrow').textContent]`), ['january-thaw', 'January Thaw', 'Season 1'], 'the title card');
   await g.ev(`joinSeason(SEASON_NOW)`).catch(() => {}); await g.reloaded();
   eq(await g.ev(`[MOUNTAIN.id, MAP_SIZE, WN, PARCELS.length, state.cmp.id, !!state.snw, starterOffered()]`), ['goliath', 1, 288, 156, 'january-thaw', true, true], 'Goliath: Large, land to buy, the new snowmaking, a starter resort on offer');
   await g.page.waitForFunction(() => !document.getElementById('cmpHi').hidden, null, { timeout: 20000 });

@@ -71,7 +71,7 @@ export default async function({browser,url}) {
   // voting: the card says so, three votes, not your own
   await g.ev(times(-1000,864e5));
   await g.page.reload();await g.reloaded();
-  eq(await g.ev(`!!$('seasonCard').querySelector('[data-slot=galOpen]') && /voting until/.test($('seasonCard').textContent) && /People’s Choice:.*you have 3 votes/.test($('seasonCard').textContent)`),true,'the title card asks for votes');
+  eq(await g.ev(`!!$('seasonCard').querySelector('[data-slot=galOpen]') && /Vote by/.test($('seasonCard').textContent) && /People’s Choice:.*you have 3 votes/.test($('seasonCard').textContent)`),true,'the title card asks for votes');
   await g.click('#seasonCard [data-slot=galOpen]');
   await g.page.waitForFunction(() => document.querySelectorAll('#galBody .gal-card').length === 5, null, { timeout: 5000 });
   eq(await g.ev(`$('galBody').querySelectorAll('[data-gal=vote]').length`),4,'a vote button on every resort but yours');
@@ -94,7 +94,7 @@ export default async function({browser,url}) {
   await g.ev(`closeGallery()`);
   await g.ev(times(-864e5,-1000));
   await g.page.reload();await g.reloaded();
-  eq(await g.ev(`/See the results/.test($('seasonCard').textContent)`),true,'the card offers the results');
+  eq(await g.ev(`/results are in/.test($('seasonCard').textContent) && !!$('seasonCard').querySelector('[data-slot=galOpen]')`),true,'the card offers the results');
   await g.click('#seasonCard [data-slot=galOpen]');
   await g.page.waitForFunction(() => document.querySelectorAll('#galBody .gal-card').length === 5 && /Season winners/.test(document.getElementById('galBody').textContent) && !/Loading/.test(document.querySelector('.gal-podium').textContent), null, { timeout: 5000 });
   const res=await g.ev(`({first:$('galBody').querySelector('.gal-card b').textContent,txt:$('galBody').textContent,vote:$('galBody').querySelectorAll('[data-gal=vote]').length})`);

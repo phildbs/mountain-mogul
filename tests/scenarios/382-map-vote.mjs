@@ -35,7 +35,12 @@ export default async function ({ browser, url }) {
   for (const [w, h] of [[390, 664], [1280, 720]]) { await d.page.setViewportSize({ width: w, height: h }); await d.wait(200); assert(await d.ev(`(() => { const b = $('mapVote').querySelector('[data-mvopen]').getBoundingClientRect(); return $('mapVote').getBoundingClientRect().height < 80 && b.right <= innerWidth && b.bottom < innerHeight; })()`), `${w}: the row fits`); }
   await d.click('#mapVote [data-mvopen]'); await d.click('#mvBody [data-mv="1"]'); await until(d, `MV.mine === 1`); eq(await d.ev(`[NO_SAVE, !!CLOUD.sb, MV.up]`), [true, false, 213], 'the preview: nothing sent');
   assert(await d.ev(`document.querySelector('.mv-pick img').getBoundingClientRect().height < 200`), 'the pictures keep their shape');
-  await d.page.keyboard.press('Escape'); eq(await d.ev(`[$('mvBox').hidden, /Your vote: Goliath/.test($('mapVote').textContent)]`), [true, true], 'Escape closes it, and the row has your vote');
+  await d.page.keyboard.press('Escape'); eq(await d.ev(`[$('mvBox').hidden, /your vote.*Goliath/.test($('mapVote').textContent)]`), [true, true], 'Escape closes it, and the row has your vote');
+  // Both title cards share one look, over nothing too wide; the season's has its votes, its prize and your place (5.10)
+  for (const w of [360, 390, 1280]) { await d.page.setViewportSize({ width: w, height: 760 }); await d.wait(150);
+    eq(await d.ev(`['mapVote', 'seasonCard'].map((id) => { const c = $(id).querySelector('.vcard'), r = c.getBoundingClientRect(); return [r.right <= innerWidth, [...c.querySelectorAll('.btn, h2, p, .cmp-mine')].every((x) => x.getBoundingClientRect().right <= r.right + 1), c.querySelector('.vc-text > p').getBoundingClientRect().height < 20]; })`), [[true, true, true], [true, true, true]], `${w}: both cards fit, their dates on one line`); }
+  assert(/2 of 3 votes left.*each win a sixth mountain slot.*Silver Bowl.*9,237 points.*#21 of 31/.test(await d.ev(`$('seasonCard').textContent.replace(/\\s+/g, ' ')`)), 'the season’s votes, prize and place');
+  await d.click('#seasonCard [data-slot=galOpen]'); eq(await d.ev(`$('galBox').hidden`), true, 'and the preview opens nothing');
   // Looking round one: that mountain, nothing kept, and back to the vote
   eq(await t.ev(`[MOUNTAIN.id, NO_SAVE, $('title').hidden, !!$('trBack'), world.lifts.length]`), ['horseshoe', true, true, true, 0], 'a look round Horseshoe Basin');
   await t.ev(`$('trSeason').click()`); eq(await t.ev(`[state.summer, winterView]`), [true, false], 'in summer too');
