@@ -700,10 +700,11 @@ function query(table) {
           totals: { entries: E.length, public: count((e) => e.public), guests: count((e) => e.guest), active_24h: E.length, joined_24h: E.length, restarted: count((e) => e.run > 1), winters: by((e) => e.winters), years: by((e) => e.y || 1),
             built: count((e) => e.lifts > 0), gallery: count((e) => e.pc), votes: V.length, voters: new Set(V.map((v) => v.voter)).size }, entries: E }, error: null };
       }
-      if (fn === 'admin_map_vote') { // as supabase/season-stats.sql (d.noMapVote: before it's run); at: when it was cast
+      if (fn === 'admin_map_vote') { // as supabase/map-vote-stats.sql (d.oldMapVote: before it's run; d.noMapVote: before season-stats.sql); at: when it was cast
         if (d.noMapVote) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.admin_map_vote' } };
         const all = (d.votes || []).filter((v) => v.idea === args.pidea), late = (v) => v.at && Date.parse(v.at) >= Date.parse(args.pcloses), ok = all.filter((v) => !late(v)), anon = (v) => !!(d.users[v.user_id] || {}).anon;
-        return { data: { votes: [...new Set(ok.map((v) => v.vote))].map((vote) => { const L = ok.filter((v) => v.vote === vote); return { vote, n: L.length, guests: L.filter(anon).length, empty: L.filter((v) => anon(v) && !d.rows.some((r) => r.owner === v.user_id)).length }; }), late: all.length - ok.length }, error: null };
+        return { data: { votes: [...new Set(ok.map((v) => v.vote))].map((vote) => { const L = ok.filter((v) => v.vote === vote); return { vote, n: L.length, guests: L.filter(anon).length, empty: L.filter((v) => anon(v) && !d.rows.some((r) => r.owner === v.user_id)).length }; }), late: all.length - ok.length,
+          ...(d.oldMapVote ? {} : { list: ok.map((v) => ({ t: v.at || new Date().toISOString(), v: v.vote, g: anon(v), f: d.rows.some((r) => r.owner === v.user_id && r.season) })).sort((x, y) => x.t.localeCompare(y.t)), players: d.votePlayers || 0, voted: ok.length }) }, error: null };
       }
       if (fn === 'admin_rotd') return { data: { eligible: 1, days: (d.rotd || []).slice().reverse().map((x) => ({ ...x, creator: ((d.rows.find((r) => r.id === x.mountain_id) || {}).summary || {}).creator || null, public: d.rows.some((r) => r.id === x.mountain_id && r.public) })) }, error: null };
       if (fn === 'admin_rotd_skip') { const day = new Date().toISOString().slice(0, 10); for (const x of d.rotd || []) if (x.day === day) x.skipped = true; const r = rotdToday(); put(d); return { data: r ? r.mountain_id : null, error: null }; }

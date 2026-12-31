@@ -72,6 +72,8 @@ a { color: var(--accent); }
 .col.we i { opacity: 0.5; }
 .days.wk span { overflow: visible; text-align: left; }
 @media (max-width: 759px) { #dailyPlayers .col b { display: none; } }
+/* The vote on a season's mountain: a colour for each */
+.mvote .bar + .bar .fill { background: #c9472a; }
 @media (max-width: 759px) { .cols.tight .col b { display: none; } }
 .delta.down { color: var(--bad); } .delta.up { color: var(--good); }
 
@@ -635,10 +637,10 @@ details > summary { cursor: pointer; }
   // An entry that's further on has done every step before it, whatever its save says now
   const sSteps = (list, W) => { const lift = (r) => r.lifts > 0, day = (r) => r.guests_total > 0; return [['Joined', list.length], ['Built a lift', list.filter((r) => r.winters || day(r) || lift(r)).length], ['Opened for guests', list.filter((r) => r.winters || day(r)).length],
     ...Array.from({ length: W }, (_, i) => [i ? (i === W - 1 ? `Finished all ${W} winters` : `Finished ${i + 1} winters`) : 'Finished a winter', list.filter((r) => r.winters > i).length])]; };
-  // The vote on a season's mountain: admin_map_vote (season-stats.sql), or before it's run the totals anyone can see.
+  // The vote on a season's mountain: admin_map_vote (map-vote-stats.sql), or before it's run the totals anyone can see.
   async function mapVote(V) {
     const { data, error } = await sb.rpc('admin_map_vote', { pidea: V.id, pcloses: V.closes });
-    if (!error && data) return { n: Object.fromEntries((data.votes || []).map((r) => [r.vote, r])), late: data.late };
+    if (!error && data) return { n: Object.fromEntries((data.votes || []).map((r) => [r.vote, r])), late: data.late, list: data.list || null, players: data.players, voted: data.voted };
     const { data: all } = await sb.rpc('roadmap_tally'); if (!all) return null;
     const x = all[V.id] || {}; return { n: { 1: { n: x.up || 0 }, '-1': { n: x.down || 0 } } };
   }
@@ -652,15 +654,30 @@ details > summary { cursor: pointer; }
       if (V && V.season === next.id && !V.won && now > Date.parse(V.closes)) checks.push([true, 'The vote is over, but the winning mountain isn’t set in the game.']);
     }
     const won = V && V.won, tot = vote ? V.picks.reduce((a, p) => a + ((vote.n[p.v] || {}).n || 0), 0) : 0, shut = V && now > Date.parse(V.closes);
+    const cnt = (p) => (vote.n[p.v] || {}).n || 0, top = vote ? [...V.picks].sort((a, b) => cnt(b) - cnt(a)) : [], gap = top.length > 1 ? cnt(top[0]) - cnt(top[1]) : 0;
+    const lead = !tot || won ? '' : gap ? ` ${esc(mtName(top[0].mt))} ${shut ? 'has the most, by' : 'leads by'} ${num(gap)}.` : ' It’s a tie.';
     const bit = (p) => { const x = vote.n[p.v] || {}; return x.guests == null ? '' : `${num(x.guests)} guests`; };
     const bare = vote ? V.picks.reduce((a, p) => a + ((vote.n[p.v] || {}).empty || 0), 0) : 0;
     return `<section class="card" id="${next ? 'sznNext' : 'sznVote'}">${next ? `<h2>Coming next: ${esc(next.name)}${next.tag ? ` <small class="note">${esc(next.tag)}</small>` : ''}</h2>
         <p class="note">${next.opens > now ? `Opens ${sWhen(next.opens)}, in ${left(next.opens - now)}` : `Was due to open ${sWhen(next.opens)}`}. Saves count until ${sWhen(next.locks)} (${num(Math.round((next.locks - next.opens) / DAY))} days), voting until ${sWhen(next.closes)} (your time).</p>
         ${checks.map(([bad, x]) => `<p class="${bad ? 'err' : 'note'}" style="margin:0 0 8px;font-size:13.5px">${bad ? '⚠️' : 'To do:'} ${x}</p>`).join('')}` : ''}
-      ${vote ? `${next ? '<h3>Vote on its mountain</h3>' : '<h2>Vote on its mountain</h2>'}<p class="note">${num(tot)} votes. ${won ? `${esc(mtName(won))} won.` : shut ? `Voting ended ${sWhen(V.closes)}.` : `Open until ${sWhen(V.closes)} (${left(Date.parse(V.closes) - now)} left).`}</p>
-        ${bars(V.picks.map((p) => [mtName(p.mt) + (bit(p) ? ` · ${bit(p)}` : ''), (vote.n[p.v] || {}).n || 0]), tot)}
+      ${vote ? `${next ? '<h3>Vote on its mountain</h3>' : '<h2>Vote on its mountain</h2>'}<p class="note">${num(tot)} votes. ${won ? `${esc(mtName(won))} won.` : shut ? `Voting ended ${sWhen(V.closes)}.` : `Open until ${sWhen(V.closes)} (${left(Date.parse(V.closes) - now)} left).`}${lead}${vote.players ? ` ${pct(vote.voted, vote.players)} of the ${num(vote.players)} players who have saved since it began voted.` : ''}</p>
+        <div class="mvote">${bars(V.picks.map((p) => [mtName(p.mt) + (!vote.list && bit(p) ? ` · ${bit(p)}` : ''), cnt(p)]), tot)}</div>${vote.list && tot ? voteHtml(V, vote.list, now) : ''}
         ${bare || vote.late ? `<p class="note" style="margin:10px 0 0">${bare ? `${num(bare)} from guests who have never saved a resort. ` : ''}${vote.late ? `${num(vote.late)} came after voting ended and aren’t counted.` : ''}</p>` : ''}` : ''}</section>`;
   }
+  // The vote in more detail: who picks what, and the votes each day in this device's time zone
+  function voteHtml(V, list, now) {
+    const who = [['Signed in', (x) => !x.g], ['Guests', (x) => x.g], ['Season players', (x) => x.f], ['Others', (x) => !x.f]];
+    const rows = who.map(([l, f]) => { const L = list.filter(f); return `<tr><td>${l}</td><td class="num">${num(L.length)}</td>${V.picks.map((p) => { const k = L.filter((x) => x.v === p.v).length; return `<td class="num">${num(k)} <small>${pct(k, L.length)}</small></td>`; }).join('')}</tr>`; }).join('');
+    const key = (t) => new Date(t).toLocaleDateString('en-CA'), days = [], end = key(Math.min(now, Date.parse(V.closes) - 1));
+    for (const t = new Date(list[0].t); days.length < 60; t.setDate(t.getDate() + 1)) { const k = key(t); if (k > end) break; days.push({ k, label: t.toLocaleDateString([], { month: 'short', day: 'numeric' }), n: V.picks.map((p) => list.filter((x) => x.v === p.v && key(x.t) === k).length) }); }
+    const max = Math.max(1, ...days.map((d) => d.n[0] + d.n[1]));
+    return `<div class="split" style="margin-top:14px"><div><h3>Who’s voting</h3><div class="scroll"><table class="cohorts"><thead><tr><th></th><th class="num">Votes</th>${V.picks.map((p) => `<th class="num">${esc(mtName(p.mt).split(' ')[0])}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div><p class="note" style="margin:8px 0 0">Season players had entered a season before they voted.</p></div>
+      <div><h3>Votes each day</h3><p class="note" style="margin:4px 0">${V.picks.map((p, i) => `<span class="key"><i style="background:${VOTE_INK[i]}"></i>${esc(mtName(p.mt))}</span>`).join('')}</p>
+        <div class="cols" id="voteDays" style="height:120px" role="img" aria-label="Votes each day: ${days.map((d) => `${d.label}, ${V.picks.map((p, i) => `${esc(mtName(p.mt))} ${d.n[i]}`).join(', ')}`).join('; ')}">${days.map((d) => { const n = d.n[0] + d.n[1], a = n ? d.n[0] / n * 100 : 0; return `<div class="col" title="${d.label}: ${V.picks.map((p, i) => `${esc(mtName(p.mt))} ${d.n[i]}`).join(', ')}"><b>${n || ''}</b><i style="height:${n / max * 80}%;background:linear-gradient(to top, ${VOTE_INK[0]} ${a}%, ${VOTE_INK[1]} ${a}%)"></i></div>`; }).join('')}</div>
+        <div class="days">${days.map((d) => `<span style="text-align:center">${d.label}</span>`).join('')}</div></div></div>`;
+  }
+  const VOTE_INK = ['#2b5d9e', '#c9472a'];
   // The top three on both lists, as players see them (public entries only; photos with as many votes share a place)
   function winnersHtml(list, S, phase) {
     const who = (r) => `${sName(r)}<small class="note" style="display:block;margin:0">${r.guest ? 'Guest' : esc(r.player || r.creator || '')}</small>`;

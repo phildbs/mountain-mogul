@@ -32,7 +32,7 @@ Still to do before it opens:
    - Guns bought early in the good winter earn nothing yet: lifts and parking first, guns before Year 2, came out ahead.
    - Goliath's summit with the blue: about $1.9M of land and a $0.8M to $1.5M lift, a goal for Year 2.
 2. ~~Challenges with a choice~~ Built Dec 30 (see below); Phil to try `?thawDemo=1`.
-3. The season row in the database: `supabase/season-january-thaw.sql` (not run). Then switch `SEASON_NOW`, keeping First Tracks'
+3. ~~The season row in the database~~ In since Dec 31 (`supabase/season-january-thaw.sql`; no prize set). Still: switch `SEASON_NOW`, keeping First Tracks'
    results and gallery reachable (the title shows one season at a time).
 4. CHANGES, guide.html, and the Jan 1 First Tracks results with a word about this one.
 
@@ -78,7 +78,7 @@ part-way (mid-day, in summer, at a winter report), and every save was replayed t
 Fixed on the way: each season has its own standings and gallery lists (`standOf`, `galOf`; `STAND` and `GAL` are the current one's), so a First Tracks
 resort keeps its own results; the title links to past results; the stats page follows the newest season. Scenarios 382 and 383. The vote card pushed Play off laptop and
 phone screens, so it's a slim row there that opens the card in a window (`mvShort`; the full card shows on screens over 1,120px tall). In tests, `d.seasonNow` picks the season.
-To open: run `supabase/season-january-thaw.sql`, set `MAP_VOTE.won`, `SEASONS['january-thaw'].mt` and `SEASON_NOW`, add CHANGES, and bring the Seasons part of
+To open: set `MAP_VOTE.won`, `SEASONS['january-thaw'].mt` and `SEASON_NOW`, add CHANGES, and bring the Seasons part of
 `guide.html` up to date (it still describes First Tracks). `prize` is unset: January Thaw has no prize unless Phil picks one.
 
 First Tracks feedback (forum, Dec 30): too short, a month asked for, not finished Year 2 (thread 74); guests should count in the points
