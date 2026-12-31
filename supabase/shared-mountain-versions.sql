@@ -1,4 +1,4 @@
--- My creations and updates to shared mountains (Phil, Dec 31): a maker manages the mountains they share, and can share an
+-- My creations and updates to shared mountains (Phil, Dec 31; ON LIVE since Dec 31, migration shared_mountain_versions): a maker manages the mountains they share, and can share an
 -- update to one without starting again from nothing.
 --   A mountain's row in shared_mountains stays as its page, for good: its id is the link, and its likes, stars, comments
 -- and reports hang on it. Its doc stays the first version, so links, older games and resorts already on it carry on.
