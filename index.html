@@ -12815,6 +12815,7 @@ function sheetAct(b) {
   else if (a === 'roadsOpen') openRoads(b.dataset.v);
   else if (a === 'lotPick') startLotEdit(+b.dataset.i);
   else if (a === 'lotConnect') connectLot(+b.dataset.i);
+  else if (a === 'lotJoin') joinLot(+b.dataset.i);
   else if (a === 'rFinish' && rdraft && !rdraft.R) finishToLot(+b.dataset.i);
   else if (a === 'roadPick') { const R = proads().find((Q) => Q.id === +b.dataset.id); if (R) startRoadEdit(R); }
   else if (a === 'roadMain') startRoadEdit(MAIN_ROAD);
@@ -13549,7 +13550,7 @@ function updateLabels() {
   // A lot or garage no road reaches takes no cars, and on the map it looked finished (Phil, Nov 12): say so on it,
   // and a tap opens Roads to draw one in.
   const cut = newLots() && !visiting ? parks().map((P, i) => (parkReached(i) ? null : P)).filter(Boolean) : [];
-  while (lotWarns.length < cut.length) { const el = document.createElement('button'); el.className = 'flabel lot'; el.onclick = () => leaveDraft(() => { openRoads('roads'); toast(`Draw a road from the access road, or one of yours, to an edge of ${el._lot}. Cars park there once one reaches it.`); }); labelLayer.appendChild(el); lotWarns.push(el); }
+  while (lotWarns.length < cut.length) { const el = document.createElement('button'); el.className = 'flabel lot'; el.onclick = () => leaveDraft(() => { const i = parks().findIndex((P) => P.name === el._lot); if (i >= 0 && joinFix(i)) { joinLot(i); return; } openRoads('roads'); toast(`Draw a road from the access road, or one of yours, to an edge of ${el._lot}. Cars park there once one reaches it.`); }); labelLayer.appendChild(el); lotWarns.push(el); }
   lotWarns.forEach((el, k) => {
     const P = cut[k];
     if (!P) { el.hidden = true; el._on = false; el._k = null; return; }
@@ -14882,6 +14883,48 @@ function parkJoins() {
   joinMemo = { rev: netRev, ref: state.parks, J };
   return J;
 }
+// Two lots join only where they share an edge and their end lanes line up; ten feet off, they look joined and no car can
+// cross (Aspen Bowl, Dec 30). The places lot d would join one of others, nearest first: no farther than r from where it
+// is, and turned by no more than turn.
+function joinSpots(d, others, r = 1, turn = 0.15) {
+  const out = [], W = parkW(d), D = parkD(d);
+  for (const Q of others) {
+    const a = Q.a + Math.round((d.a - Q.a) / Math.PI) * Math.PI; if (Math.abs(d.a - a) > turn) continue;
+    const c = parkLocal(Q, d), WQ = parkW(Q), DQ = parkD(Q), u0 = c.u - W / 2, v0 = c.v - D / 2; // its corner, in Q's frame
+    const add = (u, v) => { const dist = Math.hypot(u - u0, v - v0); if (dist <= r) out.push({ Q, a, dist, ...parkAt(Q, u + W / 2, v + D / 2) }); };
+    for (const u of [-W, WQ]) add(u, clamp(v0, PK.bay / 2 - D, DQ - PK.bay / 2)); // end to end
+    for (const v of [-D, DQ]) for (const u of [0, WQ - W, WQ - PK.lane, PK.lane - W]) add(u, v); // side by side, an end lane of each in line
+  }
+  return out.sort((x, y) => x.dist - y.dist);
+}
+// A lot being drawn or moved, let go of nearly against another: pulled in so they join. True if it moved.
+function snapToLot(d) {
+  const self = d.P ? parks().indexOf(d.P) : -1;
+  for (const { x, z, a, dist } of joinSpots(d, parks().filter((Q) => Q !== d.P))) {
+    if (dist < 0.05 && Math.abs(a - d.a) < 0.005) return false; // joined as it is
+    if (parkCheck({ ...d, x, z, a }, self).problems.length) continue;
+    Object.assign(d, { x, z, a }); return true;
+  }
+  return false;
+}
+// A lot no road reaches, a little way off one that a road does: the smallest move of either that joins them and leaves
+// every other lot its way in. { k: the lot to move, x, z, a, to: the lot it joins }, or null.
+let fixMemo = { rev: -1, m: new Map() };
+function joinFix(i) {
+  if (fixMemo.rev !== netRev || fixMemo.ref !== state.parks) fixMemo = { rev: netRev, ref: state.parks, m: new Map() };
+  if (fixMemo.m.has(i)) return fixMemo.m.get(i);
+  const L = parks(), was = L.map((P, m) => parkReached(m)), near = was[i] ? [] : L.filter((P, m) => was[m]);
+  const tries = [...joinSpots(L[i], near, 4, 0.35).map((s) => ({ ...s, k: i, to: s.Q })), ...near.flatMap((Q) => joinSpots(Q, [L[i]], 4, 0.35).map((s) => ({ ...s, k: L.indexOf(Q), to: Q })))].sort((x, y) => x.dist - y.dist);
+  let fix = null;
+  for (const { k, x, z, a, to } of tries) {
+    if (parkCheck({ ...L[k], x, z, a }, k).problems.length) continue;
+    let now;
+    try { state.parks = L.map((P, m) => (m === k ? { ...P, x, z, a } : P)); now = L.map((P, m) => parkReached(m)); } finally { state.parks = L; }
+    if (now[i] && was.every((w, m) => !w || now[m])) { fix = { k, x, z, a, to }; break; }
+  }
+  fixMemo.m.set(i, fix);
+  return fix;
+}
 // The way into each lot: the drive in (world points, ending at the gate's door) and the gate it comes in by.
 let wayMemo = { rev: -1, W: null };
 function parkWays() {
@@ -15813,9 +15856,10 @@ function lotFromDrag(a, b) {
   const n = clamp(Math.round((Math.abs(lu) - 2 * PK.lane) / PK.sw), PK.nMin, PK.nMax), R = clamp(Math.round(Math.abs(lv) / PK.bay), 1, PK.rMax);
   const cu = su * (n * PK.sw + 2 * PK.lane) / 2, cv = sv * R * PK.bay / 2;
   const P = { x: o.x + cu * c - cv * s, z: o.z + cu * s + cv * c, a: ang, n, R, ents: [] };
-  if (!near) { const g = defaultGate(P), h = g && roadHit(gateDoor(P, g)); if (h && h.d < (h.R ? ROAD_HW + 2 : 2)) P.ents = [g]; } // right beside a road: an entrance onto it. Otherwise a road brings its own
+  if (snapToLot(P) || !near) P.ents = roadGate(P); // right beside a road: an entrance onto it. Otherwise a road brings its own
   return P;
 }
+function roadGate(P) { const g = defaultGate(P), h = g && roadHit(gateDoor(P, g)); return h && h.d < (h.R ? ROAD_HW + 2 : 2) ? [g] : []; }
 // A first entrance: on the end nearest a road (or on the side, if that's nearer).
 function defaultGate(P) {
   let best = null, bd = Infinity;
@@ -15950,7 +15994,7 @@ function commitLot() {
   if (gatesByRoads([P]).length) netChanged(); // beside a road already: an entrance onto it
   buildLot(); styleLot(); updateCash(true);
   const i = parks().indexOf(P);
-  toast(`${d.P ? 'Changed' : 'Built'} ${P.name} · ${parkSpaces(P)} spaces${isGarage(P) ? ` on ${parkLv(P)} levels` : ''} · ${cost.total >= 0 ? '−' : '+'}${money(Math.abs(cost.total))}${parkReached(i) ? '' : '. No road reaches it yet: press Connect a road beside it.'}`);
+  toast(`${d.P ? 'Changed' : 'Built'} ${P.name} · ${parkSpaces(P)} spaces${isGarage(P) ? ` on ${parkLv(P)} levels` : ''} · ${cost.total >= 0 ? '−' : '+'}${money(Math.abs(cost.total))}${parkReached(i) ? '' : joinFix(i) ? `. It doesn’t join ${joinFix(i).to.name} yet: press Join to ${joinFix(i).to.name} beside it.` : '. No road reaches it yet: press Connect a road beside it.'}`);
   clearRDraft(); renderSheet(); scheduleSave();
 }
 const nextLotName = (w) => { const names = new Set(parks().map((Q) => Q.name)); let n = (w === 'Garage' ? parks().filter(isGarage).length : parks().length) + 1; while (names.has(`${w} ${n}`)) n++; return `${w} ${n}`; };
@@ -16100,7 +16144,7 @@ function roadsToolSheet() {
     if (cdraft) return head + paintDraftHtml();
     const gm = lotKind() === 'garage';
     const rows = parks().map((P, i) => `<li class="lrow" data-action="lotPick" data-i="${i}"><div class="l1"><span class="swatch" style="background:#2565d4"></span><b>${esc(P.name)}</b><span class="pill ${parkReached(i) ? 'on' : 'warn'}">${parkReached(i) ? `${parkSpaces(P)} spaces` : 'No way in'}</span></div>
-      <div class="l2"><span>${isGarage(P) ? `Garage · ${parkLv(P)} levels of ${parkBase(P)}` : `${P.R} ${P.R === 1 ? 'aisle' : 'aisles'} of ${P.n * 2} spaces`}</span>${parkReached(i) ? '' : `<button class="btn secondary sm" data-action="lotConnect" data-i="${i}">Connect a road</button>`}</div></li>`).join('');
+      <div class="l2"><span>${isGarage(P) ? `Garage · ${parkLv(P)} levels of ${parkBase(P)}` : `${P.R} ${P.R === 1 ? 'aisle' : 'aisles'} of ${P.n * 2} spaces`}</span>${parkReached(i) ? '' : `${joinBtn(i, 'sm')}<button class="btn secondary sm" data-action="lotConnect" data-i="${i}">Connect a road</button>`}</div></li>`).join('');
     return `${head}${night}<div class="seg" role="group" aria-label="What to build"><button data-action="lotKind" data-v="lot" aria-pressed="${!gm}">Surface lot</button><button data-action="lotKind" data-v="garage" aria-pressed="${gm}">Parking garage</button></div>
       ${gm ? `<p class="help"><b>${drag} on the map to draw a garage</b>, or <b>${drag.toLowerCase()} across the rows of a lot</b> to build a garage over just those rows, and keep the rest as a lot. Each level adds the same spaces again, up to ${GARAGE.max} levels. ${tap} a lot or garage to change it.</p>
         <p class="help">A space on a garage’s deck costs ${money(PARK_SPACE * GARAGE.deck)} to build, ${GARAGE.deck} times a surface space, but it’s cheaper to run: only the roof is plowed. On a snowy day, guests like finding their car under cover. Build one where the ground near the lifts is short.</p>`
@@ -16245,7 +16289,7 @@ function handleDrag(h, p) {
     return;
   }
   const d = ldraft;
-  if (h.k === 'move') { d.x = p.x; d.z = p.z; }
+  if (h.k === 'move') { h.a0 ??= d.a; d.x = p.x; d.z = p.z; d.a = h.a0; snapToLot(d); } // pulled clear again, it turns back
   else if (h.k === 'turn') { d.a = Math.atan2(p.z - d.z, p.x - d.x); const st = Math.PI / 12, r = Math.round(d.a / st) * st; if (Math.abs(r - d.a) < 0.04) d.a = r; d.turned = d.a; }
   else if (h.k === 'size') {
     const W = parkW(d), D = parkD(d), L = parkLocal(d, p);
@@ -16350,13 +16394,23 @@ function connectLot(i, at) {
   if (!at) { const e = rdraft.pts[rdraft.pts.length - 1]; flyTo((e[0] + rdraft.pts[0][0]) / 2, (e[1] + rdraft.pts[0][1]) / 2); } // from a list: show it (a P tag is on screen already)
   if (other) toast(`No road can reach that entrance, so this one goes to another side of ${P.name}.`);
 }
+// Lot i, or the lot beside it, moved over so the two join: laid out to look at, and nothing is spent until Apply.
+function joinLot(i) {
+  const P = parks()[i]; if (!P || !roadsOk() || visiting) return;
+  const f = joinFix(i); if (!f) { connectLot(i); return; }
+  openRoads('parking');
+  if (!lotBuildable()) { toast('Parking is changed overnight, while the resort is closed.'); return; }
+  startLotEdit(f.k); Object.assign(ldraft, { x: f.x, z: f.z, a: f.a, info: null }); showRGhost(); renderSheet();
+  toast(`${parks()[f.k].name} moves over to join ${f.k === i ? f.to.name : P.name}. Press Apply to do it.`);
+}
+const joinBtn = (i, cls) => { const f = joinFix(i); return f ? `<button class="btn ${cls}" data-action="lotJoin" data-i="${i}">Join to ${esc(f.to.name)}</button>` : ''; };
 // In Explore: a lot's panel.
 function lotSheet(P) {
   const i = parks().indexOf(P); if (i < 0) return '<p class="help">This lot is gone.</p>';
   const live = state.phase === 'open', used = stalls.filter((s) => s.lot === i && s.car).length;
   return `<div class="sheet-title"><span class="swatch" style="background:#2565d4"></span><h3>${esc(P.name)}</h3><button class="x" data-action="close" aria-label="Close">✕</button></div>
     <p class="help">${isGarage(P) ? `A parking garage: ${parkSpaces(P)} spaces on ${parkLv(P)} levels` : `${parkSpaces(P)} spaces in ${P.R} ${P.R === 1 ? 'aisle' : 'aisles'}`}${live ? ` · <b>${used}</b> in use` : ''}. ${parkReached(i) ? (lotOpenNow(i) ? 'Open today.' : 'Closed today in Operations.') : '<b>No road reaches an entrance</b>, so no cars park here. It costs nothing to run until one does.'}</p>
-    ${roadsOk() && newLots() && !parkReached(i) ? `<button class="btn wide" data-action="lotConnect" data-i="${i}" ${lotBuildable() ? '' : 'disabled'}>${lotBuildable() ? 'Connect a road' : 'Connect a road overnight'}</button>` : ''}
+    ${roadsOk() && newLots() && !parkReached(i) ? `${lotBuildable() ? joinBtn(i, 'wide') : ''}<button class="btn ${lotBuildable() && joinFix(i) ? 'secondary ' : ''}wide" data-action="lotConnect" data-i="${i}" ${lotBuildable() ? '' : 'disabled'}>${lotBuildable() ? 'Connect a road' : 'Connect a road overnight'}</button>` : ''}
     ${roadsOk() ? `<button class="btn secondary wide" data-action="lotEdit">${lotBuildable() ? 'Change it' : 'Change it overnight'}</button>` : ''}
     <button class="link" data-action="manage" data-v="parking">Parking ›</button>`;
 }
@@ -43492,6 +43546,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.9.1', date: 'Dec 30, 2026', title: 'Parking lots that join up', small: true, items: [
+    'Two parking lots a few feet apart looked joined, but no car could cross, so the one behind said No road in. Now a lot you draw or drag nearly against another pulls in and joins it.',
+    'A lot left just short of another has a Join to button, on its card and in Parking. It moves one of them over and shows the price first; nothing is spent until you press Apply.',
+  ] },
   { v: '5.9.0', date: 'Dec 30, 2026', title: 'Vote for Season 1’s mountain',
     sum: 'Season 1, January Thaw, opens Friday, January 8, and you pick its mountain: Goliath or Horseshoe Basin. Vote on the title screen until Thursday, January 7.', items: [
     'Season 1 is called January Thaw. It opens Friday, January 8 at 6 PM Eastern, with 30 days to play three winters: a good one, a warm one and a harsh one.',
