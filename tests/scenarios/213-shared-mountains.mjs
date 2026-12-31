@@ -50,12 +50,13 @@ export default async function ({ browser, url }) {
   await b.ev(`document.querySelector('#crBody [data-sandbox]').checked = true`); await b.click('#smPlay'); await b.reloaded();
   eq(await b.ev(`[MOUNTAIN.id, state.sandbox, !!activeSlot().sandbox, state.goals]`), [id, true, true, null], 'a sandbox resort on the shared mountain: unlimited money, no goals');
   eq(b.errors, [], 'no errors in a sandbox'); await b.page.close();
-  // shaping it further makes another mountain: it isn't shared until shared again
+  // shaping it further doesn't touch what's shared: Share offers it as an update (scenario 388) or a new mountain
   await a.ev(`(() => { const p = { x: 0, z: -40 }; ED.tool = 'raise'; edStrokeStart(p); for (let i = 0; i < 5; i++) edBrush(p, 0.05); edStrokeEnd(); })()`);
   await a.ev(`document.getElementById('crisis').hidden = true`); await a.click('#edShare'); await a.wait(300);
-  assert((await dlg(a)).includes('Your other shared mountains') && await a.ev(`!!document.getElementById('edShareGo')`), 'changed, it’s a new mountain to share; the first is listed');
-  // stop sharing the first: its link stops working
-  await a.click('#crisis [data-sh-del]'); await a.click('#crisis [data-sh-del]'); await a.wait(300);
+  assert((await dlg(a)).includes('Update My Juniper Ridge') && await a.ev(`document.querySelector('#crisis [name=shHow]:checked').value === 'update' && !!document.getElementById('edShareGo')`), 'changed, it can be shared as an update to the first');
+  // stop sharing the first, from My creations: its link stops working
+  await a.click('#shMine'); await a.page.waitForSelector('#mcList [data-mc=manage]'); await a.click('#mcList .btn[data-mc=manage]'); await a.page.waitForSelector('#mcStop');
+  await a.click('#mcStop'); await a.click('#mcStop'); await a.wait(300);
   eq(await a.ev(`JSON.parse(localStorage.getItem('FAKE_DB')).shared.length`), 0, 'Stop sharing deletes it');
   b = await guest(`?mountain=${id.slice(3)}`); await b.wait(300);
   assert(await b.ev(`document.getElementById('crisis').hidden && document.getElementById('toast').textContent.includes('isn’t shared any more')`), 'its link says it isn’t shared any more');

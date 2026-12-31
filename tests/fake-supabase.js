@@ -110,8 +110,9 @@ function query(table) {
       // their own. d.noShared: before that file is run, the table isn't there.
       if (table === 'shared_mountains') {
         if (d.noShared) return { data: null, error: { code: '42P01', message: 'relation "public.shared_mountains" does not exist' } };
+        if (d.noVersions && q.filters.some(([c]) => c === 'hidden')) return { data: null, error: { code: '42703', message: 'column shared_mountains.hidden does not exist' } };
         let rows = d.shared || [];
-        for (const [c, v] of q.filters) rows = rows.filter((r) => r[c] === v);
+        for (const [c, v] of q.filters) rows = rows.filter((r) => (c === 'hidden' ? !!r[c] : r[c]) === v);
         for (const [c, v] of q.ins || []) rows = rows.filter((r) => v.includes(r[c]));
         if (q.op === 'delete') { const gone = new Set(rows.filter((r) => r.owner === me)); d.shared = (d.shared || []).filter((r) => !gone.has(r)); put(d); return { data: null, error: null }; }
         if (q.op !== 'select') return { data: null, error: { code: '42501', message: 'permission denied for table shared_mountains' } };
@@ -338,7 +339,7 @@ function query(table) {
       }
       let rows = d.rows.filter((r) => r.public || r.owner === me);
       for (const [c, v] of q.filters) rows = rows.filter((r) => { const j = /^(\w+)->>(\w+)$/.exec(c); return (j ? (r[j[1]] || {})[j[2]] : r[c]) === v; }); // and json fields, summary->>mt
-      for (const [c, v] of q.ins) rows = rows.filter((r) => v.includes(r[c]));
+      for (const [c, v] of q.ins) rows = rows.filter((r) => { const j = /^(\w+)->>(\w+)$/.exec(c); return v.includes(j ? (r[j[1]] || {})[j[2]] : r[c]); });
       if (q.op === 'delete' && rows.some((r) => r.owner === me && r.season && seasonAt(d, r.season) === 'voting')) return { data: null, error: { code: 'P0001', message: 'season_locked' } };
       if (q.op === 'delete') { const ids = new Set(rows.filter((r) => r.owner === me).map((r) => r.id)); d.rows = d.rows.filter((r) => !ids.has(r.id)); put(d); return { data: null, error: null }; }
       const cols = q.cols.split(',').map((c) => c.trim());
@@ -755,7 +756,7 @@ function query(table) {
         if (d.noSharedAdmin) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
         if (fn === 'admin_shared_remove') { const n = (d.shared || []).length; d.shared = (d.shared || []).filter((m) => m.id !== args.pid); for (const k of ['sLikes', 'sRatings', 'sReports']) d[k] = (d[k] || []).filter((r) => r.mountain_id !== args.pid); put(d); return { data: d.shared.length < n, error: null }; }
         const of = (k, id) => (d[k] || []).filter((r) => r.mountain_id === id), sh = d.shared || [];
-        const list = sh.map((m) => { const rs = of('sRatings', m.id); return { id: m.id, name: m.name, creator: m.creator, owner: m.owner, created_at: m.created_at, vertical: m.vertical, allow_copy: m.allow_copy,
+        const list = sh.map((m) => { const rs = of('sRatings', m.id); return { id: m.id, name: m.name, creator: m.creator, owner: m.owner, created_at: m.created_at, vertical: m.vertical, allow_copy: m.allow_copy, descr: m.descr || null, hidden: !!m.hidden, updated_at: m.updated_at || null, versions: 1 + (m.vers || []).length,
           likes: of('sLikes', m.id).length, ratings: rs.length, rating: rs.length ? Math.round(rs.reduce((a, r) => a + r.stars, 0) / rs.length * 10) / 10 : null,
           resorts: d.rows.filter((r) => r.summary && r.summary.mt === m.id).length, reports: of('sReports', m.id).length, reasons: of('sReports', m.id).map((r) => r.reason).filter(Boolean) }; })
           .sort((a, b) => b.reports - a.reports || String(b.created_at).localeCompare(String(a.created_at)));
@@ -915,14 +916,47 @@ function query(table) {
         P.push({ lobby_id: L.id, slot: free[0], user_id: me, resort_name: String(args.rname).slice(0, 40) }); put(d);
         return { data: free[0], error: null };
       }
+      // supabase/shared-mountain-versions.sql (d.noVersions: before it's run). A mountain's later versions are in m.vers.
+      const smAt = (id) => (d.shared || []).find((m) => m.id === id || (m.vers || []).some((v) => v.id === id));
+      const smCur = (m) => (m.vers || []).find((v) => v.id === m.cur) || { id: m.id, n: 1, doc: m.doc };
+      const smOn = (m) => d.rows.filter((r) => r.summary && (r.summary.mt === m.id || (m.vers || []).some((v) => v.id === r.summary.mt)));
+      const smMaker = (m) => { const p = (d.profiles || {})[m.owner]; return p && p.public && p.name ? p.name : m.creator; };
+      const smTot = (m) => { const rs = (d.sRatings || []).filter((r) => r.mountain_id === m.id), on = smOn(m);
+        return { likes: (d.sLikes || []).filter((l) => l.mountain_id === m.id).length, ratings: rs.length, rating: rs.length ? Math.round(rs.reduce((a, r) => a + r.stars, 0) / rs.length * 10) / 10 : null, resorts: on.length, players: new Set(on.filter((r) => r.owner !== m.owner).map((r) => r.owner)).size }; };
+      if (['open_mountain', 'my_mountains', 'edit_mountain', 'update_mountain', 'mountain_news'].includes(fn)) {
+        if (d.noShared || d.noVersions) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
+        const no = (code, message) => ({ data: null, error: { code, message } }), base = (m) => ({ id: m.id, name: m.name, descr: m.descr || null, vertical: m.vertical, allow_copy: m.allow_copy, hidden: !!m.hidden, created_at: m.created_at, renamed_at: m.renamed_at || null, updated_at: m.updated_at || null, cur: smCur(m).id, n: smCur(m).n });
+        if (fn === 'open_mountain') { const m = smAt(args.pid); if (!m) return { data: null, error: null }; const { players, ...t } = smTot(m);
+          return { data: { ...base(m), ...t, owner: m.owner, creator: smMaker(m), doc: smCur(m).doc, versions: [{ id: m.id, n: 1, note: null, created_at: m.created_at }, ...(m.vers || []).map(({ doc, vertical, ...v }) => v)].sort((a, b) => b.n - a.n) }, error: null }; }
+        if (fn === 'mountain_news') return { data: [...new Set(args.pids || [])].map((id) => { const m = smAt(id); return m && { id, root: m.id, name: m.name, n: ((m.vers || []).find((v) => v.id === id) || { n: 1 }).n, cur_n: smCur(m).n }; }).filter(Boolean), error: null };
+        if (!me || (d.users[me] || {}).anon) return no('42501', 'permission denied for function ' + fn);
+        if (fn === 'my_mountains') return { data: (d.shared || []).filter((m) => m.owner === me).map((m) => ({ ...base(m), ...smTot(m), cur_name: smCur(m).doc.name, size: m.doc.size || 0, versions: 1 + (m.vers || []).length })).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))), error: null };
+        const m = (d.shared || []).find((x) => x.id === (args.proot || args.pid) && x.owner === me), bad = (t) => /\bshit\b/i.test(t || ''), soon = (t, days) => t && Date.parse(t) > Date.now() - days * 864e5;
+        if (!m) return no('42501', 'not_yours');
+        if (fn === 'edit_mountain') {
+          const n = String(args.pname || '').replace(/[<>&"']/g, '').replace(/\s+/g, ' ').trim(), w = String(args.pdescr || '').replace(/\s+/g, ' ').trim(), set = {};
+          if (n && n !== m.name) { if (n.length > 28) return no('22023', 'bad_name'); if (soon(m.renamed_at, 7)) return no('P0001', 'rename_wait'); if (bad(n)) return no('22023', 'name_not_allowed'); set.name = n; set.renamed_at = new Date().toISOString(); }
+          if (args.pdescr != null) { if (w.length > 200) return no('22023', 'bad_descr'); if (bad(w)) return no('22023', 'descr_not_allowed'); set.descr = w || null; }
+          if (args.phidden != null) set.hidden = args.phidden; if (args.pallow != null) set.allow_copy = args.pallow;
+          Object.assign(m, set); put(d); return { data: { id: m.id, name: m.name, descr: m.descr || null, renamed_at: m.renamed_at || null, hidden: !!m.hidden, allow_copy: m.allow_copy }, error: null };
+        }
+        if ((args.pdoc.size || 0) !== (m.doc.size || 0)) return no('22023', 'other_size');
+        if (bad(args.pdoc.name) || bad(args.pnote)) return no('22023', 'note_not_allowed');
+        if (args.pid === smCur(m).id) return no('22023', 'no_change');
+        if (soon(m.updated_at, 1)) return no('P0001', 'update_wait');
+        const has = smAt(args.pid); if (has && has !== m) return no('22023', 'shared_already');
+        if (!has) (m.vers || (m.vers = [])).push({ id: args.pid, n: m.vers.length + 2, note: args.pnote || null, created_at: new Date().toISOString(), doc: args.pdoc, vertical: args.pvertical });
+        Object.assign(m, { cur: args.pid === m.id ? null : args.pid, updated_at: new Date().toISOString(), vertical: args.pvertical, creator: ((d.profiles || {})[me] || {}).name || m.creator });
+        put(d); return { data: { id: m.id, cur: args.pid, n: smCur(m).n }, error: null };
+      }
       if (fn === 'shared_mountain_list') { // as supabase/shared-mountains.sql: totals, sorts and search
         if (d.noShared) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
         const q = String(args.psearch || '').toLowerCase();
-        const rows = (d.shared || []).filter((m) => !q || m.name.toLowerCase().includes(q) || m.creator.toLowerCase().includes(q)).map((m) => {
+        const rows = (d.shared || []).filter((m) => !m.hidden && (!q || m.name.toLowerCase().includes(q) || smMaker(m).toLowerCase().includes(q))).map((m) => {
           const rs = (d.sRatings || []).filter((r) => r.mountain_id === m.id), tot = rs.reduce((a, r) => a + r.stars, 0);
-          return { id: m.id, owner: m.owner, creator: m.creator, name: m.name, vertical: m.vertical, allow_copy: m.allow_copy, created_at: m.created_at,
+          return { id: m.id, owner: m.owner, creator: smMaker(m), name: m.name, vertical: m.vertical, allow_copy: m.allow_copy, created_at: m.created_at,
             likes: (d.sLikes || []).filter((l) => l.mountain_id === m.id).length, rating: rs.length ? Math.round(tot / rs.length * 10) / 10 : null, ratings: rs.length,
-            resorts: d.rows.filter((r) => r.summary && r.summary.mt === m.id).length, _r: (tot + 6) / (rs.length + 2) };
+            resorts: smOn(m).length, _r: (tot + 6) / (rs.length + 2) };
         });
         const k = args.psort;
         rows.sort((a, b) => (k === 'likes' ? b.likes - a.likes : k === 'resorts' ? b.resorts - a.resorts : k === 'rating' ? b._r - a._r : 0) || String(b.created_at).localeCompare(String(a.created_at)));
@@ -930,11 +964,11 @@ function query(table) {
       }
       if (fn === 'shared_mountain_picks') { // as supabase/shared-mountain-picks.sql (d.noPicks: before it's run)
         if (d.noShared || d.noPicks) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.' + fn } };
-        const rows = (d.shared || []).map((m) => {
-          const on = d.rows.filter((r) => r.summary && r.summary.mt === m.id), rs = (d.sRatings || []).filter((r) => r.mountain_id === m.id);
+        const rows = (d.shared || []).filter((m) => !m.hidden).map((m) => {
+          const on = smOn(m), rs = (d.sRatings || []).filter((r) => r.mountain_id === m.id);
           return { id: m.id, owner: m.owner, creator: m.creator, name: m.name, vertical: m.vertical, created_at: m.created_at,
             players: new Set(on.filter((r) => r.owner !== m.owner).map((r) => r.owner)).size, resorts: on.length, likes: (d.sLikes || []).filter((l) => l.mountain_id === m.id).length,
-            rating: rs.length ? Math.round(rs.reduce((a, r) => a + r.stars, 0) / rs.length * 10) / 10 : null, ratings: rs.length, scenario: !!(m.doc && m.doc.scn),
+            rating: rs.length ? Math.round(rs.reduce((a, r) => a + r.stars, 0) / rs.length * 10) / 10 : null, ratings: rs.length, scenario: !!(smCur(m).doc && smCur(m).doc.scn),
             _rep: (d.sReports || []).filter((r) => r.mountain_id === m.id).length };
         }).filter((r) => r.players >= Math.max(1, args.pmin ?? 10) && r._rep < 3);
         rows.sort((a, b) => b.players - a.players || String(b.created_at).localeCompare(String(a.created_at)));
