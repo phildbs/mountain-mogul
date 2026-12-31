@@ -5647,7 +5647,7 @@ const SAVE_V = 3;
 // The whole resort as plain data. Cloud copies leave out the day in progress.
 function saveData(withSim) {
   return {
-      v: SAVE_V, gv: VERSION, mt: MOUNTAIN.id, map: MOUNTAIN.hand ? MOUNTAIN.doc : undefined, photo: !practice && !visiting && validResortPhoto(activeSlot()?.photo) ? activeSlot().photo : undefined, savedAt: Date.now(), n: trees.n, cash: state.cash, cleared: state.cleared, trees: encodeCleared(), world: serializeWorld(),
+      v: SAVE_V, gv: VERSION, mt: MOUNTAIN.id, map: MOUNTAIN.hand ? MOUNTAIN.doc : undefined, photo: !practice && !visiting && validResortPhoto(activeSlot()?.photo) ? activeSlot().photo : undefined, savedAt: Date.now(), n: trees.n, cash: state.cash, cleared: state.cleared, trees: encodeCleared(), world: packWorld(serializeWorld()),
       clock: { day: state.day, phase: state.phase, time: state.time, speed: state.speed, ticket: state.ticket, lotSections: state.lotSections, lotLayout: state.lotLayout, parks: state.parks, proads: state.proads, mainRoad: state.mainRoad, reputation: state.reputation, repLog: state.repLog, lastReport: state.lastReport, dayUse: state.dayUse, prices: state.prices,
         season: state.season, referralPromptSeason: state.referralPromptSeason, referralCredit: state.referralCredit, wx: state.wx, treeSnow: state.treeSnow, seasonStats: state.seasonStats, nightCost: state.nightCost, summer: state.summer, sum: state.sum, sumLen: state.sumLen, baseSm: state.baseSm, snw: state.snw || undefined, cmp: state.cmp || undefined,
         records: state.records, resortName: state.resortName, creator: state.creator, isPublic: state.isPublic, look: state.look !== 'day' ? state.look : undefined, tut: state.tut, debt: state.debt, intAcc: state.intAcc, ohAcc: state.ohAcc, leaseAcc: state.leaseAcc, grads: state.grads || undefined, schoolLook: state.schoolLook || undefined, smAcc: state.smAcc, smNights: state.smNights, rebated: state.rebated, nightRebated: state.nightRebated,
@@ -5717,6 +5717,7 @@ const withoutParts = (w, odd) => ({ ...w, buildings: (w.buildings || []).filter(
   lifts: (w.lifts || []).filter((L) => !(L && odd.has(String(L.type)))), plans: (w.plans || []).filter((p) => !(p && p.kind === 'lift' && odd.has(String(p.type)))) });
 const NEWER_TRY = 'mm.newerTry';
 function applySave(sv) {
+  if (sv && sv.world) sv = { ...sv, world: unpackWorld(sv.world) };
   const odd = sv && sv.world ? unknownParts(sv.world) : null;
   if (odd && odd.size) {
     noteError('A save has parts this version can’t build', '', { parts: [...odd].slice(0, 6), gv: typeof sv.gv === 'string' ? sv.gv : null, visiting: !!visiting });
@@ -13910,6 +13911,93 @@ function bldFrom(b) {
   const T = BTYPES[b.type] || {};
   return { ...b, tier: b.tier || 0, rot: b.rot || 0, name: b.name == null ? T.name : b.name, padY: b.padY == null ? null : b.padY,
     yday: typeof b.yday === 'number' ? { visits: 0, services: {}, revenue: 0, profit: b.yday } : b.yday };
+}
+// Planted trees and big painted areas, written short (5.11.1). One resort had 5,678 planted trees at about 110 characters
+// each, over half of a save that was 5% off the online limit (Granite Pass, Dec 31); a tree is now about 10.
+// A run of plain decor of one kind becomes one 'packed' entry in the buildings list, in its place, so the order stays the
+// same; areas and ponds with many cells move into another, each with its place (`at`). `packed` isn't a building, so a
+// page from before 5.11.1 finds a part it can't build, reloads into the new version, and never saves over the resort.
+// unpackWorld gives back exactly what serializeWorld wrote; older saves have nothing packed and pass straight through.
+const PACK_RUN = 12, PACK_CELLS = 200, PACK_KEYS = new Set(['id', 'type', 'tier', 'x', 'z', 'rot', 'name', 'spent', 'yday']);
+const b36 = (n) => n.toString(36), un36 = (t) => parseInt(t, 36);
+// The number in "Tree 12" (0 for plain "Tree"), or -1 when this one has to be written in full.
+function packNo(b) {
+  const T = BTYPES[b.type];
+  if (!T || !T.decor || b.tier !== 0 || !Number.isInteger(b.id) || !Number.isFinite(b.x) || !Number.isFinite(b.z) || r3(b.x) !== b.x || r3(b.z) !== b.z || !Number.isFinite(b.rot) || Object.is(b.rot, -0) || Object.is(b.x, -0) || Object.is(b.z, -0)) return -1;
+  if (b.yday != null && typeof b.yday !== 'number') return -1;
+  for (const k in b) if (b[k] !== undefined && !PACK_KEYS.has(k)) return -1;
+  if (b.name === undefined) return 0;
+  const n = typeof b.name === 'string' && b.name.startsWith(T.name + ' ') ? +b.name.slice(T.name.length + 1) : NaN;
+  return Number.isSafeInteger(n) && n > 0 && b.name === `${T.name} ${n}` ? n : -1;
+}
+// Each piece: steps from the one before in x and z (thousandths), then id, name number and turn if they aren't the usual.
+function packRun(run, nos) {
+  let x = 0, z = 0, id = 0, no = 0;
+  const d = run.map((b, i) => {
+    const X = Math.round(b.x * 1000), Z = Math.round(b.z * 1000);
+    const f = [b36(X - x), b36(Z - z), b.id - id === 1 ? '' : b36(b.id - id), nos[i] - no === 1 ? '' : b36(nos[i] - no), b.rot ? String(b.rot) : ''];
+    x = X; z = Z; id = b.id; no = nos[i];
+    while (f[f.length - 1] === '') f.pop();
+    return f.join(',');
+  }).join(';');
+  return { type: 'packed', f: 1, of: run[0].type, spent: run[0].spent, yday: run[0].yday, d };
+}
+function unpackRun(p) {
+  let x = 0, z = 0, id = 0, no = 0;
+  const name = BTYPES[p.of].name;
+  return p.d.split(';').map((t) => {
+    const f = t.split(',');
+    x += un36(f[0]); z += un36(f[1]); id += f[2] ? un36(f[2]) : 1; no += f[3] ? un36(f[3]) : 1;
+    return { id, type: p.of, tier: 0, x: x / 1000, z: z / 1000, rot: f[4] ? +f[4] : 0, name: no ? `${name} ${no}` : undefined, spent: p.spent, yday: p.yday };
+  });
+}
+// Cells in the order they were painted: the step from one to the next, and how many times it repeats.
+function packCells(cells) {
+  const out = [];
+  let at = 0, step = null, n = 0;
+  const put = () => { if (n) out.push(n > 1 ? `${b36(step)}*${b36(n)}` : b36(step)); };
+  for (const k of cells) { if (k - at === step) n++; else { put(); step = k - at; n = 1; } at = k; }
+  put();
+  return out.join(',');
+}
+function unpackCells(d) {
+  const out = [];
+  let at = 0;
+  for (const t of d.split(',')) { const [s, n] = t.split('*'), step = un36(s); for (let i = n ? un36(n) : 1; i > 0; i--) out.push(at += step); }
+  return out;
+}
+function packWorld(w) {
+  const blds = [];
+  let run = [], nos = [];
+  const flush = () => { if (run.length >= PACK_RUN) blds.push(packRun(run, nos)); else blds.push(...run); run = []; nos = []; };
+  for (const b of w.buildings) {
+    const no = packNo(b);
+    if (run.length && (no < 0 || b.type !== run[0].type || b.spent !== run[0].spent || b.yday !== run[0].yday)) flush();
+    if (no < 0) blds.push(b); else { run.push(b); nos.push(no); }
+  }
+  flush();
+  const out = { ...w, buildings: blds };
+  for (const k of ['areas', 'ponds']) {
+    const big = (a) => a.cells.length >= PACK_CELLS && a.cells.every(Number.isSafeInteger);
+    if (!w[k] || !w[k].some(big)) continue;
+    blds.push({ type: 'packed', f: 1, in: k, list: w[k].flatMap((a, at) => (big(a) ? [{ ...a, cells: packCells(a.cells), at }] : [])) });
+    out[k] = w[k].filter((a) => !big(a));
+  }
+  return out;
+}
+function unpackWorld(w) {
+  if (!Array.isArray(w.buildings) || !w.buildings.some((b) => b && b.type === 'packed')) return w;
+  const out = { ...w, buildings: [] };
+  for (const b of w.buildings) {
+    if (!b || b.type !== 'packed') out.buildings.push(b);
+    else if (b.f === 1 && BTYPES[b.of]) for (const x of unpackRun(b)) out.buildings.push(x);
+    else if (b.f === 1 && (b.in === 'areas' || b.in === 'ponds')) {
+      const list = (out[b.in] || []).slice();
+      for (const { at, ...a } of b.list) list.splice(at, 0, { ...a, cells: unpackCells(a.cells) }); // in order, so each lands in its own place
+      out[b.in] = list;
+    } else out.buildings.push(b); // packed by a newer version: unknownParts sees it
+  }
+  return out;
 }
 function serializeWorld() {
   return {
@@ -44055,6 +44143,9 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.11.1', date: 'Dec 31, 2026', title: 'Smaller saves for big resorts', small: true, items: [
+    'Resorts with lots of planted trees, or big learning and lift areas, now take up much less room when they save, so they can keep growing and still save online.',
+  ] },
   { v: '5.11.0', date: 'Dec 31, 2026', title: 'My creations',
     sum: 'Rename, describe, hide and update the mountains you’ve shared, without losing their likes or their link. Find My creations on the title screen, or under Custom mountains.', items: [
     'My creations is a new page for the mountains you’ve made in the mountain editor. See how many resorts and players each one has, with its likes and stars.',
