@@ -25,6 +25,14 @@ export default async function ({ browser, url }) {
   const text = (s) => page.innerText(s), db = () => page.evaluate(() => JSON.parse(localStorage.getItem('FAKE_DB')));
   // Overview
   await open({}); await page.waitForSelector('#week .tile'); await page.waitForSelector('#todo [data-go="feedback:forum"]');
+  // Where players come from, the last 24 hours too: no Came back column there, and the choice is kept
+  const gr = (rows) => rows.map(([host, players]) => ({ src: '', host, players, lift: Math.round(players * 0.6), opened: Math.round(players * 0.5), season2: 2, returned: 1, old_enough: 0 }));
+  await open({ srcStats: { 1: gr([['google.com', 32], ['', 16], ['bing.com', 8]]), 30: gr([['google.com', 700], ['', 300]]) } }); await page.waitForSelector('#sources tbody b');
+  assert(/700/.test(await text('#sources')) && /Came back/i.test(await text('#sources thead')), '30 days to start with');
+  await page.click('#sources [data-sdays="1"]'); await page.waitForFunction(() => /32/.test(document.querySelector('#sources tbody').innerText));
+  eq(await page.evaluate(() => [document.querySelector('#sources [aria-pressed=true]').textContent, document.querySelectorAll('#sources thead th').length, /Came back/.test(document.querySelector('#sources thead').textContent), localStorage.getItem('mm.stats.sourceDays')]), ['24 hours', 5, false, '1'], 'the last 24 hours');
+  if (process.env.SHOTS) { await page.setViewportSize({ width: 390, height: 844 }); await page.locator('#sources').screenshot({ path: 'out/stats-sources-phone.png' }); await page.setViewportSize({ width: 1200, height: 900 }); }
+  await open({}); await page.waitForSelector('#week .tile'); await page.waitForSelector('#todo [data-go="feedback:forum"]');
   const wk = await text('#week');
   assert(/New players\s+505\s+782 the week before -35%/i.test(wk) && /Came back next day\s+19%\s+95 of 505 new players · 14% before \+5/i.test(wk), `this week against last (${wk})`);
   eq(await page.evaluate(() => [...document.querySelectorAll('#week .delta')].map((x) => x.className)), ['delta down', 'delta down', 'delta up', 'delta up'], 'fewer errors counts as good');
@@ -60,9 +68,9 @@ export default async function ({ browser, url }) {
   eq(await page.locator('#resorts tbody tr').count(), 15, 'the first 15'); await page.click('[data-resmore="1"]'); await page.waitForFunction(() => document.querySelectorAll('#resorts tbody tr').length === 40);
   await page.click('.sortb[data-k="trails"]'); await page.waitForFunction(() => /Resort 39/.test(document.querySelector('#resorts tbody tr').textContent));
   await page.fill('#resFind', 'marlow'); await page.waitForFunction(() => document.querySelectorAll('#resorts tbody tr').length === 1); assert(/Resort 7/.test(await text('#resorts')), 'found by player name');
+  // The Events tab went (Phil, Dec 31: "I don't think the events tab is needed anymore"): its old address opens Overview
+  await open({}, '#events'); eq(await page.evaluate(() => [location.hash, !!document.querySelector('[data-tab=events]')]), ['#overview', false], 'no Events tab');
   // The week's saves: in parts, one of them failing once
-  await open({}, '#events'); await page.waitForSelector('#evSaves .tile'); const ev = await text('#evSaves');
-  assert(/50%\s+20 of 40 resorts/.test(ev) && /Torchlight parade\s+Local\s+10/.test(ev), `the parts add up (${ev})`);
   await open({ statsTabs: { ...seedTabs(live).statsTabs, failPart: 3 } }, '#resorts'); await page.waitForSelector('#builds:not([hidden])'); eq((await db()).statsTabs.partCalls, undefined, 'saves aren’t read until What players build is opened');
   await page.click('#buildsFold > summary'); await page.waitForSelector('#buildsIn .bars', { timeout: 15000 }); const b = await text('#buildsIn');
   eq((await db()).statsTabs.partCalls, 9, 'a part that failed was asked for again');
@@ -70,11 +78,11 @@ export default async function ({ browser, url }) {
   // Before the SQL is run
   await open({ statsTabs: null }, '#feedback'); await page.waitForSelector('#forumBox .card'); assert(/stats-tabs\.sql/.test(await text('#forumBox')), 'the forum part says what to run');
   await page.click('[data-tab="resorts"]'); await page.waitForSelector('#resorts *'); eq(await page.evaluate(() => [document.getElementById('resFindBox').hidden, document.getElementById('builds').hidden, document.getElementById('week').hidden]), [true, true, true], 'no search, builds or week yet');
-  await page.click('[data-tab="events"]'); await page.waitForSelector('#evSaves .tile'); await page.click('[data-tab="health"]'); await page.waitForTimeout(200); eq(await page.evaluate(() => document.getElementById('speed').hidden), true, 'nor speed');
+  await page.click('[data-tab="health"]'); await page.waitForTimeout(200); eq(await page.evaluate(() => document.getElementById('speed').hidden), true, 'nor speed');
   // On a phone nothing sticks out sideways
   await page.setViewportSize({ width: 390, height: 844 }); await open({}, '#resorts'); await page.waitForSelector('#resSort'); await page.selectOption('#resSort', 'trails'); await page.waitForFunction(() => /Resort 19/.test(document.querySelector('#resorts tbody tr').textContent));
   assert(await page.evaluate(() => { const t = document.getElementById('resorts'); return t.scrollWidth <= t.clientWidth + 1; }), 'resorts need no sideways scrolling');
-  for (const t of ['overview', 'feedback', 'resorts', 'events', 'health', 'custom', 'seasons']) { await page.click(`[data-tab="${t}"]`); await page.waitForTimeout(150); assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${t} fits a phone`); }
+  for (const t of ['overview', 'feedback', 'resorts', 'health', 'custom', 'seasons']) { await page.click(`[data-tab="${t}"]`); await page.waitForTimeout(150); assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${t} fits a phone`); }
   eq(errors, [], 'no page errors'); await page.close();
   return 'overview, errors, forum, resorts, saves in parts and builds, with and without the new database part';
 }

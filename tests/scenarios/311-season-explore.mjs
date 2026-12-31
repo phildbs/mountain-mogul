@@ -36,7 +36,7 @@ export default async function({browser,url}) {
   const pl=await g.ev(`[...$('cmBoard').querySelectorAll('.cmp-sec .cmp-stand li')].map((li)=>[li.querySelector('.rk').textContent,li.querySelector('.nm').firstChild.textContent.trim(),li.querySelector('b').textContent])`);
   eq(pl.map((r)=>r[0]+' '+r[1]),['1 Rival Peak','2 '+await g.ev(`state.resortName`)],'ordered by points so far');
   assert(pl[0][2]==='5,000 pointsso far','the points so far, marked so: '+pl[0][2]);
-  assert(/#2 so far of 2/.test(await g.ev(`seasonCard()`)),'the title card shows your place so far');
+  assert(/#2 so far of 2/.test(await g.ev(`seasonCard().replace(/<[^>]+>/g, '')`)),'the title card shows your place so far');
   // a finished winter counts once (outside audit, Dec 15): between the winter report and summer, a summary saved by 4.61.0
   // carried it in the finished winters and as the winter in progress; the reader drops the live part, and the game stops sending it
   eq(await g.ev(`[soFar({score:123,live:123,y:1,years:[123]}),soFar({score:123,live:40,y:2,years:[123]}),soFar({score:0,live:40,y:1,years:[]}),soFar({score:5,live:9})]`),[123,163,40,14],'a winter already finished counts once; one in progress counts');

@@ -50,7 +50,7 @@ export default async function ({ browser, url }) {
   await b.ev(`document.querySelector('#crBody [data-sandbox]').checked = true`); await b.click('#smPlay'); await b.reloaded();
   eq(await b.ev(`[MOUNTAIN.id, state.sandbox, !!activeSlot().sandbox, state.goals]`), [id, true, true, null], 'a sandbox resort on the shared mountain: unlimited money, no goals');
   eq(b.errors, [], 'no errors in a sandbox'); await b.page.close();
-  // shaping it further doesn't touch what's shared: Share offers it as an update (scenario 388) or a new mountain
+  // shaping it further doesn't touch what's shared: Share offers it as an update (scenario 390) or a new mountain
   await a.ev(`(() => { const p = { x: 0, z: -40 }; ED.tool = 'raise'; edStrokeStart(p); for (let i = 0; i < 5; i++) edBrush(p, 0.05); edStrokeEnd(); })()`);
   await a.ev(`document.getElementById('crisis').hidden = true`); await a.click('#edShare'); await a.wait(300);
   assert((await dlg(a)).includes('Update My Juniper Ridge') && await a.ev(`document.querySelector('#crisis [name=shHow]:checked').value === 'update' && !!document.getElementById('edShareGo')`), 'changed, it can be shared as an update to the first');

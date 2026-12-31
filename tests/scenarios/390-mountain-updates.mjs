@@ -50,6 +50,10 @@ export default async function ({ browser, url }) {
   eq(await b.ev(`[MOUNTAIN.id, MOUNTAIN.name, document.querySelector('.sc-newer').textContent]`), [one, 'Hawk Peak', 'A newer version of Hawk Peak is out ›'], 'still on its version, by the mountain’s new name, with the note');
   await b.ev(`document.querySelector('.sc-newer').click()`); await b.page.waitForSelector('#smPlay'); assert((await dlg(b)).includes('Your resort stays on the version it started on'), 'which says the resort is safe');
   eq(b.errors, [], 'no errors for Sam'); await b.page.close();
+  // the owner's stats: one mountain, its version, and resorts on both versions this week
+  const st = await openGame(browser, url); await st.page.evaluate(([d, one, two]) => { const D = JSON.parse(d); D.mtStats = true; D.rows = [one, two].map((mt, i) => ({ id: 's' + i, owner: 'o' + i, updated_at: new Date().toISOString(), created_at: new Date().toISOString(), summary: { mt, lifts: 1 } })); localStorage.setItem('FAKE_DB', JSON.stringify(D)); localStorage.setItem('FAKE_SESSION', JSON.stringify({ user: { id: 'owner', is_anonymous: false, email: 'phildbs@gmail.com' } })); }, [db, one, two]);
+  await st.page.goto(url + 'stats.html?owner#custom'); await st.page.waitForSelector('#mtCards li', { timeout: 10000 });
+  const row = (await st.page.innerText('#mtCards')).replace(/\s+/g, ' '); assert(/Hawk Peak.*version 2.*2 resorts 2 this week/.test(row), `stats count both versions (${row})`); eq(st.errors, [], 'no errors on stats'); await st.page.close();
   // Edit the land from My creations: the draft here, unless the mountain was updated from another device since
   await a.ev(`document.getElementById('crisis').hidden = true`); await a.page.goto(url); await a.reloaded(); await a.click('#mineCard'); await a.page.waitForSelector('#mcList [data-mc=edit]');
   assert((await dlg(a)).includes('Your working copy of Hawk Peak'), 'the draft is listed as its working copy');

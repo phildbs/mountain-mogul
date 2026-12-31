@@ -5,7 +5,7 @@
 -- Later versions go in shared_mountain_versions, each under its own fingerprint, and `cur` names the one that's played now.
 -- The page's name, height and picture are the current ones (a doc's own name is part of its fingerprint, so it can't change).
 -- Run after shared-mountains.sql, shared-mountains-admin.sql, shared-mountain-photos.sql, shared-mountain-picks.sql,
--- comments.sql and mountain-names-admin.sql. Additive only: new columns, a new table, new functions; the functions it
+-- comments.sql, mountain-names-admin.sql and mountain-stats.sql. Additive only: new columns, a new table, new functions; the functions it
 -- replaces take and return all they did. Safe to run more than once.
 
 -- 1. The page: a few words from its maker, whether it's off the lists, and when it was renamed and updated.
@@ -327,3 +327,26 @@ begin
       left join shared_mountains s on s.id = c.mt) t), '[]'::jsonb));
 end;
 $$;
+
+-- 11. The stats page's Mountains tab (mountain-stats.sql), as it was, with resorts on any version counted for their mountain.
+create or replace function public.admin_mountains()
+returns jsonb language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  perform analytics_private.owner_only();
+  return (with r as (
+      select coalesce(m.summary ->> 'mt', '') mt, m.updated_at, m.created_at,
+        case when jsonb_typeof(m.summary -> 'lifts') = 'number' then (m.summary ->> 'lifts')::numeric > 0 else false end built,
+        case when jsonb_typeof(m.summary -> 'season') = 'number' then (m.summary ->> 'season')::numeric >= 2 else false end as second
+      from public.mountains m where m.summary ->> 'sandbox' is distinct from 'true'),
+    g as (select case when r.mt like 'c:%' then 'c:' else r.mt end mt, count(*) n, count(*) filter (where r.built) built, count(*) filter (where r.built and r.second) as second,
+        count(*) filter (where r.updated_at > now() - interval '7 days') week, count(*) filter (where r.created_at > now() - interval '7 days') new,
+        count(*) filter (where r.created_at > now() - interval '14 days' and r.created_at <= now() - interval '7 days') prev from r group by 1),
+    s as (select x.id mt, count(*) filter (where r.built) built, count(*) filter (where r.updated_at > now() - interval '7 days') week
+      from r left join public.shared_mountain_versions v on v.id = r.mt join public.shared_mountains x on x.id = coalesce(v.mountain_id, r.mt) group by 1)
+  select jsonb_build_object('list', (select coalesce(jsonb_agg(to_jsonb(g) order by g.week desc, g.n desc), '[]') from g),
+    'shared', (select coalesce(jsonb_object_agg(s.mt, jsonb_build_object('built', s.built, 'week', s.week)), '{}') from s)));
+end;
+$$;
+revoke all on function public.admin_mountains() from public, anon;
+grant execute on function public.admin_mountains() to authenticated;

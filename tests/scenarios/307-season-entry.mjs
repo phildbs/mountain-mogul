@@ -88,7 +88,7 @@ export default async function({browser,url}) {
   // the lock: saves after it are refused, in plain words
   await g.ev(`(() => {const d=JSON.parse(localStorage.getItem('FAKE_DB'));d.seasons={'first-tracks':{opens:new Date(Date.now()-864e6).toISOString(),locks:new Date(Date.now()-1000).toISOString(),closes:new Date(Date.now()+864e5).toISOString()}};localStorage.setItem('FAKE_DB',JSON.stringify(d));})()`);
   await g.page.reload();await g.reloaded();
-  eq(await g.ev(`/Closed/.test($('seasonCard').textContent)`),true,'the card says the season has closed');
+  eq(await g.ev(`/Vote by/.test($('seasonCard').textContent) && !/Continue/.test($('seasonCard').textContent)`),true,'the card says it’s on to voting');
   await g.ev(`useSlot('${sid}')`);await g.reloaded();
   await g.ev(`(async () => {state.cash+=1;state.day++;saveNow();CLOUD.lastUp=0;await cloudSave(true);})()`);
   assert(/season has closed/.test(await g.ev(`CLOUD.error`)),'a save after the lock is refused');

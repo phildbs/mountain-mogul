@@ -49,6 +49,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   the land, share an update and pick a picture, all kept in that tab; the server is never asked.
   For player page and Your profile changes, `?profileDemo=1` opens Your profile as MossQuake (public data only, with a sample season
   badge until the real ones are out): pick a look, Save (this tab only) and See my page; it never saves.
+  For forum changes, `?forumDemo=1` shows the real forum as a guest reads it, with three made-up "for you" items on the Forum card; votes,
+  posts and reports go nowhere, and it never saves. For the title's two vote cards, `?mapVoteDemo=1` shows both, with a made-up entry.
 - **Only merge to `main` when Phil says "Publish".** Then `git merge --ff-only <branch>` and push. Approval
   for one change doesn't cover the next.
 - **Most players are on desktop; Phil tests on his phone.** Design for a mouse and keyboard first, and make sure it also
