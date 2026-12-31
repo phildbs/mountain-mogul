@@ -10661,6 +10661,7 @@ function computeNetwork() {
   // Lifts loading side by side up the mountain: a skier at one line can glide or walk over to the other when it's shorter
   // (shorterLift), so reaching one reaches both (Jump Mountain).
   for (const L of world.lifts) L.beside = L.fromBase || isVillage(L) ? [] : world.lifts.filter((M) => M !== L && !M.fromBase && !isVillage(M) && liftTransferMode({ type: L.type, b: L.a }, M));
+  for (const L of world.lifts) L.near = nearLoads(L);
   for (const M of loads) M.transferFrom = tops.filter((L) => L.transfers.includes(M));
   // Between two spots on base ground with nothing to ski from its top: transport, not a ski lift (canRide).
   for (const L of world.lifts) L.link = (L.join && !L.departing.length && !L.transfers.length && !(L.midLo && L.midLo.departing.length)) || undefined;
@@ -17532,6 +17533,15 @@ function villageWait(L) { // the longer of its two lines, in minutes
   return Math.max(L.xq.a.length, L.xq.b.length) / perMin;
 }
 // Other open lifts loading a short glide or walk from this one's line: at the base, the same base area.
+// The same lifts for route looks, worked out once a network: how to get there and what the trip costs. Not carpets: a big
+// beginner zone has dozens side by side, and which one a first-timer takes hardly matters.
+function nearLoads(L) {
+  const out = L.type === 'carpet' ? [] : L.beside.filter((M) => M.type !== 'carpet').map((M) => {
+    const mode = liftTransferMode({ type: L.type, b: L.a }, M);
+    return { M, mode, cost: 0.5 + distXZ(L.a, M.a) * (mode === 'walk' ? 0.08 : 0.03) };
+  });
+  return out.length ? out : null;
+}
 function liftsBeside(L, g) {
   const out = [];
   for (const M of world.lifts) {
@@ -17655,7 +17665,30 @@ function vEnd(T, g, depth, memo) {
     if (to.obj.outBase) v = Math.max(v, vBase(g, depth + 1, memo, to.obj.b));
     return v;
   }
-  return to.obj.fromBase ? vBase(g, depth + 1, memo, T.samples[T.samples.length - 1]) : vLift(to.obj, g, depth + 1, memo);
+  return to.obj.fromBase ? vBase(g, depth + 1, memo, T.samples[T.samples.length - 1]) : vLoad(to.obj, g, depth + 1, memo);
+}
+/* Lifts loading side by side up the mountain. A trail ends at the nearest one, and skiers used to weigh and ride only that
+   lift: the ones beside it got nobody unless its line passed five minutes (Cedar Crest, Dec 31: two lifts next to Hidden
+   Valley Express carried 0 of 9,800 guests). Now a run is worth the best of them, and skiers pick at the bottom. */
+function vLoad(L, g, depth, memo) {
+  let v = vLift(L, g, depth, memo);
+  if (L.near) for (const o of L.near) if (canRide(o.M, g)) v = Math.max(v, vLift(o.M, g, depth, memo) - o.cost);
+  return v;
+}
+const OWN_LIFT = 3.5; // how much better a lift beside theirs has to look: more than two moods apart (noisy), so a near tie keeps the one their trail ends at
+function pickBeside(g, L) {
+  if (g.leaving || !L.near) return null;
+  const memo = new Map();
+  let best = null, bv = noisy(vLift(L, g, 0, memo)) + OWN_LIFT;
+  for (const o of L.near) if (canRide(o.M, g)) { const v = noisy(vLift(o.M, g, 0, memo) - o.cost); if (v > bv) { bv = v; best = o; } }
+  return best;
+}
+// Into the line at a trail's end: its own lift, or one beside it they'd sooner ride.
+function queueHere(g, L) {
+  const o = pickBeside(g, L);
+  if (!o) return goQueue(g, L, 'glide');
+  g.onSkis = o.mode !== 'walk';
+  goQueue(g, o.M, o.mode);
 }
 // From depth 4 on a look goes no further (vLiftNow, vRest, vEnd and vHub all stop there), so a lift or the base is worth
 // the same at depth 5 as at 4: one note serves both. Every base lift was scored twice per look over (2.8 million times
@@ -18872,7 +18905,7 @@ function endOfTrail(g) {
   if (canRide(L, g)) {
     const o = shorterLift(g, L, liftWait(L));
     if (o) { thought(g, `The line for ${L.name} is long. ${o.M.name} is right next to it.`); return hopLine(g, o); }
-    return goQueue(g, L, 'glide');
+    return queueHere(g, L);
   }
   // Shut by its hours: on to a lift loading beside it, or it runs for them all the same.
   if (hrsShut(L) && canLoad(L) && !(L.learn && g.ab > 0) && !lessonsOnly(L)) {
@@ -28251,7 +28284,7 @@ function resumeGuest(g) {
   }
   if (r.k === 'liftq') {
     const L = liftById(r.lid);
-    if (L && canRide(L, g)) return goQueue(g, L, 'glide');
+    if (L && canRide(L, g)) return L.fromBase ? goQueue(g, L, 'glide') : queueHere(g, L);
     if (L && !L.fromBase && hrsShut(L) && canLoad(L)) { g.swp = true; return goQueue(g, L, 'glide'); } // it shut over lunch: it runs for them all the same
     if (L && !L.fromBase) return hikeOut(g);
   }
@@ -44716,6 +44749,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.12.1', date: 'Dec 31, 2026', title: 'Lifts side by side get riders', small: true, items: [
+    'Where a trail ends beside two or more lifts, guests now choose between them. Before, nearly everyone took the closest one, and the lifts next to it could sit empty all day.',
+    'Guests also think of all those lifts when they plan their day, so more of them head for the quieter side of a busy mountain, and the longest lines get shorter.',
+  ] },
   { v: '5.12.0', date: 'Dec 31, 2026', title: 'Three new lifts and station styles',
     sum: 'A 12-person gondola, a 3S gondola and a single chair, in the Lift tool’s new tabs. On any lift’s card, pick a Station style such as timber or retro.', items: [
     'Gondola 12: heated 12-person cabins from an indoor station. It moves about 3,400 guests an hour, more than any other lift. From $4.5M, or upgrade a gondola or chairlift to one.',

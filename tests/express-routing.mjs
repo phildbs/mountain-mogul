@@ -21,7 +21,7 @@ const ctx={world,state,netGen:0,terrainRev:0,nightLightsOn:()=>false,lastCallGon
  todayWx:()=>({hi:35}),trailFit:t=>t.fit,lotCount:()=>1,baseCount:()=>1,baseOf:()=>0,crossCost:()=>Infinity,crossSites:()=>({base:world.lifts.filter(L=>L.fromBase).map(L=>({L,z:0}))}),cars:[],stalls:[],
  baseLoading:()=>world.lifts.filter(L=>L.fromBase&&L.open&&!L.windHold).map(L=>({L,z:0})), // the base lifts loading this step (4.45.1)
 };
-const funcs=['trailBox','liftTransferMode','liftTrailMode','trailNear','dryEnd','connAt','flowSets','skiHomeSets','computeNetwork','vTrail','vRest','vEnd','vLift','vBase','vBaseNow','hubFrom','startHub','hubStations','cacheHubs','refreshHubEdges','hubFlood','hubDistance','hubChoices','vHub','midParts','exitsV','vkOf','vLiftNow','noteOf','departSplit','hubBest'];
+const funcs=['trailBox','liftTransferMode','liftTrailMode','trailNear','dryEnd','connAt','flowSets','skiHomeSets','computeNetwork','vTrail','vRest','vEnd','vLoad','nearLoads','vLift','vBase','vBaseNow','hubFrom','startHub','hubStations','cacheHubs','refreshHubEdges','hubFlood','hubDistance','hubChoices','vHub','midParts','exitsV','vkOf','vLiftNow','noteOf','departSplit','hubBest'];
 // Expressions shared with the game (the prior build has no ride-time helper).
 // Since 4.81 the walk cost is kept per pair (liftTransferCostNow works it out); older builds have the expression alone.
 const transfer=src.match(/^const liftTransferCost = .*;$/m)?.[0]||[/^const liftTransferCostNow = .*;$/m,/^let xferCosts = .*;$/m].map(re=>src.match(re)[0]).join('\n')+'\n'+fn('liftTransferCost');
@@ -62,5 +62,9 @@ const feed=trail(12,[{x:-2,z:2},{x:-20,z:12},{x:-35.2,z:19.6}],2);
 world.lifts.push(hidden,pinnacle);world.trails.push(feed);api.computeNetwork();
 assert.equal(feed.to.obj,pinnacle,'a trail ends at the nearest bottom station, not the first lift built');
 assert(pinnacle.reachable&&hidden.reachable&&pinnacle.beside.includes(hidden),'a lift loading beside a reached one is reachable too');
+// A run down to them is worth the better of the two, not only the one it ends at (Cedar Crest, Dec 31).
+{const h=trail(13,[{x:-44,z:-18},{x:-46,z:0},{x:-41,z:20}],2);world.trails.push(h);api.computeNetwork();
+ const v=()=>api.vEnd(feed,g,0,new Map()),both=v();hidden.open=false;const alone=v();hidden.open=true;world.trails.pop();
+ assert(both>alone+1,`a trail's end counts the lift beside its own (${both} with it, ${alone} without)`);}
 world.lifts.splice(-2);world.trails.pop();api.computeNetwork();
 console.log('PASS shared summit entrances, ride time, congestion, operating speed, base reconsideration, reachability and geometry limits');

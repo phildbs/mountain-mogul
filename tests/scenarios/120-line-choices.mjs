@@ -1,5 +1,5 @@
 // Benches, picnic tables and fire pits have no line: a guest finding every seat taken sits at a free one close by,
-// or carries on and rests later. Skiers facing a long mid-mountain lift line, or stuck far back in one, take a lift
+// or carries on and rests later. Skiers pick between lifts loading side by side at a trail's end. Skiers facing a long mid-mountain lift line, or stuck far back in one, take a lift
 // loading right beside it when its line is much shorter.
 import {openGame,eq,assert,SETUPS} from '../harness.mjs';
 export default async function({browser,url}) {
@@ -19,10 +19,12 @@ export default async function({browser,url}) {
     openDay();state.speed=0;let n=0;while(guests.filter((x)=>x.runs!==undefined).length<3&&n++<3000)simStep(1.5);
     const [,LA,LB]=world.lifts,T=world.trails.find((t)=>t.to&&t.to.kind==='lift'&&t.to.obj===LA);
     const beside=liftsBeside(LA).map((o)=>o.M.id);
-    const skier=()=>{const x=guests.find((q)=>q.st!=='incar'&&!q.leaving&&q.ab>=1)||guests[0];x.leaving=false;x.ab=Math.max(1,x.ab);x.runs=3;x.T=T;x.s=T.len;x.qh=0.6;return x;};
+    const skier=()=>{const x=guests.find((q)=>q.st!=='incar'&&!q.leaving&&q.ab>=1)||guests[0];x.leaving=false;x.sat=85;x.fat=0;x.ab=Math.max(1,x.ab);x.runs=3;x.T=T;x.s=T.len;x.qh=0.6;return x;};
     const fill=(L,k)=>{L.queue=[];for(let i=0;i<k;i++)L.queue.push({id:-1-i});L.incoming=0;LB.queue=[];LB.incoming=0;};
-    // A short line: they ride the lift their trail ends at.
-    fill(LA,2);let x=skier();endOfTrail(x);const shortPick=x.then&&x.then.lid;LA.incoming=0;LB.incoming=0;
+    // A short line: they ride the lift their trail ends at when both look as good to them, and the one beside it when that looks clearly better.
+    const pick=(more)=>{const real=vLift,got=new Set();vLift=(L)=>L===LB?more:0;fill(LA,2);let y=skier();for(let i=0;i<40;i++){const o=pickBeside(y,LA);got.add(o?o.M.id:LA.id);}
+      endOfTrail(y);got.add(y.then&&y.then.lid);LA.incoming=0;LB.incoming=0;vLift=real;return got.size===1?[...got][0]:'mixed';};
+    const shortPick=pick(0),betterPick=pick(9);let x;
     // A long one, with an empty lift beside it: they glide over.
     fill(LA,80);x=skier();endOfTrail(x);const longPick=x.then&&x.then.lid,wait=Math.round(liftWait(LA)),said=x.th[0];LA.incoming=0;LB.incoming=0;
     // Already far back in a long line: a look around moves them across.
@@ -31,10 +33,10 @@ export default async function({browser,url}) {
     // Near the front, they stay put.
     fill(LA,80);x=skier();LA.queue.splice(1,0,x);x.st='queue';x.L=LA;x.qv=-1;x.qLook=0;updateGuest(x,0.01);const frontStays=LA.queue.includes(x);
     LA.queue=[];LB.queue=[];LA.incoming=0;LB.incoming=0;
-    return {beside:beside.includes(LB.id),shortPick:shortPick===LA.id,longPick:longPick===LB.id,wait,said,stillIn,hopTo:hopTo===LB.id,hops,frontStays};
+    return {beside:beside.includes(LB.id),shortPick:shortPick===LA.id,betterPick:betterPick===LB.id,longPick:longPick===LB.id,wait,said,stillIn,hopTo:hopTo===LB.id,hops,frontStays};
   })()`);
-  eq({beside:lifts.beside,shortPick:lifts.shortPick,longPick:lifts.longPick,stillIn:lifts.stillIn,hopTo:lifts.hopTo,frontStays:lifts.frontStays},
-    {beside:true,shortPick:true,longPick:true,stillIn:false,hopTo:true,frontStays:true},`lift choices: ${JSON.stringify(lifts)}`);
+  eq({beside:lifts.beside,shortPick:lifts.shortPick,betterPick:lifts.betterPick,longPick:lifts.longPick,stillIn:lifts.stillIn,hopTo:lifts.hopTo,frontStays:lifts.frontStays},
+    {beside:true,shortPick:true,betterPick:true,longPick:true,stillIn:false,hopTo:true,frontStays:true},`lift choices: ${JSON.stringify(lifts)}`);
   assert(lifts.wait>=10&&/right next to it/.test(lifts.said),`the skier says why they switched: ${JSON.stringify(lifts)}`);
   const seats=await g.ev(`(() => {
     const L0=world.lifts[0],put=(type,dx,dz)=>{for(let k=0;k<30;k++){const x=L0.a.x+dx+k%5,z=L0.a.z+dz+Math.floor(k/5),i=evalBuilding(type,x,z,0);if(i&&!i.problems?.length)return commitBuilding(i,type,x,z,0);}throw Error('no '+type+' spot');};
@@ -55,9 +57,12 @@ export default async function({browser,url}) {
   const day=await g.ev(`(() => {
     let longest=0;const os=serve;serve=(q,B)=>{if(outdoorSeat(B,q.svc))longest=Math.max(longest,state.time-q.qT);return os(q,B);};
     let n=0;while(state.phase==='open'&&n++<90000)simStep(1.5);serve=os;
-    return {phase:state.phase,longest:+longest.toFixed(2),guests:state.lastReport.guests};
+    const [,LA,LB]=world.lifts,rode=(L)=>state.lastReport.ops.lifts.find((l)=>l.id===L.id).rides;
+    return {phase:state.phase,longest:+longest.toFixed(2),guests:state.lastReport.guests,own:rode(LA),beside:rode(LB),hops:today.lineHops||0};
   })()`);
+  // The lift beside the one their trail ends at gets its share, line or no line (Cedar Crest, Dec 31: 0 of 9,800 guests).
+  assert(day.beside-day.hops>0.15*(day.own+day.beside),`skiers choose between lifts side by side, not only the one their trail ends at: ${JSON.stringify(day)}`);
   assert(day.phase!=='open'&&day.longest<1,`seat guests sit straight down, never queue: ${JSON.stringify(day)}`);
   eq(g.errors,[],'no page errors');await g.page.close();
-  return `long line ${lifts.wait} min → beside lift; seats: no line (${day.guests} guests)`;
+  return `long line ${lifts.wait} min → beside lift; seats: no line (${day.guests} guests); rides ${day.own} own, ${day.beside} beside (${day.hops} for the line)`;
 }
