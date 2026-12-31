@@ -24,7 +24,7 @@ export default async function ({ browser, url }) {
   const st = await g.ev(`(() => { const r = mulberry32(5), gr = (p) => sampleGrid(GR, p.x + HALF, p.z + HALF), hill = (p) => gr(p) > 0.36 && gr(p) < 0.5; state.cash = 9e7;
     const tilt = (p) => { let lo = 1e9, hi = -1e9; for (let k = 0; k < 8; k++) { const y = trueY(p.x + Math.cos(k * 0.785) * 0.9, p.z + Math.sin(k * 0.785) * 0.9); lo = Math.min(lo, y); hi = Math.max(hi, y); } return +(hi - lo).toFixed(2); };
     for (let i = 0; i < 9000; i++) { const a = { x: r() * 140 - 70, z: r() * 120 - 60 }, t = 6.283 * r(), b = { x: a.x + Math.cos(t) * 44, z: a.z + Math.sin(t) * 44 }; if (!inProperty(a.x, a.z) || !inProperty(b.x, b.z) || !hill(a) || !hill(b)) continue;
-      const ht = HT.slice(), v = evalLift(a, b, 'hsq'); if (v.problems.length) continue;
+      const ht = HT.slice(), v = evalLift(a, b, 'hsq'); if (v.problems.length || v.pads.filter((p) => p.level === 1).length < 2) continue;
       const same = HT.every((y, k) => y === ht[k]), was = [tilt(v.a), tilt(v.b)], cash = state.cash;
       pushUndo('the new lift'); const L = commitLift(v, 'hsq'); computeNetwork(); window.__v = [v.a, v.b, ht];
       return { same, earth: v.earth, adds: v.cost === v.build + v.earth + v.treeSet.size * TREE_COST, paid: cash - state.cash === v.cost, was, now: [tilt(L.a), tilt(L.b)], y: Math.abs(L.lay.ya - v.lay.ya) + Math.abs(L.lay.yb - v.lay.yb), look: L.look, again: padsCost(stationPads('hsq', L.a, L.b, null, L)), n: world.lifts.length }; }
@@ -39,6 +39,15 @@ export default async function ({ browser, url }) {
   // ground beside it that something stands on is left alone
   const keep = await g.ev(`(() => { const L = world.lifts[world.lifts.length - 1], P = { r: null }, bb = { x0: L.a.x - 2, x1: L.a.x + 2, z0: L.a.z - 2, z1: L.a.z + 2 }; return [padKeep(bb, L)(L.b.x, L.b.z), padKeep(bb, null)(L.a.x, L.a.z)]; })()`);
   eq(keep, [1, 0], 'other lifts’ stations keep their ground');
+  // nearly every steep station gets a bench, and its bank is never too steep for a trail that could start there before
+  const bank = await g.ev(`(() => { const r = mulberry32(7), o = { steep: 0, dug: 0, starts: 0, blocked: 0 }, slope = (n) => Math.hypot(HT[n + 1] - HT[n - 1], HT[n + NV] - HT[n - NV]) / 2;
+    const runs = (p) => Array.from({ length: 12 }, (_, k) => { const pts = Array.from({ length: 24 }, (_, n) => { const x = p.x + Math.sin(k * 0.5236) * (1.5 + n * 0.5), z = p.z + Math.cos(k * 0.5236) * (1.5 + n * 0.5); return { x, z, y: trueY(x, z) }; });
+      return pts.every((q, i) => { const a = Math.max(0, i - 6), e = Math.min(23, i + 6); return (pts[a].y - pts[e].y) / ((e - a) * 0.5) <= 1 && slope((Math.round(q.z) + HALF) * NV + Math.round(q.x) + HALF) <= 1.05; }); });
+    for (let i = 0; i < 60000 && o.steep < 80; i++) { const a = { x: r() * 160 - 80, z: r() * 160 - 80 }, t = 6.283 * r(), b = { x: a.x + Math.cos(t) * 30, z: a.z + Math.sin(t) * 30 }, k = sampleGrid(GR, a.x + HALF, a.z + HALF); if (!inProperty(a.x, a.z) || !inProperty(b.x, b.z) || k < 0.34 || k > 0.5) continue;
+      o.steep++; const P = stationPads('quad', a, b, null, null, 'bottom'); if (!P.length) continue; o.dug++; const was = runs(a), now = onPads(P, () => runs(a)); was.forEach((ok, j) => { if (ok) { o.starts++; if (!now[j]) o.blocked++; } }); }
+    return o; })()`);
+  console.log('    banks', JSON.stringify(bank));
+  assert(bank.steep === 80 && bank.dug > 68 && bank.starts > 200 && bank.blocked === 0, `benches leave every way down open: ${JSON.stringify(bank)}`);
   // gentle ground costs nothing, and a carpet never needs it
   eq(await g.ev(`(() => { const L = world.lifts[0]; return [stationPads('carpet', L.a, L.b, null, L).length, BENCH_GRADE > 0.25]; })()`), [0, true], 'no benches for a carpet');
   // a cable that climbs a cliff: no for a chair, a gondola or a 3S, and a lift that's there already may stay

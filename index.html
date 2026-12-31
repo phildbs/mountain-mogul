@@ -11301,8 +11301,9 @@ function stationPads(type, a, b, m, self, only) {
     const [w, back, front] = stationFoot(type, !k), o = k * (front - back) / 2, r = { cx: p.x + Math.sin(h) * o, cz: p.z + Math.cos(h) * o, a: -h, hw: w, hd: (front + back) / 2 }, bb = { ...rectBox(r), r };
     let lo = Infinity, hi = -Infinity; boxEach(bb, (x, z) => { const y = trueY(x, z); lo = Math.min(lo, y); hi = Math.max(hi, y); });
     if ((hi - lo) / (2 * Math.hypot(r.hw, r.hd)) < BENCH_GRADE && sampleGrid(GR, p.x + HALF, p.z + HALF) < BENCH_GRADE + 0.06) continue;
-    const pad = { bb, target: padHeight(bb), at }; pad.keep = padKeep(bb, self); pad.cost = Math.round(digPad(pad, true).cost / 200) * 100;
-    if (pad.cost >= BENCH_MIN && !padHardens(pad)) out.push(pad);
+    const pad = { bb, target: padHeight(bb), at, keep: padKeep(bb, self) };
+    pad.level = [1, 0.8, 0.6, 0.4].find((k) => { pad.level = k; return !padCliff(pad) && !padHardens(pad); }); if (!pad.level) continue;
+    pad.cost = Math.round(digPad(pad, true).cost / 200) * 100; if (pad.cost >= BENCH_MIN) out.push(pad);
   }
   return out;
 }
@@ -11312,7 +11313,30 @@ function padHardens(P) {
   const box = growBox(P.bb, BENCH_BANK), near = realTrails().filter((t) => t.an && t.samples.some((q) => boxDist(q, box) < trailHW(t)));
   return near.length > 0 && onPads([P], () => near.some((t) => analyzeTrail(trailSamples(t.pts, trailHW(t), t.ws)).rating > t.an.rating));
 }
-const digPad = (P, dry) => levelRect(P.bb, P.target, BENCH_BANK, dry, P.keep);
+// The bench and the bank round it, [[idx, height]]. The bank keeps the hill's own shape, moved less and less further out: blended
+// toward the bench's height like a building's (`levelRect`), it came out so steep that no trail could start at the station.
+function padCells(P) {
+  const m = BENCH_BANK, { cx, cz, a, hw, hd } = P.bb.r, c = Math.cos(a), s = Math.sin(a), W = hw + 0.3, D = hd + 0.3, box = growBox(P.bb, m + 0.3), out = [];
+  for (let j = Math.max(LAND.j0, Math.floor(box.z0 + HALF)); j <= Math.min(LAND.j1, Math.ceil(box.z1 + HALF)); j++) for (let i = Math.max(LAND.i0, Math.floor(box.x0 + HALF)); i <= Math.min(LAND.i1, Math.ceil(box.x1 + HALF)); i++) {
+    const x = i - HALF, z = j - HALF, idx = j * NV + i, u = (x - cx) * c + (z - cz) * s, v = -(x - cx) * s + (z - cz) * c, eu = clamp(u, -W, W), ev = clamp(v, -D, D), d = Math.hypot(u - eu, v - ev);
+    if (d >= m) continue;
+    const w = (1 - sstep(0, m, d)) * groundKeep(idx) * P.keep(x, z) * P.level; if (w <= 0) continue;
+    out.push([idx, HT[idx] + (P.target - sampleGrid(HT, cx + eu * c - ev * s + HALF, cz + eu * s + ev * c + HALF)) * w]);
+  }
+  return out;
+}
+function digPad(P, dry) {
+  const cells = padCells(P); let cost = 0, i0 = WN, i1 = 0, j0 = WN, j1 = 0;
+  for (const [idx, h] of cells) { const i = idx % NV, j = (idx - i) / NV; cost += Math.abs(h - HT[idx]) * GRADE_COST; i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
+  if (!dry) for (const [idx, h] of cells) HT[idx] = h;
+  return { cost: Math.round(cost / 100) * 100, i0, i1, j0, j1 };
+}
+// Whether its bank would be too steep to ski (a trail can't cross more than about 1), where the hill wasn't.
+function padCliff(P) {
+  const slope = (idx) => Math.hypot(HT[idx + 1] - HT[idx - 1], HT[idx + NV] - HT[idx - NV]) / 2, near = new Map();
+  for (const [idx] of padCells(P)) for (const n of [idx, idx - 1, idx + 1, idx - NV, idx + NV]) { const i = n % NV; if (i > 0 && i < WN && n > NV && n < NV * WN) near.set(n, slope(n)); }
+  return onPads([P], () => [...near].some(([n, was]) => slope(n) > Math.max(0.98, was + 1e-6)));
+}
 function padKeep(bb, self) {
   const box = growBox(bb, BENCH_BANK + 1.5), near = world.buildings.filter((B) => !isPath(B) && !(BTYPES[B.type] || {}).decor && boxOverlap(boxOf(B), box)).map((B) => boxOf(B)),
     stops = world.lifts.filter((L) => L !== self).flatMap((L) => [L.a, L.b, ...(L.mid ? [midPos(L.a, L.b, L.mid)] : [])].filter((p) => boxDist(p, box) < 2.5)), wet = world.ponds.length > 0;

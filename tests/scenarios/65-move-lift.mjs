@@ -37,12 +37,12 @@ export default async function ({ browser, url }) {
   const info = await g.ev(`(() => { const L = world.lifts[0];
     for (let d = 6; d <= 30; d += 1) for (const sx of [0, 2, -2, 4, -4]) {
       draft.pts[1] = { x: L.b.x + sx, z: L.b.z - d }; draft.dirty = true; recomputeDraft();
-      const i = draft.info; if (i.moved && !i.problems.length && i.extra > 0) return { fee: i.fee, extra: i.extra, trees: i.treeSet.size * TREE_COST, cost: i.cost, cut: i.cut.length, b: { x: draft.pts[1].x, z: draft.pts[1].z } };
+      const i = draft.info; if (i.moved && !i.problems.length && i.extra > 0) return { fee: i.fee, extra: i.extra, trees: i.treeSet.size * TREE_COST, earth: i.earth, cost: i.cost, cut: i.cut.length, b: { x: draft.pts[1].x, z: draft.pts[1].z } };
     }
     return null; })()`);
   assert(info, 'found a longer line for the lift');
   eq(info.fee, Math.max(5000, Math.round(L0.cost * 0.25 / 1000) * 1000), 'the move fee is a quarter of what the lift cost');
-  eq(info.cost, info.fee + info.extra + info.trees, 'cost is the fee, the extra length and the trees');
+  eq(info.cost, info.fee + info.extra + info.trees + info.earth, 'cost is the fee, the extra length, the trees and leveling the ground');
   assert(info.cut === 2, `both trails from the old top are flagged (${info.cut})`);
   assert(/no longer connect/.test(await g.ev(`$('sheet').innerText`)), 'the panel warns about the cut-off trails');
   const cash0 = await g.ev(`state.cash`);
