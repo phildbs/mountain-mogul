@@ -1,4 +1,4 @@
--- The stats page's other tabs, and tools for the owner (Dec 31, 2026). NOT RUN YET. Owner only; players see no change.
+-- The stats page's other tabs, and tools for the owner (Dec 31, 2026). ON LIVE since Dec 31 (migration stats_tabs). Owner only; players see no change.
 -- Additive: one new private table and new functions; nothing that exists is changed. Safe to run more than once. The page
 -- works without it, tab by tab, as it did before. Run after events.sql, errors.sql, forum.sql, retention.sql, seasons.sql.
 

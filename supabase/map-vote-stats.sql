@@ -1,4 +1,4 @@
--- More about the vote on a season's mountain, for the stats page (Dec 31, 2026). NOT RUN YET. Owner only.
+-- More about the vote on a season's mountain, for the stats page (Dec 31, 2026). ON LIVE since Dec 31 (migration map_vote_stats). Owner only.
 -- Replaces admin_map_vote from season-stats.sql, keeping everything it returned and adding `list` (when each counted vote
 -- was first cast and for which mountain; g: a guest, f: they had entered a season by then; no names or ids) and the turnout:
 -- `players` who saved online between the first vote and the close, and how many of them `voted`. Safe to run again.
