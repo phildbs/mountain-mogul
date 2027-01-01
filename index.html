@@ -81,6 +81,7 @@
   --accent-soft: rgba(223, 86, 44, 0.12);
   --sky-1: #bfd3ea;
   --sky-2: #e8eef6;
+  --sky-3: #eef2f7;
   --green: #2c9a55;
   --blue: #2565d4;
   --black: #1a1e26;
@@ -92,7 +93,7 @@
 [hidden] { display: none !important; }
 html, body { height: 100%; overflow: hidden; }
 body {
-  background: linear-gradient(180deg, var(--sky-1) 0%, var(--sky-2) 46%, #eef2f7 100%);
+  background: linear-gradient(180deg, var(--sky-1) 0%, var(--sky-2) 46%, var(--sky-3) 100%);
   color: var(--ink);
   font-family: var(--ui);
   -webkit-font-smoothing: antialiased;
@@ -20470,6 +20471,7 @@ function darkenForDusk(L) {
   const mix = (a, b) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), duskK).getHexString();
   document.documentElement.style.setProperty('--sky-1', mix(L.sky[0], DUSK_SKY[0]));
   document.documentElement.style.setProperty('--sky-2', mix(L.sky[1], DUSK_SKY[1]));
+  document.documentElement.style.setProperty('--sky-3', mix('#eef2f7', DUSK_SKY[1])); // below the map's edge: it stayed white all night
   const h = new THREE.Color(L.haze).lerp(new THREE.Color(0x3a3d5c), duskK);
   HAZE.copy(h); scene.fog.color.copy(h);
 }
@@ -21123,7 +21125,7 @@ function softLight(c, x, z, r, a) {
   c.drawImage(lmSoft[lv], (x + LM_X - r) * LM_K, (z + LM_Z - r) * LM_K, 2 * r * LM_K, 2 * r * LM_K);
 }
 // The light on lit trails: one even band down each, as bright as its nearest pole or trail light makes it, so a stretch
-// with no poles is still dark. The middle of a very wide trail is dimmer, which is what floodlights are for.
+// with no poles is still dark. A very wide trail is a little dimmer all over, and a floodlight brightens it.
 // Kept on a sheet of its own and repainted only when a light changes: the whole map repaints several times at dusk.
 const TRAIL_LIGHT = 0.46, TL_REACH = 9; // how far along the trail a light reaches, easing off all the way: poles are 7 apart, so each blends into the next
 const tlCanvas = document.createElement('canvas'); let tlSig = null;
@@ -21152,21 +21154,34 @@ function trailLightSheet() {
   for (const [t, lv] of on) for (let i = 0; i < lv.length; i += 2) {
     if (lv[i] < 0.04) continue;
     const a = t.samples[i], b = t.samples[Math.min(i + 1, lv.length - 1)], o = t.samples[Math.max(i - 1, 0)], hw = sampleHW(t, a);
-    const off = Math.max(0, hw - 3) * 1.2, r = Math.min(hw, 3) + 4.8; // past Medium, a band down each side
-    if (!off) { softLight(c, a.x, a.z, r, lv[i] * TRAIL_LIGHT); continue; }
-    const dx = b.x - o.x, dz = b.z - o.z, L = Math.hypot(dx, dz) || 1;
-    for (const sd of [-off, off]) softLight(c, a.x - dz / L * sd, a.z + dx / L * sd, r, lv[i] * TRAIL_LIGHT);
+    const off = Math.max(0, hw - 3) * 1.2, r = Math.min(hw, 3) + 4.8, v = lv[i] * TRAIL_LIGHT * (1 - Math.max(0, hw - 3) * 0.05);
+    softLight(c, a.x, a.z, r, v);
+    if (!off) continue;
+    const dx = b.x - o.x, dz = b.z - o.z, L = Math.hypot(dx, dz) || 1; // past Medium it's spread out to each side too
+    for (const sd of [-off, off]) softLight(c, a.x - dz / L * sd, a.z + dx / L * sd, r, v);
   }
   for (const p of loose) softLight(c, p.x, p.z, 6, 0.7);
   c.globalCompositeOperation = 'lighter'; // and a little more right under each lamp
   for (const p of lampsOn) softLight(c, p.x, p.z, 5, 0.18);
   return tlCanvas;
 }
+// A soft glow over a working base: its buildings, lifts and the ends of its lit trails light the snow between them, as a
+// village does. Only doors and windows did, and the ground between looked black beside the lit trails.
+const VILLAGE_LIGHT = 0.3, VILLAGE_R = 18;
+function baseGlowSpots() {
+  const out = []; // no nearer together than they need to be
+  const add = (p) => { if (isBase(p) && !out.some((q) => distXZ(p, q) < 5)) out.push({ x: p.x, z: p.z }); };
+  for (const B of world.buildings) if (!isDecor(B) && !isPath(B) && bldLitNow(B)) add(B);
+  for (const L of world.lifts) if (liftLightOn(L)) for (const p of [L.a, L.b]) add(p);
+  if (trailLightsShow()) for (const t of realTrails()) if (t.lit && t.open && t.samples.length) add(t.samples[t.samples.length - 1]);
+  return out;
+}
 function drawLightMap() {
   const c = lmCtx, k = LM_K, open = state.phase === 'open' || lookLit();
   c.globalCompositeOperation = 'source-over'; c.fillStyle = '#000'; c.fillRect(0, 0, lmCanvas.width, lmCanvas.height);
   c.globalCompositeOperation = 'lighten';
   if (trailLightsShow()) c.drawImage(trailLightSheet(), 0, 0);
+  if (open) for (const p of baseGlowSpots()) softLight(c, p.x, p.z, VILLAGE_R, VILLAGE_LIGHT);
   if (open) for (const p of lotPoleList) if (poleOn(p)) softLight(c, p.x, p.z, 7.5, 0.7);
   c.globalCompositeOperation = 'lighter';
   const spot = (x, z, r, rgb, a) => {
@@ -21939,7 +21954,7 @@ const BTYPES = {
   xtree: { name: 'Holiday tree', where: 'any', cost: 4000, accent: 0x2e6b45, w: 1.2, d: 1.2, upkeep: 15, decor: true, plop: true, noPad: true,
     desc: 'A big evergreen wrapped in lights with a star on top, lit from dusk. It stays up until you take it down. Beside an après venue, it draws a few more guests too.' },
   flood: { name: 'Floodlight', where: 'any', cost: 9000, accent: 0x9aa3b0, w: 0.8, d: 0.8, upkeep: 25, decor: true,
-    desc: 'A tall tower of bright lamps that floods a wide patch of snow during night skiing. Trail poles light the edges; a floodlight beside a wide trail fills its dark middle. It turns to face the nearest trail; rotate it to aim it yourself. It uses as much power as two or three trail lights.' },
+    desc: 'A tall tower of bright lamps that floods a wide patch of snow during night skiing. Poles light a very wide trail more thinly; a floodlight beside it makes it bright. It turns to face the nearest trail; rotate it to aim it yourself. It uses as much power as two or three trail lights.' },
   // Decor pack (4.76). Just for looks, except the warming hut: a free place to rest and warm up, like a fire pit. The snowman,
   // ice sculpture and fountain change with the season; flags, banners and the statue are spotlit from dusk.
   gate: { name: 'Entrance arch', where: 'any', cost: 15000, accent: 0x8a5a36, w: 4.4, d: 0.6, upkeep: 20, decor: true, plop: true, noPad: true,
@@ -32670,7 +32685,7 @@ function applyWeatherLook() {
   const L = winterView ? LOOKS.sunny : LOOKS[todayWx().type] || LOOKS.sunny;
   sun.intensity = L.sun; hemi.intensity = L.hemi;
   document.documentElement.style.setProperty('--sky-1', L.sky[0]);
-  document.documentElement.style.setProperty('--sky-2', L.sky[1]);
+  document.documentElement.style.setProperty('--sky-2', L.sky[1]); document.documentElement.style.removeProperty('--sky-3');
   HAZE.setHex(L.haze); scene.fog.color.setHex(L.haze);
   weatherFall = winterView ? 0.15 : L.fall; weatherKind = L.kind; weatherDrift = L.drift || 0;
   darkenForDusk(L);
@@ -44899,6 +44914,11 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.12.6', date: 'Jan 1, 2027', title: 'Brighter base areas at night', small: true, items: [
+    'The base area has a soft glow after dark, so the snow between buildings, lifts and the ends of lit trails no longer looks black.',
+    'Very wide lit trails are evenly lit from side to side, without a dark stripe down the middle. They’re a little dimmer than narrower ones, and a floodlight brightens them.',
+    'The sky below the edge of the map gets dark at night too.',
+  ] },
   { v: '5.12.5', date: 'Jan 1, 2027', title: 'Lit path crossings', small: true, items: [
     'Hiking and ski paths now catch the light at night all the way along. Before, any part of a path higher than its start stayed black, so where it crossed a lit trail it looked like a hole in the snow.',
     'The same goes for path gates and footbridges, fences and bike trails that climb a hill.',

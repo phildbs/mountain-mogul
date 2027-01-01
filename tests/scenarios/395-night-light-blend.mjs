@@ -21,12 +21,18 @@ export default async function ({ browser, url }) {
     world.noPoles = []; rebuildLights(); updateNightLights(); const back = at(m); setOpen('trail', t, false); updateNightLights(); const closed = at(m); return { full, dark, filled, back, closed }; })()`);
   assert(b.full > 20 && b.dark < 5 && b.filled > 20, `bulldozed poles leave it dark and a trail light fills it (${JSON.stringify(b)})`);
   eq([b.back, b.closed < 5], [b.full, true], 'poles put back light it again; a closed trail is dark');
-  // A very wide trail is dimmer down its middle than nearer its sides, and a floodlight fills it.
+  // A very wide trail is lit evenly across, with no dark stripe down its middle (Phil, Jan 1), and a floodlight brightens it.
   const w = await g.ev(`(() => { const t = realTrails()[0]; setOpen('trail', t, true); for (const q of t.samples) q.hw = 6; rebuildLights(); updateNightLights();
     const m = t.samples.length >> 1, q = t.samples[m], n = t.samples[m + 1], L = Math.hypot(n.x - q.x, n.z - q.z), nx = -(n.z - q.z) / L, nz = (n.x - q.x) / L;
     const at = (o) => withLook('night', () => { drawLightMap(); return lmCtx.getImageData(Math.round((q.x + nx * o + LM_X) * LM_K), Math.round((q.z + nz * o + LM_Z) * LM_K), 1, 1).data[0]; });
     const mid = at(0), side = Math.min(at(3.6), at(-3.6)); world.buildings.push({ id: 99998, type: 'flood', x: q.x, z: q.z, lightAt: { x: q.x, z: q.z }, floodAt: { x: q.x, z: q.z }, floodR: 8.5 }); const flood = at(0); world.buildings.pop(); return { mid, side, flood }; })()`);
-  assert(w.mid < w.side * 0.9 && w.flood > w.side, `a very wide trail's middle is dimmer until a floodlight fills it (${JSON.stringify(w)})`);
+  assert(w.mid > 20 && Math.abs(w.mid - w.side) < w.side * 0.12 && w.flood > w.mid * 1.3, `a very wide trail is lit evenly, and a floodlight brightens it (${JSON.stringify(w)})`);
+
+  // The base glows softly between its buildings, not up the mountain; and the sky under the map darkens, then clears by day.
+  const v = await g.ev(`(() => { for (const t of realTrails()) t.lit = false; rebuildLights(); const D = world.buildings.find((b) => b.type === 'lodge'), T = world.lifts[0].b, sky = () => document.documentElement.style.getPropertyValue('--sky-3');
+    const r = withLook('night', () => { drawLightMap(); const at = (x, z) => lmCtx.getImageData(Math.round((x + LM_X) * LM_K), Math.round((z + LM_Z) * LM_K), 1, 1).data[0]; return { base: [0, 1, 2, 3].map((i) => at(D.x + Math.cos(i * 1.57) * 10, D.z + Math.sin(i * 1.57) * 10)), up: at(T.x + 20, T.z), spots: baseGlowSpots().length, sky: sky() }; }); return { ...r, day: sky() }; })()`);
+  assert(v.spots > 0 && Math.min(...v.base) > 8 && v.up === 0, `the base glows between its buildings (${JSON.stringify(v)})`);
+  eq([/^#[0-6]/.test(v.sky), v.day], [true, ''], 'the sky below the map is dark at night and as it was by day');
   eq(g.errors, [], 'no page errors');
 
   // Things that run up a hill are lit at any height: a path's snow and its crossings like the ground, and its gates and posts
