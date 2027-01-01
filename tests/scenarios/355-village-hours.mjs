@@ -30,6 +30,21 @@ export default async function ({ browser, url }) {
   const d1 = await g.ev(until(9999)); eq([d1.stranded, d1.still, !d1.q.free || d1.q.last < 685], [0, 0, true], `nobody is stranded, and only guests already on their way at 11 still cross for fun (${JSON.stringify(d1)})`);
   assert(d1.q.home > 0, `guests parked at the other base still ride home (${JSON.stringify(d1)})`);
 
+  // 5.12.3: with night skiing and après on, one shut from 3 stays shut all evening (Elk Bowl: it started again at 4), and takes guests home
+  const nights = `(() => { for (const k of ['weekday', 'weekend', 'quiet']) { const P = opsState().plans[k]; P.night = 1200; P.apres = 'on'; P.lastCall = 1260; } })()`;
+  const eve = `(() => { const V = ${V}, T = today, r = { home: 0, out: 0, ski: 0, st: {} }, was = new Set(); let n = 0;
+    while (state.phase === 'open' && n++ < 90000) { simStep(1.5); if (state.phase !== 'open' || state.time < 965) { was.clear(); for (const g of guests) if (g.st === 'xq') was.add(g.id); continue; }
+      r.st[liftStatus(V)[0]] = 1; for (const g of guests) if (g.st === 'xq' && !was.has(g.id)) { was.add(g.id); r[g.leaving || (g.xNext && g.xNext.k === 'car') ? 'home' : hadRun(g) ? 'out' : 'ski']++; } }
+    return { ...r, st: Object.keys(r.st), stranded: T.crossStranded || 0, still: guests.filter((g) => !g.gone && !g.hotel).length, night: T.night.guests }; })()`;
+  await g.ev(`(() => { state.phase === 'report' && nextDay(); const Lf = world.lifts.find((L) => L.fromBase && !isVillage(L) && baseOf(L.a) === 0); for (const t of Lf.departing) (t.parent || t).lit = true; Lf.lit = true; computeNetwork(); })()`);
+  await g.ev(nights); await g.ev(clear); await g.ev(open); const e0 = await g.ev(eve);
+  assert(e0.out + e0.ski > 0 && e0.night > 0, `with no closing time it carries guests out for the evening (${JSON.stringify(e0)})`);
+  await g.ev(setHrs(V, 0, 900)); await g.ev(open); const e1 = await g.ev(eve); console.log('   evening', JSON.stringify(e0), JSON.stringify(e1));
+  eq([e1.st, e1.out, e1.stranded, e1.still], [['Closed 3:00 PM'], 0, 0, 0], `shut for the evening, and nobody is stranded (${JSON.stringify(e1)})`);
+  assert(e1.home > 0, `still takes guests home (${JSON.stringify(e1)})`);
+  await g.ev(setHrs(V, 600, 0)); await g.ev(open); await g.ev(until(965)); eq(await g.ev(`hrsShut(${V})`), false, 'with only a late start it runs all evening');
+  await g.ev(until(9999)); await g.ev(`(() => { for (const k of ['weekday', 'weekend', 'quiet']) { const P = opsState().plans[k]; P.night = 0; P.apres = 'off'; } })()`);
+
   // shut all morning, with the only lift at one base shut too: guests there still get across to ski
   await g.ev(clear); await g.ev(setHrs(V, 780, 0)); await g.ev(setHrs('world.lifts.find((L) => L.fromBase && !isVillage(L) && baseOf(L.a) === 1)', 720, 0));
   await g.ev('window.__xq = null'); await g.ev(open); const d2 = await g.ev(until(775)); eq([d2.stranded, d2.q.free], [0, 0], `needed only (${JSON.stringify(d2)})`);
