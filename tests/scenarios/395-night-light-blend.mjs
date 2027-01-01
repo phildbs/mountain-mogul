@@ -29,9 +29,16 @@ export default async function ({ browser, url }) {
   assert(w.mid < w.side * 0.9 && w.flood > w.side, `a very wide trail's middle is dimmer until a floodlight fills it (${JSON.stringify(w)})`);
   eq(g.errors, [], 'no page errors');
 
+  // Things that run up a hill are lit at any height: a path's snow and its crossings like the ground, and its gates and posts
+  // (joined into the buildings' batch) with no floor to measure from. They went dark above where the path started.
+  const p = await g.ev(`(() => { const M = pathMat(), low = (m) => /mmlitb$/.test(m.customProgramCacheKey()), C = [[8, 54], [36, 47], [46, 30]].map(([x, z]) => ({ x, z })); let v = evalPath(C, 'pathw'); if (v.problems.length) v = gentlerPath(C, 'pathw').v;
+    const B = commitBuilding(v, 'pathw', v.x, v.z, 0); computeNetwork(); bldBatchTick(true); const fl = new Set(); for (const m of BLD_BATCH.children) for (const y of m.geometry.attributes.mmb.array) fl.add(Math.round(y));
+    const lodge = world.buildings.find((b) => b.type === 'lodge'); return { paths: ['tracks', 'trod', 'gravel', 'dirt', 'cross'].map((k) => low(M[k])), bike: low(BIKE_MAT), fence: low(fenceMat(0)), posts: fl.has(1e4), lodge: fl.has(Math.round(lodge.group.position.y)), walls: low(BM.wood) }; })()`);
+  eq(p, { paths: [false, false, false, false, false], bike: false, fence: false, posts: true, lodge: true, walls: true }, 'paths, bike trails and fences are lit at any height; buildings only near their floor');
+
   // the ?nightDemo=1 preview: after dark, lit and being skied
   const d = await openGame(browser, url, { query: '?nightDemo=1' });
   eq(await d.ev(`(updateDusk(), updateNightLights(), [NO_SAVE, state.phase, duskK, nightLightsOn(), lampsOn.length > 5])`), [true, 'open', 1, true, true], 'the preview opens at night with the lights on');
-  for (const v of ['near', 'follow', 'all']) await d.click(`#nightDemo [data-d=${v}]`);
+  for (const v of ['near', 'path', 'follow', 'all']) await d.click(`#nightDemo [data-d=${v}]`);
   eq(d.errors, [], 'no page errors in the preview');
 }

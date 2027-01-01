@@ -22841,7 +22841,7 @@ function fenceMat(i) {
   if (!m) {
     const col = new THREE.Color((FENCE_COLS[i] || FENCE_COLS[0]).hex);
     m = new THREE.MeshLambertMaterial({ color: col, emissive: col.clone().multiplyScalar(0.2), map: FENCE_TEX, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide });
-    m.userData.noShadow = true; FENCE_MATS.set(i, m);
+    nightLit(m); m.userData.noShadow = true; FENCE_MATS.set(i, m);
   }
   return m;
 }
@@ -26911,6 +26911,9 @@ function bldBatchTick(force) {
   bldGroup.updateMatrixWorld(true);
   const bins = new Map(), glowOf = new Map();
   for (const B of world.buildings) if (B.glowMat) glowOf.set(B.glowMat, B);
+  // Paths, bike trails and fences run up and down the hill, so they have no one floor: their posts, gates and footbridges
+  // are lit whatever their height. Measured from where a path starts, all of it above there stayed dark.
+  const climbs = new Set(); for (const B of world.buildings) if (isPath(B) || B.type === 'bike' || B.type === 'mfence') climbs.add(B.group);
   for (const g of bldGroup.children) {
     const tile = Math.floor((g.position.x + HALF) / BLD_TILE) * 1000 + Math.floor((g.position.z + HALF) / BLD_TILE);
     g.traverse((o) => {
@@ -26919,7 +26922,7 @@ function bldBatchTick(force) {
       const ok = shown && bldBatchable(o);
       o.layers.set(ok ? 2 : 0);
       if (!ok) return;
-      o.userData.floorY = g.position.y; // the night light fades with height above the floor (nightLit)
+      o.userData.floorY = climbs.has(g) ? 1e4 : g.position.y; // the night light fades with height above the floor (nightLit)
       // every building's windows share one batch: each has its own window material (lit or dark on its own), so they
       // were a draw each (Granite Ridge: about 340); the batch carries each one's colour in its vertices instead
       const key = `${glowOf.has(o.material) ? 'glow' : o.material.id}|${+o.castShadow}${+o.receiveShadow}|${tile}`;
@@ -35652,6 +35655,7 @@ function evalBike(chain) {
 }
 // The model: a dirt ribbon that follows the ground, and a trail sign at the top. While placing, bad stretches show red.
 const BIKE_MAT = new THREE.MeshLambertMaterial({ color: 0x8a6440, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+nightLit(BIKE_MAT); // lit like the ground, however far down the hill it goes
 const BIKE_BAD = new THREE.MeshLambertMaterial({ color: 0xe0503a, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
 const BIKE_SIGN = [0x2f9a55, 0x2a66d4, 0x22242a].map(accentMat);
 function bikeRibbon(S, b, y0, keep) {
@@ -36356,7 +36360,8 @@ function pathMat() {
   const strip = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t; };
   const soften = (g, w, h, px) => { g.globalCompositeOperation = 'destination-in'; const l = g.createLinearGradient(0, 0, w, 0); l.addColorStop(0, 'transparent'); l.addColorStop(px / w, '#000'); l.addColorStop(1 - px / w, '#000'); l.addColorStop(1, 'transparent'); g.fillStyle = l; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over'; };
   const speck = (g, w, h, n, cols, r) => { for (let i = 0; i < n; i++) { g.fillStyle = pk(cols); const s = r * (0.5 + rnd()); g.fillRect(rnd() * w, rnd() * h, s, s); } };
-  const mat = (map, order) => { const m = new THREE.MeshLambertMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }); m.userData.noShadow = true; m.userData.order = order; return m; };
+  // lit like the ground, however far the path climbs above its start (buildings only take night light near their floor)
+  const mat = (map, order) => { const m = new THREE.MeshLambertMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }); nightLit(m); m.userData.noShadow = true; m.userData.order = order; return m; };
   // a path being drawn shows through the trees
   const flat = (color, order, opacity) => { const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: false }); m.userData.noShadow = true; m.userData.order = order; return m; };
   return (pathMats = {
@@ -37432,6 +37437,13 @@ function nightDemo() {
   rebuildLights(); undoStack.length = 0; computeNetwork(); syncLabels(); updateCash(false);
   for (const k of ['weekday', 'weekend', 'quiet']) opsState().plans[k].night = 1200;
   const T = realTrails().slice().sort((a, b) => b.len - a.len)[0], m = T.samples[T.samples.length >> 1], L = world.lifts[0];
+  let X = null; // a path from the base, up and over the lit trail
+  for (let i = T.samples.length - 24; i > T.samples.length * 0.3 && !X; i -= 6) for (const sd of [1, -1]) {
+    const q = T.samples[i], n = T.samples[i + 1], L = distXZ(q, n) || 1, nx = (q.z - n.z) / L * sd, nz = (n.x - q.x) / L * sd, hw = sampleHW(T, q);
+    let C = [[-hw - 11, 7], [-hw - 3, 1], [hw + 3, 0], [hw + 12, -3]].map(([o, d]) => ({ x: q.x + nx * o, z: q.z + nz * o + d })), v = evalPath(C, 'pathw'); if (v.problems.length) { const r = gentlerPath(C, 'pathw'); if (r) v = r.v; }
+    if (v.problems.length) continue;
+    commitBuilding(v, 'pathw', v.x, v.z, 0); computeNetwork(); X = q; break;
+  }
   const look = (x, z, h) => { camTween = null; glide = null; stopFollow(); cam.target.set(x, heightAt(x, z), z); cam.viewH = h; cam.viewGoal = null; updateCamera(); };
   const all = () => look((L.a.x + L.b.x) / 2, (L.a.z + L.b.z) / 2, isPhone() ? 150 : 95);
   let folded = false;
@@ -37441,7 +37453,7 @@ function nightDemo() {
   document.body.appendChild(el);
   const draw = () => {
     el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Night lights preview</b><button class="btn secondary" data-d="fold" style="padding:4px 10px" aria-label="${folded ? 'Show' : 'Hide'} the preview buttons">${folded ? '+' : '−'}</button></div>`
-      + (folded ? '' : `<div class="tabs" style="margin-top:8px"><button data-d="all">Whole mountain</button><button data-d="near">Up close</button><button data-d="follow">Follow a night skier</button></div>`);
+      + (folded ? '' : `<div class="tabs" style="margin-top:8px"><button data-d="all">Whole mountain</button><button data-d="near">Up close</button>${X ? '<button data-d="path">Where a path crosses</button>' : ''}<button data-d="follow">Follow a night skier</button></div>`);
   };
   el.onclick = (e) => {
     const b = e.target.closest('[data-d]'); if (!b) return;
@@ -37449,6 +37461,7 @@ function nightDemo() {
     if (d === 'fold') folded = !folded;
     else if (d === 'all') all();
     else if (d === 'near') look(m.x, m.z, 28);
+    else if (d === 'path') look(X.x, X.z, 24);
     else if (d === 'follow') { const g = guests.find((q) => q.st === 'ski') || guests.find((q) => q.st === 'ride'); if (!g) toast('Nobody is skiing right now. Try again in a moment.', true); else { startFollow(g); cam.viewGoal = 12; } }
     draw();
   };
@@ -44886,6 +44899,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.12.5', date: 'Jan 1, 2027', title: 'Lit path crossings', small: true, items: [
+    'Hiking and ski paths now catch the light at night all the way along. Before, any part of a path higher than its start stayed black, so where it crossed a lit trail it looked like a hole in the snow.',
+    'The same goes for path gates and footbridges, fences and bike trails that climb a hill.',
+  ] },
   { v: '5.12.4', date: 'Jan 1, 2027', title: 'Softer night lights', small: true, items: [
     'Lit trails look more natural after dark. Light now runs softly down the whole slope, brightest under each pole, where before it was a row of overlapping circles. Parking lot lights blend together the same way.',
     'Lamps look smaller when you zoom out, and in your resort’s Night photo, so the trails stand out.',
