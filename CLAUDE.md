@@ -46,6 +46,8 @@ release checklist and shared notes, is `AI_HANDOFF.md`. Read it at the start of 
   `?tour=goliath` or `?tour=horseshoe` looks round a mountain on its own; votes go nowhere and nothing saves.
   For two-way lifts, `?twoDemo=1` opens a starter resort at 9:30 with a level two-way express quad along the base to a second lift, and
   buttons to follow a rider each way and place another; it never saves.
+  For night lighting, `?nightDemo=1` opens a starter resort at 5:30 pm with every trail lit and night skiing running, and buttons to see it
+  whole, up close or following a skier; it never saves.
   For path changes (hiking, cross-country skiing, snowshoeing), `?pathDemo=1` opens a starter resort on a Saturday with four paths,
   a Nordic center, viewpoints and a shelter, and buttons for winter and summer, to follow a skier, snowshoer, hiker or the track groomer,
   finish the day for its report, build more and load a 26-lift resort; it never saves.

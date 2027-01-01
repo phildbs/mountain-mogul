@@ -95,7 +95,8 @@ Reuse these; don't invent new kinds of control.
   People, chairs and buildings are at true size within that.
 - **Light:** a warm sun (`#fff3e2`) and a cool sky fill (`#d6e4ff`), with soft shadows and a pale haze in the
   distance. At dusk the scene darkens and warm points of light take over (lamps, windows, fire pits, lot poles),
-  drawn through the light map (`drawLightMap`).
+  drawn through the light map (`drawLightMap`). Rows of lights blend into one soft band (`softLight`), never
+  a chain of circles: a dimmer, near-white glow, brightest under each pole.
 - **Terrain and snow:** pale blue-white snow; groomed trails show corduroy stripes; bare ground is a muted
   brown-grey; trails are tinted at their edges by rating. Trees are low-poly evergreens in muted greens with snow.
 - **Buildings:** low-poly and chunky, readable from far away.
