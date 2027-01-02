@@ -364,7 +364,7 @@ function query(table) {
   window.supabase = { createClient: () => ({
     auth: {
       getSession: async () => ({ data: { session: sess() } }),
-      signInAnonymously: async () => { const s = { user: mkUser('anon-' + Math.random().toString(36).slice(2, 8), true) }; setSess(s); return { data: { session: s }, error: null }; },
+      signInAnonymously: async () => { const s = { user: mkUser('anon-' + Math.random().toString(36).slice(2, 8), true) }; setSess(s); listeners.forEach((f) => f('SIGNED_IN', s)); return { data: { session: s }, error: null }; },
       signOut: async () => { setSess(null); return { error: null }; },
       onAuthStateChange: (f) => { listeners.push(f); return { data: { subscription: { unsubscribe() {} } } }; },
       linkIdentity: async () => ({ error: { message: 'no' } }), signInWithIdToken: async () => ({ error: { message: 'no' } }),

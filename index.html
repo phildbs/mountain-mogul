@@ -5309,7 +5309,7 @@ function saveNow() {
   // localAt: when this device's copy was last written. Only a write that went in counts: a full browser used to leave
   // an old copy here while the list said "saved just now", and the old copy was later loaded and sent online over the
   // newer one (Adum888, Nov 10).
-  if (s) { const sum = summaryDoc(); Object.assign(s, { name: state.resortName, when: sum.when, stars: starsOf(), savedAt: Date.now(), sum }); if (stored) s.localAt = Date.now(); if (CLOUD.uid && !CLOUD.guest && !s.pendSince) s.pendSince = Date.now(); writeSlots(); warnBehind(s); }
+  if (s) { const sum = summaryDoc(); Object.assign(s, { name: state.resortName, when: sum.when, stars: starsOf(), savedAt: Date.now(), sum }); if (stored) s.localAt = Date.now(); if (CLOUD.uid && !s.pendSince) s.pendSince = Date.now(); writeSlots(); warnBehind(s); }
   if (s && !stored && !storeWarned) { storeWarned = true; toast(CLOUD.uid && !CLOUD.guest ? 'This browser’s storage is full, so your progress is only saved online (after each day). Delete a mountain you no longer play, or clear this site’s other data, to keep a copy here too.' : 'This browser’s storage is full, so your latest progress can’t be saved on this device. Sign in to keep it safe online, or delete a mountain you no longer play.', true); }
 }
 let storeWarned = false, saveBrokeWarned = false;
@@ -5318,8 +5318,9 @@ let storeWarned = false, saveBrokeWarned = false;
 // the reason: the player is told, and the mountain's card says so (Elk Basin played a week unsaved online, Nov 23).
 // Only once an upload has failed since then (upFail, on the slot): progress also waits through a day (uploads are between
 // days) and while the game is closed, and 4.30 warned nearly 100 players in 4 days a moment before it went up (Dec 2).
+// Guests too: one played 9 hours with every upload refused and was never told (Jan 1).
 const BEHIND_WARN = 3600000;
-const pendingFor = (s) => (s && s.pendSince && s.upFail >= s.pendSince && CLOUD.uid && !CLOUD.guest && (!s.owner || s.owner === CLOUD.uid) ? Date.now() - s.pendSince : 0);
+const pendingFor = (s) => (s && s.pendSince && s.upFail >= s.pendSince && CLOUD.uid && (!s.owner || s.owner === CLOUD.uid) ? Date.now() - s.pendSince : 0);
 // upStreak: uploads of one mountain failing in a row on this page (cleared by one that goes up). The warning waits for a
 // second failure: the hour also runs while the game is closed, so a page opened after a day away used to warn before its
 // first upload, or on one failed just as a laptop woke, and the save went up minutes later (about half the reports, Dec 8).
@@ -5345,7 +5346,7 @@ function warnBehind(s) {
     return;
   }
   const m = (CLOUD.own || []).find((x) => x.id === s.id), since = m && m.updatedAt ? ` since ${sinceWord(m.updatedAt)}` : ' yet';
-  toast(`${state.resortName} hasn’t saved online${since}${CLOUD.error ? ` (${CLOUD.error.replace(/\.$/, '')})` : ''}. Your progress is safe in this browser: don’t sign out or clear this site’s data until it saves online again.`, true);
+  toast(`${state.resortName} hasn’t saved online${since}${CLOUD.error ? ` (${CLOUD.error.replace(/\.$/, '')})` : ''}. Your progress is safe in this browser: don’t ${CLOUD.guest ? '' : 'sign out or '}clear this site’s data until it saves online again.`, true);
   // The 5-mountain limit is the player's to settle, not a fault: one player's sixth mountain sent this daily for a week (Dec 17).
   if (!s.full) noteError('A resort hasn’t saved online for over an hour', '', { mins: Math.round(pendingFor(s) / 60000), why: CLOUD.error || '', fails: upStreak.n, failMins: Math.round((Date.now() - upStreak.at) / 60000) });
 }
@@ -40440,6 +40441,7 @@ function scheduleCloud() {
 // Upload your resort. Skipped mid-day: the cloud copy is always a resort between days.
 async function cloudSave(manual, forReferral = false) {
   if (NO_SAVE || !CLOUD.ready || !CLOUD.uid || visiting || practice || !CLOUD.canWrite || staleFor || tabBehind()) return;
+  keepGuestResort();
   if (refClaimBusy && !forReferral) { scheduleCloud(); return; }
   const slot = activeSlot(), uploadUid = CLOUD.uid;
   // Never save over another account's mountain that is sitting on this device.
@@ -40498,6 +40500,7 @@ async function cloudSave(manual, forReferral = false) {
       CLOUD.permRetry = true;
       try { const r = await CLOUD.sb.auth.refreshSession(); if (r && r.data && r.data.session && r.data.session.user && r.data.session.user.id === uploadUid) CLOUD.lastUp = 0; } catch (err) { /* stays signed out */ }
     }
+    if (perm && await newGuestSignIn(uploadUid)) { CLOUD.uploading = false; return; } // it saves again under the new sign-in
     if (full !== !!slot.full) { if (full) slot.full = true; else delete slot.full; writeSlots(); }
     if (e && e.code === 'too_big' && CLOUD.bigWarned !== slot.id) { CLOUD.bigWarned = slot.id; toast(`${state.resortName} is too big to save online, so its newest progress is only in this browser. Don’t sign out or clear this site’s data, and please tell us through Feedback.`, true); noteError('A resort was too big to save online', '', { len: lastFitLen }); }
     CLOUD.error = e && e.code === 'too_big' ? 'Your resort is too big to save online right now.'
@@ -41936,6 +41939,35 @@ async function settleAccount() {
   } else if (onlineIsNewer(act)) await pullMountain(act.id);
   refreshTitle();
 }
+// A guest's sign-in lives only in the browser. If it goes while they play (Safari can clear it), every save is turned away
+// and nobody can sign them back in to it (one guest, 120 refusals, Jan 1). They get a new one, only when it's really gone:
+// an error here means the server couldn't be reached, and the old one may still be good.
+async function newGuestSignIn(uid) {
+  if (!CLOUD.guest || CLOUD.uid !== uid) return false;
+  try {
+    const { data, error } = await CLOUD.sb.auth.getSession();
+    if (error || !data || data.session || !CLOUD.guest || CLOUD.uid !== uid) return false;
+    const r = await CLOUD.sb.auth.signInAnonymously(); // onAuthStateChange takes it from here
+    if (r.error || CLOUD.uid === uid) return false;
+  } catch (e) { return false; }
+  CLOUD.permRetry = false;
+  noteError('A guest’s lost sign-in was replaced', '');
+  return true;
+}
+// The resort being played then moves to the new sign-in under a new id: the online copy under the old id belongs to the
+// old one. On the title screen settleAccount does this.
+function keepGuestResort() {
+  const s = activeSlot();
+  if (!CLOUD.lostGuest || !CLOUD.guest || !s || s.owner !== CLOUD.lostGuest || !state.started || visiting || practice || simulating || leaving || staleFor || !onThisMountain() || tabBehind()) return false;
+  const old = slotKey(s.id), id = newId();
+  Object.assign(s, { id, owner: CLOUD.uid }); delete s.seenAt; delete s.upFail;
+  slots.active = id; CLOUD.lostGuest = null; CLOUD.sentJson = ''; CLOUD.error = ''; CLOUD.lastUp = 0; upStreak = null;
+  noteOpened(); saveNow();
+  if (localStorage.getItem(slotKey(id)) != null) dropStored(old);
+  else { dropStored(old); saveNow(); } // no room for both
+  toast(`This browser lost your guest sign-in, so ${state.resortName} now saves online under a new one. Sign in on the title screen to keep it safe for good.`, true);
+  return true;
+}
 // Messages Supabase puts in the address after a Google or email sign-in.
 function readAuthReturn() {
   const p = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1));
@@ -41979,10 +42011,11 @@ async function initCloud() {
     // A sign-in link opened on this device swaps in that account.
     sb.auth.onAuthStateChange((ev, s) => {
       if (!s) return;
-      const switched = setSession(s);
+      const was = CLOUD.guest && CLOUD.uid, switched = setSession(s);
+      if (switched) CLOUD.lostGuest = was && CLOUD.guest ? was : null; // one guest straight to another: the first sign-in was lost
       if (ev === 'SIGNED_IN' || ev === 'USER_UPDATED') CLOUD.authMsg = '';
       if (ev === 'PASSWORD_RECOVERY') CLOUD.recovery = true;
-      if (switched) { CLOUD.sentJson = ''; CLOUD.offered = false; acceptReferralLink().then(loadReferralStatus).then(loadMine).then(loadProfile).then(settleAccount).then(() => { offerCloudSave(); refreshCommunity(); }); }
+      if (switched) { CLOUD.sentJson = ''; CLOUD.offered = false; acceptReferralLink().then(loadReferralStatus).then(loadMine).then(loadProfile).then(settleAccount).then(() => { if (keepGuestResort()) scheduleCloud(); offerCloudSave(); refreshCommunity(); }); }
       else { CLOUD.sentJson = ''; loadReferralStatus(); loadProfile().then(() => { scheduleCloud(); refreshCommunity(); }); } // e.g. a guest just linked Google: list their resort
     });
     await loadReferralStatus();
@@ -44914,6 +44947,10 @@ $('goalsBox').addEventListener('click', (e) => { if (e.target.id === 'goalsBox')
 // the big updates every player should hear about. `kotm: true` marks King of the Mountain-only changes: they're
 // kept in their own section of What's new and never headline, since most players don't play matches.
 const CHANGES = [
+  { v: '5.12.7', date: 'Jan 2, 2027', title: 'Safer saves for guests', small: true, items: [
+    'If your browser loses your guest sign-in while you play, the game now gets you a new one and your resort keeps saving online. Before, it stopped saving online without telling you.',
+    'Guests are now told when a resort hasn’t been able to save online for over an hour, as signed-in players already were.',
+  ] },
   { v: '5.12.6', date: 'Jan 1, 2027', title: 'Brighter base areas at night', small: true, items: [
     'The base area has a soft glow after dark, so the snow between buildings, lifts and the ends of lit trails no longer looks black.',
     'Very wide lit trails are evenly lit from side to side, without a dark stripe down the middle. They’re a little dimmer than narrower ones, and a floodlight brightens them.',
@@ -48779,7 +48816,7 @@ async function loadResortFile(file, into) {
   const m = (CLOUD.own || []).find((x) => x.id === id);
   for (const k of ['sum', 'stars', 'upFail', 'thumb', 'thumbAt', 'sandbox']) delete s[k];
   Object.assign(s, { owner: s.owner || CLOUD.uid || null, mountain: got.mt, name: got.name, when: got.when, savedAt: Date.now(), localAt: Date.now(), baseAt: Date.now(),
-    photo: validResortPhoto(sv.photo) ? sv.photo : undefined, ...(CLOUD.uid && !CLOUD.guest ? { pendSince: Date.now() } : {}) });
+    photo: validResortPhoto(sv.photo) ? sv.photo : undefined, ...(CLOUD.uid ? { pendSince: Date.now() } : {}) });
   if (m) s.seenAt = m.updatedAt; // the copy online is the one being replaced: this one goes up over it
   if (!writeSlots()) { toast(STORAGE_FULL_MSG, true); return; }
   slotAsk = slotMore = fileAsk = null; picking = false;
